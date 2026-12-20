@@ -1,0 +1,2788 @@
+package app.novatv.iptv;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.KeyEvent;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.BaseAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.GridView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Main browser: Live TV, movies, series, TV guide (EPG) and the account page.
+ * All Xtream Codes and EPG calls go through Api: directly to the IPTV provider
+ * (direct mode) or through the own maintenance server (xtream.php, epg.php).
+ */
+public class MainActivity extends Activity {
+    private static final String FAV_ID = "__fav__";
+    private static final String FAV_NAME = "★ Favoriten";
+    private static final String RESUME_ID = "__resume__";
+    private static final String WATCH_ID = "__watch__";
+    private static final String REC_ID = "__rec__";
+    private static final String CAT_ALL = PlayerActivity.CAT_ALL;
+    private static final int REQ_EXPORT = 9101;
+    private static final int REQ_IMPORT = 9102;
+
+    private static final int TAB_LIVE = 0;
+    private static final int TAB_VOD = 1;
+    private static final int TAB_SERIES = 2;
+    private static final int TAB_GUIDE = 3;
+    private static final int TAB_ACCOUNT = 4;
+    private static final long DAY_MS = 24L * 60L * 60L * 1000L;
+    /** Per-tab lookup tables (index 0 = Live, 1 = Filme, 2 = Serien). */
+    private static final String[] TAB_PREFIX = {"live", "vod", "series"};
+    private static final String[] TAB_KIND = {"live", "movie", "series"};
+    private static final String[] TAB_CATEGORY_ACTION = {"get_live_categories", "get_vod_categories", "get_series_categories"};
+    private static final String[] TAB_LIST_ACTION = {"get_live_streams", "get_vod_streams", "get_series"};
+
+    private Prefs prefs;
+    private Api api;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService exec = Executors.newFixedThreadPool(3);
+    private boolean destroyed = false;
+    private boolean ready = false;
+
+    private LinearLayout header;
+    private TextView tvBrand;
+    private TextView tvTag;
+    private ImageView btnSearch;
+    private LinearLayout searchRow;
+    private EditText etSearch;
+    private TextView btnSearchClose;
+    private LinearLayout browser;
+    private LinearLayout leftPane;
+    private View leftDivider;
+    private TextView tvLeftTitle;
+    private ListView catList;
+    private GridView grid;
+    private ListView liveList;
+    private LinearLayout guidePane;
+    private TextView btnDayPrev;
+    private TextView tvGuideDay;
+    private TextView btnDayNext;
+    private TextView btnGuideNow;
+    private TextView btnGuideReminders;
+    private ListView guideList;
+    private TextView tvGuideEmpty;
+    private LinearLayout stateBox;
+    private ProgressBar loading;
+    private TextView tvState;
+    private Button btnRetry;
+    private ScrollView accountView;
+    private TextView tabLive;
+    private TextView tabVod;
+    private TextView tabSeries;
+    private TextView tabGuide;
+    private TextView tabAccount;
+
+    private View cardDevice;
+    private TextView tvAccTitle;
+    private TextView tvAccSubtitle;
+    private TextView tvAccNameLabel;
+    private TextView tvAccServerLabel;
+    private TextView tvAccMac;
+    private TextView tvAccPw;
+    private TextView tvAccName;
+    private TextView tvAccStatus;
+    private TextView tvAccExpires;
+    private TextView tvAccServer;
+    private TextView tvAccInfo;
+    private TextView tvAccLock;
+    private Button btnAccRefresh;
+    private Button btnAccServer;
+    private Button btnAccUpdate;
+    private Button btnAccUpdateUrl;
+    private Button btnAccLock;
+    private Button btnAccPin;
+    private Button btnAccHideCats;
+    private Button btnAccRemovePin;
+    private Button btnAccZapFav;
+    private Button btnAccReminders;
+    private Button btnAccExport;
+    private Button btnAccImport;
+
+    private final ArrayList<Models.Category> cats = new ArrayList<>();
+    private final ArrayList<Models.Tile> tiles = new ArrayList<>();
+    private final HashMap<Integer, ArrayList<Models.Category>> catsMem = new HashMap<>();
+    private final String[] selectedCat = new String[3];
+
+    private CategoryAdapter catAdapter;
+    private TileAdapter tileAdapter;
+    private LiveAdapter liveAdapter;
+
+    private int tab = 0;
+    private String currentCatId = null;
+    private int gen = 0;
+
+    // search
+    private boolean searchMode = false;
+    private boolean suppressSearch = false;
+    private String searchQuery = "";
+    private int searchGen = 0;
+    private ArrayList<Models.Tile> liveAll = null;
+    private ArrayList<Models.Tile> vodAll = null;
+    private ArrayList<Models.Tile> seriesAll = null;
+    private final Runnable searchTask = new Runnable() {
+        @Override
+        public void run() {
+            if (searchMode && !destroyed) performSearch(searchQuery);
+        }
+    };
+
+    // parental lock (session unlock only)
+    private boolean unlocked = false;
+    private List<String> hiddenCats = new ArrayList<>();
+    private int pinFails = 0;
+    private long pinBlockedUntil = 0;
+
+    // update
+    private boolean updateBusy = false;
+    private boolean initialFocusDone = false;
+    private String pendingExport = null;
+
+    // live channel list: EPG for the visible channels
+    private int liveEpgGen = 0;
+
+    // guide search results (kind = "epg" tiles)
+    private final HashMap<String, Models.Programme> guideSearchProgs = new HashMap<>();
+    private final HashMap<String, Models.Tile> guideSearchChannels = new HashMap<>();
+
+    private static class GuideHit {
+        final Models.Tile ch;
+        final Models.Programme p;
+        GuideHit(Models.Tile ch, Models.Programme p) {
+            this.ch = ch;
+            this.p = p;
+        }
+    }
+
+    // guide
+    private final ArrayList<Models.Tile> guideChannels = new ArrayList<>();
+    private GuideAdapter guideAdapter;
+    private int guideSelected = -1;
+    private int guideDayOffset = 0;
+    private final HashMap<String, ArrayList<Models.Programme>> epgCache = new HashMap<>();
+    private final ArrayList<Models.Programme> guideProgrammes = new ArrayList<>();
+    private ProgrammeAdapter progAdapter;
+    private String guideShownChannelId = "";
+    private String guideWantedKey = "";
+    private long overviewDayFor = -1;
+    private boolean overviewLoading = false;
+    private int overviewGen = 0;
+    private final SimpleDateFormat hhmm = new SimpleDateFormat("HH:mm", Locale.GERMANY);
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        prefs = new Prefs(this);
+        if (!prefs.isLoggedIn()) {
+            startActivity(new Intent(this, ActivationActivity.class));
+            finish();
+            return;
+        }
+        api = new Api(this);
+        hiddenCats = prefs.getHiddenCats();
+        ImageLoader.init(this);
+        setContentView(R.layout.activity_main);
+
+        header = findViewById(R.id.header);
+        tvBrand = findViewById(R.id.tvBrand);
+        tvTag = findViewById(R.id.tvTag);
+        btnSearch = findViewById(R.id.btnSearch);
+        searchRow = findViewById(R.id.searchRow);
+        etSearch = findViewById(R.id.etSearch);
+        btnSearchClose = findViewById(R.id.btnSearchClose);
+        browser = findViewById(R.id.browser);
+        leftPane = findViewById(R.id.leftPane);
+        leftDivider = findViewById(R.id.leftDivider);
+        tvLeftTitle = findViewById(R.id.tvLeftTitle);
+        catList = findViewById(R.id.catList);
+        grid = findViewById(R.id.grid);
+        liveList = findViewById(R.id.liveList);
+        guidePane = findViewById(R.id.guidePane);
+        btnDayPrev = findViewById(R.id.btnDayPrev);
+        tvGuideDay = findViewById(R.id.tvGuideDay);
+        btnDayNext = findViewById(R.id.btnDayNext);
+        btnGuideNow = findViewById(R.id.btnGuideNow);
+        btnGuideReminders = findViewById(R.id.btnGuideReminders);
+        guideList = findViewById(R.id.guideList);
+        tvGuideEmpty = findViewById(R.id.tvGuideEmpty);
+        stateBox = findViewById(R.id.stateBox);
+        loading = findViewById(R.id.loading);
+        tvState = findViewById(R.id.tvState);
+        btnRetry = findViewById(R.id.btnRetry);
+        accountView = findViewById(R.id.accountView);
+        tabLive = findViewById(R.id.tabLive);
+        tabVod = findViewById(R.id.tabVod);
+        tabSeries = findViewById(R.id.tabSeries);
+        tabGuide = findViewById(R.id.tabGuide);
+        tabAccount = findViewById(R.id.tabAccount);
+
+        cardDevice = findViewById(R.id.cardDevice);
+        tvAccTitle = findViewById(R.id.tvAccTitle);
+        tvAccSubtitle = findViewById(R.id.tvAccSubtitle);
+        tvAccNameLabel = findViewById(R.id.tvAccNameLabel);
+        tvAccServerLabel = findViewById(R.id.tvAccServerLabel);
+        tvAccMac = findViewById(R.id.tvAccMac);
+        tvAccPw = findViewById(R.id.tvAccPw);
+        tvAccName = findViewById(R.id.tvAccName);
+        tvAccStatus = findViewById(R.id.tvAccStatus);
+        tvAccExpires = findViewById(R.id.tvAccExpires);
+        tvAccServer = findViewById(R.id.tvAccServer);
+        tvAccInfo = findViewById(R.id.tvAccInfo);
+        tvAccLock = findViewById(R.id.tvAccLock);
+        btnAccRefresh = findViewById(R.id.btnAccRefresh);
+        btnAccServer = findViewById(R.id.btnAccServer);
+        btnAccUpdate = findViewById(R.id.btnAccUpdate);
+        btnAccUpdateUrl = findViewById(R.id.btnAccUpdateUrl);
+        btnAccLock = findViewById(R.id.btnAccLock);
+        btnAccPin = findViewById(R.id.btnAccPin);
+        btnAccHideCats = findViewById(R.id.btnAccHideCats);
+        btnAccRemovePin = findViewById(R.id.btnAccRemovePin);
+        btnAccZapFav = findViewById(R.id.btnAccZapFav);
+        btnAccReminders = findViewById(R.id.btnAccReminders);
+        btnAccExport = findViewById(R.id.btnAccExport);
+        btnAccImport = findViewById(R.id.btnAccImport);
+
+        catAdapter = new CategoryAdapter();
+        tileAdapter = new TileAdapter();
+        liveAdapter = new LiveAdapter();
+        guideAdapter = new GuideAdapter();
+        progAdapter = new ProgrammeAdapter();
+        catList.setAdapter(catAdapter);
+        grid.setAdapter(tileAdapter);
+        liveList.setAdapter(liveAdapter);
+        guideList.setAdapter(progAdapter);
+
+        float d = getResources().getDisplayMetrics().density;
+        int screenWdp = (int) (getResources().getDisplayMetrics().widthPixels / d);
+        if (screenWdp < 620) {
+            ViewGroup.LayoutParams lp = leftPane.getLayoutParams();
+            lp.width = Math.round(140 * d);
+            leftPane.setLayoutParams(lp);
+            // Compact header for phones: five tabs and the search button must fit.
+            header.setPadding(Math.round(10 * d), 0, Math.round(4 * d), 0);
+            tvBrand.setTextSize(17);
+            tvTag.setVisibility(View.GONE);
+            TextView[] tabs = {tabLive, tabVod, tabSeries, tabGuide, tabAccount};
+            for (TextView tb : tabs) {
+                tb.setTextSize(12);
+                tb.setPadding(Math.round(6 * d), 0, Math.round(6 * d), 0);
+                LinearLayout.LayoutParams tlp = (LinearLayout.LayoutParams) tb.getLayoutParams();
+                tlp.setMarginStart(Math.round(1 * d));
+                tb.setLayoutParams(tlp);
+            }
+            ViewGroup.LayoutParams slp = btnSearch.getLayoutParams();
+            slp.width = Math.round(32 * d);
+            slp.height = Math.round(40 * d);
+            btnSearch.setLayoutParams(slp);
+            btnSearch.setPadding(Math.round(6 * d), Math.round(6 * d), Math.round(6 * d), Math.round(6 * d));
+            ViewGroup.MarginLayoutParams smlp = (ViewGroup.MarginLayoutParams) btnSearch.getLayoutParams();
+            smlp.setMarginEnd(Math.round(2 * d));
+            btnSearch.setLayoutParams(smlp);
+        }
+
+        tabLive.setOnClickListener(v -> switchTab(TAB_LIVE));
+        tabVod.setOnClickListener(v -> switchTab(TAB_VOD));
+        tabSeries.setOnClickListener(v -> switchTab(TAB_SERIES));
+        tabGuide.setOnClickListener(v -> switchTab(TAB_GUIDE));
+        tabAccount.setOnClickListener(v -> switchTab(TAB_ACCOUNT));
+        btnSearch.setOnClickListener(v -> openSearch());
+        btnSearchClose.setOnClickListener(v -> exitSearchMode(true));
+
+        etSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
+            @Override public void afterTextChanged(Editable s) { onSearchTextChanged(s == null ? "" : s.toString()); }
+        });
+
+        btnRetry.setOnClickListener(v -> retryCurrent());
+        btnAccRefresh.setOnClickListener(v -> refreshPing(true));
+        btnAccServer.setOnClickListener(v -> changeServerDialog());
+        btnAccUpdate.setOnClickListener(v -> checkForUpdate(true));
+        btnAccUpdateUrl.setOnClickListener(v -> updateUrlDialog(false));
+        btnAccPin.setOnClickListener(v -> changePinDialog());
+        btnAccRemovePin.setOnClickListener(v -> removePinDialog());
+        btnAccHideCats.setOnClickListener(v -> chooseHiddenCatsDialog());
+        btnAccZapFav.setOnClickListener(v -> {
+            prefs.setZapFavorites(!prefs.isZapFavorites());
+            updateComfortLabels();
+            Toast.makeText(this, prefs.isZapFavorites() ? "Zappen nutzt jetzt die Favoriten." : "Zappen nutzt wieder alle Sender der Kategorie.", Toast.LENGTH_SHORT).show();
+        });
+        btnAccReminders.setOnClickListener(v -> openRemindersDialog());
+        btnAccExport.setOnClickListener(v -> exportData());
+        btnAccImport.setOnClickListener(v -> confirmImportDialog());
+        btnAccLock.setOnClickListener(v -> {
+            unlocked = false;
+            resetGuide();
+            applyAccountLabels();
+            // The focused button gets hidden; keep the remote focus inside the account page.
+            btnAccRefresh.requestFocus();
+            Toast.makeText(this, "Kindersicherung ist wieder aktiv.", Toast.LENGTH_SHORT).show();
+        });
+        btnDayPrev.setOnClickListener(v -> {
+            if (guideDayOffset > -1) {
+                guideDayOffset--;
+                showGuideForSelection();
+            }
+        });
+        btnDayNext.setOnClickListener(v -> {
+            if (guideDayOffset < 6) {
+                guideDayOffset++;
+                showGuideForSelection();
+            }
+        });
+        btnGuideNow.setOnClickListener(v -> {
+            guideDayOffset = 0;
+            showGuideForSelection();
+        });
+        btnGuideReminders.setOnClickListener(v -> openRemindersDialog());
+
+        catList.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (tab == TAB_GUIDE) selectGuideAt(position);
+                else selectCategoryAt(position);
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) { }
+        });
+        catList.setOnItemClickListener((parent, view, position, id) -> {
+            if (tab == TAB_GUIDE) {
+                selectGuideAt(position);
+            } else if (tab == TAB_LIVE && position >= 0 && position < cats.size() && REC_ID.equals(cats.get(position).id)) {
+                loadItems(TAB_LIVE, cats.get(position)); // opens the recordings list
+            } else {
+                selectCategoryAt(position);
+            }
+        });
+
+        // TV: when the category/channel list gets D-pad focus, align its selection with the loaded content.
+        catList.setOnFocusChangeListener((v, hasFocus) -> {
+            if (!hasFocus || destroyed) return;
+            if (tab == TAB_GUIDE) {
+                final int want = guideSelected;
+                if (want < 0 || want >= guideChannels.size()) return;
+                guideAdapter.selectedPos = want;
+                guideAdapter.notifyDataSetChanged();
+                catList.post(() -> {
+                    if (!destroyed && tab == TAB_GUIDE && catList.isFocused() && want < guideChannels.size()) catList.setSelection(want);
+                });
+            } else if (tab <= TAB_SERIES) {
+                int want = -1;
+                for (int i = 0; i < cats.size(); i++) {
+                    if (cats.get(i).id.equals(currentCatId)) { want = i; break; }
+                }
+                if (want < 0) return;
+                final int w = want;
+                catAdapter.selectedPos = w;
+                catAdapter.notifyDataSetChanged();
+                catList.post(() -> {
+                    if (!destroyed && tab <= TAB_SERIES && catList.isFocused() && w < cats.size()) catList.setSelection(w);
+                });
+            }
+        });
+
+        guideList.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= guideProgrammes.size()) return;
+            if (guideSelected < 0 || guideSelected >= guideChannels.size()) return;
+            openProgrammeDialog(guideChannels.get(guideSelected), guideProgrammes.get(position));
+        });
+
+        // TV: a programme list without a selection jumps to its first (oldest) row when it gets focus.
+        // Start at the running or next programme instead.
+        guideList.setOnFocusChangeListener((v, hasFocus) -> {
+            if (!hasFocus || destroyed) return;
+            final int want = currentProgrammeIndex();
+            if (want < 0) return;
+            guideList.post(() -> {
+                if (!destroyed && tab == TAB_GUIDE && guideList.isFocused() && want < guideProgrammes.size()) {
+                    guideList.setSelection(want);
+                }
+            });
+        });
+
+        grid.setOnItemClickListener((parent, view, position, id) -> {
+            if (position >= 0 && position < tiles.size()) onTileClick(tiles.get(position));
+        });
+        grid.setOnItemLongClickListener((parent, view, position, id) ->
+                position >= 0 && position < tiles.size() && onTileLongClick(tiles.get(position)));
+        liveList.setOnItemClickListener((parent, view, position, id) -> {
+            if (position >= 0 && position < tiles.size()) onTileClick(tiles.get(position));
+        });
+        liveList.setOnItemLongClickListener((parent, view, position, id) ->
+                position >= 0 && position < tiles.size() && onTileLongClick(tiles.get(position)));
+
+        grid.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if ((r - l) != (or - ol)) updateColumns();
+        });
+
+        // TV: GridView swallows the first arrow key after focus arrives until its selection is valid.
+        grid.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus && !destroyed) {
+                grid.post(() -> {
+                    if (!destroyed && grid.isFocused() && grid.getVisibility() == View.VISIBLE) grid.setSelection(0);
+                });
+            }
+        });
+        liveList.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus && !destroyed) {
+                liveList.post(() -> {
+                    if (!destroyed && liveList.isFocused() && liveList.getVisibility() == View.VISIBLE) liveList.setSelection(0);
+                });
+            }
+        });
+
+        // TV remote: fixed focus paths between header, categories and content.
+        grid.setNextFocusLeftId(R.id.catList);
+        grid.setNextFocusRightId(R.id.grid);
+        liveList.setNextFocusLeftId(R.id.catList);
+        liveList.setNextFocusRightId(R.id.liveList);
+        guideList.setNextFocusLeftId(R.id.catList);
+        guideList.setNextFocusRightId(R.id.guideList);
+        guideList.setNextFocusUpId(R.id.btnGuideNow);
+        btnSearch.setNextFocusDownId(R.id.catList);
+        etSearch.setNextFocusDownId(R.id.grid);
+        btnSearchClose.setNextFocusDownId(R.id.grid);
+        // Guide day bar and comfort buttons.
+        btnDayPrev.setNextFocusLeftId(R.id.catList);
+        btnDayPrev.setNextFocusRightId(R.id.btnDayNext);
+        btnDayPrev.setNextFocusDownId(R.id.btnGuideNow);
+        btnDayPrev.setNextFocusUpId(R.id.tabGuide);
+        btnDayNext.setNextFocusLeftId(R.id.btnDayPrev);
+        btnDayNext.setNextFocusDownId(R.id.btnGuideNow);
+        btnDayNext.setNextFocusUpId(R.id.tabGuide);
+        btnGuideNow.setNextFocusLeftId(R.id.catList);
+        btnGuideNow.setNextFocusRightId(R.id.btnGuideReminders);
+        btnGuideNow.setNextFocusDownId(R.id.guideList);
+        btnGuideNow.setNextFocusUpId(R.id.btnDayPrev);
+        btnGuideReminders.setNextFocusLeftId(R.id.btnGuideNow);
+        btnGuideReminders.setNextFocusRightId(R.id.btnGuideReminders);
+        btnGuideReminders.setNextFocusDownId(R.id.guideList);
+        btnGuideReminders.setNextFocusUpId(R.id.btnDayNext);
+        // Konto page: UP from the top-most button returns to the tab bar instead of dropping focus.
+        View.OnKeyListener accTopUp = (v, keyCode, event) -> {
+            if (event.getAction() != KeyEvent.ACTION_DOWN || keyCode != KeyEvent.KEYCODE_DPAD_UP) return false;
+            if (v == btnAccPin) {
+                tabAccount.requestFocus();
+                return true;
+            }
+            if (v == btnAccLock && !prefs.isDirect()) {
+                tabAccount.requestFocus();
+                return true;
+            }
+            if (v == btnAccRefresh && !prefs.isDirect() && btnAccLock.getVisibility() != View.VISIBLE) {
+                tabAccount.requestFocus();
+                return true;
+            }
+            return false;
+        };
+        btnAccPin.setOnKeyListener(accTopUp);
+        btnAccLock.setOnKeyListener(accTopUp);
+        btnAccRefresh.setOnKeyListener(accTopUp);
+
+        int startTab = savedInstanceState != null ? savedInstanceState.getInt("tab", 0) : 0;
+        if (startTab < 0 || startTab > TAB_ACCOUNT) startTab = 0;
+        if (savedInstanceState != null) {
+            selectedCat[0] = savedInstanceState.getString("sel0");
+            selectedCat[1] = savedInstanceState.getString("sel1");
+            selectedCat[2] = savedInstanceState.getString("sel2");
+            guideDayOffset = savedInstanceState.getInt("guideday", 0);
+        }
+        ready = true;
+        switchTab(startTab);
+        refreshPing(false);
+        ui.postDelayed(() -> {
+            if (!destroyed) checkForUpdate(false);
+        }, 1500);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt("tab", tab);
+        outState.putString("sel0", selectedCat[0]);
+        outState.putString("sel1", selectedCat[1]);
+        outState.putString("sel2", selectedCat[2]);
+        outState.putInt("guideday", guideDayOffset);
+    }
+
+    // ---------------------------------------------------------------- tabs
+
+    private void updateTabs() {
+        tabLive.setSelected(tab == TAB_LIVE);
+        tabVod.setSelected(tab == TAB_VOD);
+        tabSeries.setSelected(tab == TAB_SERIES);
+        tabGuide.setSelected(tab == TAB_GUIDE);
+        tabAccount.setSelected(tab == TAB_ACCOUNT);
+    }
+
+    private boolean lockActive() { return !prefs.getPin().isEmpty(); }
+
+    private boolean vodSeriesLocked() { return lockActive() && !unlocked; }
+
+    /** True while hidden categories must be filtered (categories hidden and not unlocked). */
+    private boolean hiddenLocked() { return !hiddenCats.isEmpty() && (!lockActive() || !unlocked); }
+
+    private boolean isHidden(String prefix, String catId) {
+        return catId != null && !catId.isEmpty() && hiddenLocked() && hiddenCats.contains(prefix + ":" + catId);
+    }
+
+    private void askPin(final int targetTab) {
+        if (System.currentTimeMillis() < pinBlockedUntil) {
+            Toast.makeText(this, "Zu viele Fehlversuche. Bitte warte kurz.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final EditText et = newPinField("PIN");
+        new AlertDialog.Builder(this)
+                .setTitle("Kindersicherung")
+                .setMessage("Gib die PIN ein, um Filme und Serien zu öffnen.")
+                .setView(wrapPin(et))
+                .setPositiveButton("OK", (d, w) -> {
+                    String in = et.getText().toString().trim();
+                    if (in.equals(prefs.getPin())) {
+                        pinFails = 0;
+                        unlocked = true;
+                        resetGuide();
+                        applyAccountLabels();
+                        switchTab(targetTab);
+                    } else {
+                        pinFails++;
+                        if (pinFails >= 5) {
+                            pinFails = 0;
+                            pinBlockedUntil = System.currentTimeMillis() + 30000;
+                            Toast.makeText(MainActivity.this, "Zu viele Fehlversuche. Bitte warte 30 Sekunden.", Toast.LENGTH_LONG).show();
+                        } else {
+                            Toast.makeText(MainActivity.this, "Falsche PIN.", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    /** TV remote: explicit focus links between header tabs, category list and content. */
+    private void applyFocusMap(int t) {
+        int activeTab;
+        switch (t) {
+            case TAB_VOD: activeTab = R.id.tabVod; break;
+            case TAB_SERIES: activeTab = R.id.tabSeries; break;
+            case TAB_GUIDE: activeTab = R.id.tabGuide; break;
+            case TAB_ACCOUNT: activeTab = R.id.tabAccount; break;
+            default: activeTab = R.id.tabLive; break;
+        }
+        int tabDown;
+        if (searchMode) {
+            tabDown = t == TAB_ACCOUNT ? View.NO_ID : R.id.grid;
+        } else {
+            tabDown = t == TAB_ACCOUNT ? View.NO_ID : (t == TAB_GUIDE ? R.id.btnDayPrev : (t == TAB_LIVE ? R.id.liveList : R.id.grid));
+        }
+        tabLive.setNextFocusDownId(tabDown);
+        tabVod.setNextFocusDownId(tabDown);
+        tabSeries.setNextFocusDownId(tabDown);
+        tabGuide.setNextFocusDownId(tabDown);
+        tabAccount.setNextFocusDownId(tabDown);
+        catList.setNextFocusUpId(activeTab);
+        grid.setNextFocusUpId(activeTab);
+        liveList.setNextFocusUpId(activeTab);
+        catList.setNextFocusRightId(t == TAB_GUIDE ? R.id.guideList : (t == TAB_LIVE ? R.id.liveList : R.id.grid));
+        if (searchMode) {
+            catList.setNextFocusUpId(R.id.etSearch);
+            grid.setNextFocusUpId(R.id.etSearch);
+            liveList.setNextFocusUpId(R.id.etSearch);
+        }
+    }
+
+    private void switchTab(final int t) {
+        if ((t == TAB_VOD || t == TAB_SERIES) && vodSeriesLocked()) {
+            askPin(t);
+            return;
+        }
+        tab = t;
+        updateTabs();
+        applyFocusMap(t);
+        exitSearchMode(false);
+        if (t == TAB_ACCOUNT) {
+            browser.setVisibility(View.GONE);
+            accountView.setVisibility(View.VISIBLE);
+            showAccount();
+            return;
+        }
+        accountView.setVisibility(View.GONE);
+        if (t == TAB_GUIDE) {
+            enterGuide();
+            return;
+        }
+        browser.setVisibility(View.VISIBLE);
+        leftPane.setVisibility(View.VISIBLE);
+        leftDivider.setVisibility(View.VISIBLE);
+        tvLeftTitle.setText("Kategorien");
+        guidePane.setVisibility(View.GONE);
+        grid.setVisibility(View.INVISIBLE);
+        liveList.setVisibility(View.GONE);
+        if (catList.getAdapter() != catAdapter) catList.setAdapter(catAdapter);
+        gen++;
+        currentCatId = null;
+        tiles.clear();
+        notifyTileAdapters();
+        loading.setVisibility(View.GONE);
+        stateBox.setVisibility(View.GONE);
+
+        ArrayList<Models.Category> cached = catsMem.get(t);
+        if (cached != null) {
+            showCategories(t, cached);
+        } else {
+            cats.clear();
+            catAdapter.notifyDataSetChanged();
+            loadCategories(t);
+        }
+    }
+
+    private void selectCategoryAt(int position) {
+        if (tab >= TAB_GUIDE || destroyed) return;
+        if (position < 0 || position >= cats.size()) return;
+        Models.Category c = cats.get(position);
+        if (catAdapter.selectedPos != position) {
+            catAdapter.selectedPos = position;
+            catAdapter.notifyDataSetChanged();
+        }
+        // "Aufnahmen" opens only on OK/click, not while moving through the list with the remote.
+        if (tab == TAB_LIVE && REC_ID.equals(c.id)) return;
+        if (!c.id.equals(currentCatId)) loadItems(tab, c);
+    }
+
+    private Models.Category findCat(String id) {
+        if (id == null) return null;
+        for (Models.Category c : cats) {
+            if (id.equals(c.id)) return c;
+        }
+        return null;
+    }
+
+    private void rebuildSideCategories(int t) {
+        if (t < 0 || t > TAB_SERIES) return;
+        ArrayList<Models.Category> real = catsMem.get(t);
+        if (real == null || tab != t || searchMode) return;
+        showCategories(t, real);
+    }
+
+    private void loadCategories(final int t) {
+        final int req = gen;
+        showLoading(true);
+        String action = TAB_CATEGORY_ACTION[t];
+        exec.execute(() -> {
+            try {
+                JSONObject r = api.xtreamCached(prefs.getServer(), prefs.getToken(), action, null, "cats_" + t);
+                final List<Models.Category> parsed = Models.parseCategories(Api.asArray(r));
+                ui.post(() -> {
+                    if (destroyed || tab != t || req != gen) return;
+                    if (parsed.isEmpty()) {
+                        cats.clear();
+                        catAdapter.notifyDataSetChanged();
+                        showState("Keine Kategorien gefunden.");
+                        return;
+                    }
+                    catsMem.put(t, new ArrayList<>(parsed));
+                    showCategories(t, parsed);
+                });
+            } catch (final Exception e) {
+                ui.post(() -> {
+                    if (destroyed || tab != t || req != gen) return;
+                    if (handleSessionError(e)) return;
+                    showState(errorText(e));
+                });
+            }
+        });
+    }
+
+    private void showCategories(final int t, List<Models.Category> real) {
+        ArrayList<Models.Category> display = new ArrayList<>();
+        if (t == TAB_LIVE) {
+            display.add(new Models.Category(FAV_ID, FAV_NAME));
+            display.add(new Models.Category(REC_ID, "Aufnahmen"));
+        } else {
+            String kind = TAB_KIND[t];
+            if (!prefs.getProgressList(kind).isEmpty()) display.add(new Models.Category(RESUME_ID, "Weiterschauen"));
+            if (!prefs.getWatchlist(kind).isEmpty()) display.add(new Models.Category(WATCH_ID, "★ Merkliste"));
+        }
+        for (Models.Category c : real) {
+            if (isHidden(TAB_PREFIX[t], c.id)) continue;
+            display.add(c);
+        }
+        cats.clear();
+        cats.addAll(display);
+        catAdapter.notifyDataSetChanged();
+        if (cats.isEmpty()) {
+            showState("Keine Kategorien gefunden.");
+            return;
+        }
+        String want = selectedCat[t];
+        int idx = 0;
+        if (want != null) {
+            for (int i = 0; i < cats.size(); i++) {
+                if (cats.get(i).id.equals(want)) { idx = i; break; }
+            }
+        } else {
+            // First visit: prefer a real category over the "Favourites" pseudo entry.
+            for (int i = 0; i < cats.size(); i++) {
+                if (!cats.get(i).id.startsWith("__")) { idx = i; break; }
+            }
+        }
+        final int sel = idx;
+        final int tabNow = t;
+        catAdapter.selectedPos = sel;
+        catAdapter.notifyDataSetChanged();
+        catList.post(() -> {
+            if (destroyed || tab != tabNow || searchMode) return;
+            catList.setSelection(sel);
+            if (catAdapter.selectedPos != sel) {
+                // List selection callbacks fired during layout can overwrite the marker.
+                catAdapter.selectedPos = sel;
+                catAdapter.notifyDataSetChanged();
+            }
+            if (sel < cats.size()) {
+                Models.Category c = cats.get(sel);
+                if (!c.id.equals(currentCatId)) loadItems(tabNow, c);
+            }
+        });
+    }
+
+    private void loadItems(final int t, final Models.Category c) {
+        if (t == TAB_LIVE && REC_ID.equals(c.id)) {
+            startActivity(new Intent(this, RecordingsActivity.class));
+            return;
+        }
+        currentCatId = c.id;
+        selectedCat[t] = c.id;
+        final int req = ++gen;
+
+        if (t == TAB_LIVE && FAV_ID.equals(c.id)) {
+            ArrayList<Models.Tile> favs = new ArrayList<>();
+            for (Models.LiveChannel ch : prefs.getFavorites()) {
+                if (!isHidden("live", ch.catId)) favs.add(liveTile(ch));
+            }
+            if (favs.isEmpty()) {
+                showState("Noch keine Favoriten.\nHalte auf einem Sender OK gedrückt, um ihn hier abzulegen.", false);
+            } else {
+                applyTiles(favs);
+            }
+            return;
+        }
+
+        if ((t == TAB_VOD || t == TAB_SERIES) && (RESUME_ID.equals(c.id) || WATCH_ID.equals(c.id))) {
+            String kind = TAB_KIND[t];
+            ArrayList<Models.Tile> out = new ArrayList<>();
+            if (RESUME_ID.equals(c.id)) {
+                HashSet<String> seenSeries = new HashSet<>();
+                for (JSONObject o : prefs.getProgressList(kind)) {
+                    if (isHidden(TAB_PREFIX[t], o.optString("cat", ""))) continue;
+                    Models.Tile tl = storedTile(o, kind);
+                    if (t == TAB_SERIES) {
+                        // Episodes are stored by episode id; the list needs the series id + name to reopen the series.
+                        String sid = o.optString("sid", "");
+                        String sname = o.optString("sname", "");
+                        if (!sid.isEmpty()) tl.id = sid;
+                        if (!sname.isEmpty()) tl.name = sname;
+                        // One "Weiterschauen" entry per series (the most recently watched episode comes first).
+                        if (!seenSeries.add(tl.id.isEmpty() ? o.optString("id", "") : tl.id)) continue;
+                    }
+                    long pos = o.optLong("pos", 0);
+                    long dur = o.optLong("dur", 0);
+                    tl.sub = dur > 0 ? Math.min(99, pos * 100 / dur) + " % gesehen" : "Weiterschauen";
+                    out.add(tl);
+                }
+                if (out.isEmpty()) {
+                    showState("Noch nichts angefangen.\nÖffne einen Film oder eine Folge – der Fortschritt wird automatisch gespeichert.", false);
+                } else {
+                    applyTiles(out);
+                }
+            } else {
+                for (JSONObject o : prefs.getWatchlist(kind)) {
+                    if (isHidden(TAB_PREFIX[t], o.optString("cat", ""))) continue;
+                    out.add(storedTile(o, kind));
+                }
+                if (out.isEmpty()) {
+                    showState("Die Merkliste ist leer.\nHalte auf einem Film oder einer Serie OK gedrückt, um sie hier abzulegen.", false);
+                } else {
+                    applyTiles(out);
+                }
+            }
+            return;
+        }
+
+        showLoading(true);
+        String action = TAB_LIST_ACTION[t];
+        Map<String, String> params = new HashMap<>();
+        params.put("category_id", c.id);
+        final String cacheKey = TAB_PREFIX[t] + "_" + c.id;
+        exec.execute(() -> {
+            try {
+                JSONObject r = api.xtreamCached(prefs.getServer(), prefs.getToken(), action, params, cacheKey);
+                final org.json.JSONArray arr = Api.asArray(r);
+                final List<Models.Tile> parsed = t == TAB_LIVE ? Models.parseLive(arr, c.id)
+                        : (t == TAB_VOD ? Models.parseVod(arr, c.id) : Models.parseSeries(arr, c.id));
+                // Some providers omit category_id in stream lists: fall back to the category being loaded.
+                for (Models.Tile tile : parsed) {
+                    if (tile.cat == null || tile.cat.isEmpty()) tile.cat = c.id;
+                    if (tile.live != null && (tile.live.catId == null || tile.live.catId.isEmpty())) tile.live.catId = c.id;
+                }
+                ui.post(() -> {
+                    if (destroyed || req != gen) return;
+                    if (parsed.isEmpty()) showState("Keine Einträge in dieser Kategorie.");
+                    else applyTiles(parsed);
+                });
+            } catch (final Exception e) {
+                ui.post(() -> {
+                    if (destroyed || req != gen) return;
+                    if (handleSessionError(e)) return;
+                    showState(errorText(e));
+                });
+            }
+        });
+    }
+
+    private static Models.Tile liveTile(Models.LiveChannel ch) {
+        Models.Tile tl = new Models.Tile();
+        tl.id = ch.id;
+        tl.name = ch.name;
+        tl.logo = ch.logo;
+        tl.kind = "live";
+        tl.ext = "ts";
+        tl.sub = "";
+        tl.live = ch;
+        return tl;
+    }
+
+    private static Models.Tile storedTile(JSONObject o, String kind) {
+        Models.Tile tl = new Models.Tile();
+        tl.kind = kind;
+        tl.id = o.optString("id", "");
+        tl.name = o.optString("name", "");
+        tl.logo = o.optString("logo", "");
+        tl.ext = o.optString("ext", "mp4");
+        tl.cat = o.optString("cat", "");
+        tl.sub = "";
+        return tl;
+    }
+
+    private void retryCurrent() {
+        if (tab == TAB_ACCOUNT) return;
+        if (tab == TAB_GUIDE) {
+            if (guideChannels.isEmpty()) {
+                gen++;
+                enterGuide();
+            } else {
+                showGuideForSelection();
+            }
+            return;
+        }
+        Models.Category current = findCat(currentCatId);
+        if (current != null) {
+            loadItems(tab, current);
+        } else {
+            catsMem.remove(tab);
+            switchTab(tab);
+        }
+    }
+
+    private void showLoading(boolean show) {
+        loading.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) {
+            grid.setVisibility(View.INVISIBLE);
+            liveList.setVisibility(View.GONE);
+            guidePane.setVisibility(View.GONE);
+            stateBox.setVisibility(View.GONE);
+        }
+    }
+
+    private void showState(String msg) {
+        showState(msg, true);
+    }
+
+    private void showState(String msg, boolean showRetry) {
+        loading.setVisibility(View.GONE);
+        tiles.clear();
+        notifyTileAdapters();
+        grid.setVisibility(View.INVISIBLE);
+        liveList.setVisibility(View.GONE);
+        guidePane.setVisibility(View.GONE);
+        stateBox.setVisibility(View.VISIBLE);
+        tvState.setText(msg);
+        btnRetry.setVisibility(showRetry ? View.VISIBLE : View.GONE);
+    }
+
+    /** Both adapters share the tile list; keep them in sync so hidden views never hold stale data. */
+    private void notifyTileAdapters() {
+        tileAdapter.notifyDataSetChanged();
+        liveAdapter.notifyDataSetChanged();
+    }
+
+    private void applyTiles(List<Models.Tile> list) {
+        tiles.clear();
+        tiles.addAll(list);
+        notifyTileAdapters();
+        stateBox.setVisibility(View.GONE);
+        loading.setVisibility(View.GONE);
+        guidePane.setVisibility(View.GONE);
+        // Live channels are shown as a list with the current programme under each channel.
+        boolean liveMode = tab == TAB_LIVE && !searchMode && !tiles.isEmpty() && "live".equals(tiles.get(0).kind);
+        if (liveMode) {
+            grid.setVisibility(View.GONE);
+            liveList.setVisibility(View.VISIBLE);
+            liveList.post(() -> liveList.setSelection(0));
+            ensureLiveEpg(new ArrayList<>(tiles));
+        } else {
+            liveList.setVisibility(View.GONE);
+            grid.setVisibility(View.VISIBLE);
+            updateColumns();
+            grid.post(() -> grid.setSelection(0));
+        }
+        if (!initialFocusDone && !searchMode) {
+            // TV: start in the content so the remote can pick a channel or film right away.
+            initialFocusDone = true;
+            final View target = liveMode ? liveList : grid;
+            target.post(() -> {
+                if (!destroyed && target.getVisibility() == View.VISIBLE) target.requestFocus();
+            });
+        }
+    }
+
+    private void onTileClick(Models.Tile t) {
+        if ("epg".equals(t.kind)) {
+            Models.Programme p = guideSearchProgs.get(t.id + "|" + t.progStart);
+            Models.Tile ch = guideSearchChannels.get(t.id);
+            if (ch == null) {
+                for (Models.Tile g : guideChannels) {
+                    if (g.id.equals(t.id)) { ch = g; break; }
+                }
+            }
+            if (ch != null && p != null) openProgrammeDialog(ch, p);
+            return;
+        }
+        if ("live".equals(t.kind)) {
+            startPlayer("live", t.id, "ts", t.name, searchMode ? CAT_ALL : currentCatId, t.logo);
+        } else if ("movie".equals(t.kind)) {
+            startPlayer("movie", t.id, t.ext, t.name, t.cat, t.logo);
+        } else {
+            openSeries(t);
+        }
+    }
+
+    private boolean onTileLongClick(Models.Tile t) {
+        if ("live".equals(t.kind) && t.live != null) {
+            boolean added = prefs.toggleFavorite(t.live);
+            Toast.makeText(this, added ? "★ Zu Favoriten hinzugefügt" : "Aus Favoriten entfernt", Toast.LENGTH_SHORT).show();
+            if (!searchMode && tab == TAB_LIVE) {
+                if (FAV_ID.equals(currentCatId)) {
+                    Models.Category cc = findCat(FAV_ID);
+                    if (cc != null) loadItems(TAB_LIVE, cc);
+                }
+            }
+            return true;
+        }
+        if ("movie".equals(t.kind) || "series".equals(t.kind)) {
+            boolean added = prefs.toggleWatch(t.kind, t.id, t.name, t.logo, t.ext, t.cat);
+            Toast.makeText(this, added ? "★ Zur Merkliste hinzugefügt" : "Aus der Merkliste entfernt", Toast.LENGTH_SHORT).show();
+            if (!searchMode && tab <= TAB_SERIES) {
+                if (RESUME_ID.equals(currentCatId) || WATCH_ID.equals(currentCatId)) {
+                    Models.Category cc = findCat(currentCatId);
+                    if (cc != null) loadItems(tab, cc);
+                }
+                rebuildSideCategories(tab);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /** Loads today's programmes for the live channel list so each row can show what is running now. */
+    private void ensureLiveEpg(final List<Models.Tile> list) {
+        final long today = dayStart(0);
+        final List<String> ids = new ArrayList<>();
+        for (Models.Tile t : list) {
+            if (t.live == null) continue;
+            if (epgCache.get(t.id + "|" + today) == null && !ids.contains(t.id)) ids.add(t.id);
+        }
+        if (ids.isEmpty()) return;
+        final int req = ++liveEpgGen;
+        final String base = prefs.getServer();
+        final String token = prefs.getToken();
+        final long fromSec = today / 1000L;
+        final long toSec = (today + DAY_MS) / 1000L;
+        exec.execute(() -> {
+            for (int i = 0; i < ids.size(); i += 100) {
+                if (destroyed || req != liveEpgGen) return;
+                final List<String> chunk = ids.subList(i, Math.min(ids.size(), i + 100));
+                StringBuilder csv = new StringBuilder();
+                for (String cid : chunk) {
+                    if (csv.length() > 0) csv.append(',');
+                    csv.append(cid);
+                }
+                final ArrayList<String> fc = new ArrayList<>(chunk);
+                try {
+                    JSONObject r = api.epgCached(base, token, fromSec, toSec, csv.toString(), "lv_" + csv.toString().hashCode() + "_" + fromSec);
+                    final JSONObject fr = r;
+                    ui.post(() -> {
+                        if (destroyed) return;
+                        mergeEpg(fr, today);
+                        JSONObject chs = fr.optJSONObject("channels");
+                        for (String cid : fc) {
+                            if (chs == null || !chs.has(cid)) epgCache.put(cid + "|" + today, new ArrayList<>());
+                        }
+                        if (tab == TAB_LIVE && liveList.getVisibility() == View.VISIBLE) liveAdapter.notifyDataSetChanged();
+                    });
+                } catch (final Exception e) {
+                    if (e instanceof Api.ApiException && Api.isSessionError(((Api.ApiException) e).code)) {
+                        final String msg = e.getMessage();
+                        ui.post(() -> { if (!destroyed) sessionLost(msg); });
+                        return;
+                    }
+                    ui.post(() -> {
+                        if (destroyed) return;
+                        // On failure keep the cache empty so the next visit retries instead of showing "Kein Programm".
+                        if (tab == TAB_LIVE && liveList.getVisibility() == View.VISIBLE) liveAdapter.notifyDataSetChanged();
+                    });
+                }
+            }
+        });
+    }
+
+    /** Second line of a live row: current programme, next programme or "Kein Programm". */
+    private String liveNowLine(String cid) {
+        ArrayList<Models.Programme> list = epgCache.get(cid + "|" + dayStart(0));
+        if (list == null) return "";
+        if (list.isEmpty()) return "Kein Programm";
+        long now = System.currentTimeMillis();
+        for (Models.Programme p : list) {
+            if (p.s <= now && p.e > now) {
+                return "Jetzt: " + p.title + "  ·  " + hhmm.format(new Date(p.s)) + "–" + hhmm.format(new Date(p.e));
+            }
+        }
+        for (Models.Programme p : list) {
+            if (p.s > now) return "Ab " + hhmm.format(new Date(p.s)) + ": " + p.title;
+        }
+        return "Kein Programm";
+    }
+
+    private void updateColumns() {
+        int w = grid.getWidth();
+        if (w <= 0) return;
+        float d = getResources().getDisplayMetrics().density;
+        int wdp = (int) (w / d);
+        int cols;
+        if (tab == TAB_LIVE) cols = Math.max(2, wdp / 160);
+        else cols = Math.max(2, wdp / 132);
+        if (cols > 8) cols = 8;
+        if (grid.getNumColumns() != cols) grid.setNumColumns(cols);
+    }
+
+    private String errorText(Exception e) {
+        if (e instanceof Api.ApiException) return e.getMessage();
+        return "Server nicht erreichbar.\nPrüfe deine Internetverbindung und versuche es erneut.\n(" + e.getMessage() + ")";
+    }
+
+    private boolean handleSessionError(Exception e) {
+        if (e instanceof Api.ApiException && Api.isSessionError(((Api.ApiException) e).code)) {
+            sessionLost(e.getMessage());
+            return true;
+        }
+        return false;
+    }
+
+    // ---------------------------------------------------------------- search
+
+    private void openSearch() {
+        if (tab == TAB_ACCOUNT) switchTab(TAB_LIVE);
+        if (tab > TAB_GUIDE) return;
+        final boolean guide = tab == TAB_GUIDE;
+        searchMode = true;
+        searchQuery = "";
+        applyFocusMap(tab);
+        searchRow.setVisibility(View.VISIBLE);
+        leftPane.setVisibility(View.GONE);
+        leftDivider.setVisibility(View.GONE);
+        guidePane.setVisibility(View.GONE);
+        liveList.setVisibility(View.GONE);
+        etSearch.setHint(guide ? "Sendung im Guide suchen (heute) …" : "Sender, Filme, Serien suchen …");
+        suppressSearch = true;
+        etSearch.setText("");
+        suppressSearch = false;
+        showState(guide ? "Sendungen von heute durchsuchen.\nTippe mindestens 2 Zeichen." : "Suche nach Sendern, Filmen und Serien.\nTippe mindestens 2 Zeichen.", false);
+        etSearch.requestFocus();
+        ui.postDelayed(() -> {
+            if (destroyed) return;
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(etSearch, InputMethodManager.SHOW_IMPLICIT);
+        }, 150);
+    }
+
+    private void exitSearchMode(boolean reload) {
+        if (!searchMode) {
+            searchRow.setVisibility(View.GONE);
+            return;
+        }
+        searchMode = false;
+        searchGen++;
+        ui.removeCallbacks(searchTask);
+        suppressSearch = true;
+        etSearch.setText("");
+        suppressSearch = false;
+        searchRow.setVisibility(View.GONE);
+        leftPane.setVisibility(View.VISIBLE);
+        leftDivider.setVisibility(View.VISIBLE);
+        applyFocusMap(tab);
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            try { imm.hideSoftInputFromWindow(etSearch.getWindowToken(), 0); } catch (Throwable ignored) { }
+        }
+        guideSearchProgs.clear();
+        guideSearchChannels.clear();
+        if (reload && tab == TAB_GUIDE) {
+            grid.setVisibility(View.GONE);
+            if (guideChannels.isEmpty()) {
+                enterGuide();
+                btnSearch.requestFocus();
+                return;
+            }
+            showGuideForSelection();
+            btnSearch.requestFocus();
+            return;
+        }
+        if (reload && tab <= TAB_SERIES) {
+            Models.Category cur = findCat(currentCatId);
+            if (cur != null) loadItems(tab, cur);
+            else switchTab(tab);
+            btnSearch.requestFocus();
+        }
+    }
+
+    private void onSearchTextChanged(String s) {
+        if (suppressSearch || !searchMode) return;
+        searchQuery = s == null ? "" : s.trim();
+        ui.removeCallbacks(searchTask);
+        if (searchQuery.length() < 2) {
+            searchGen++;
+            loading.setVisibility(View.GONE);
+            showState(tab == TAB_GUIDE
+                    ? "Sendungen von heute durchsuchen.\nTippe mindestens 2 Zeichen."
+                    : "Suche nach Sendern, Filmen und Serien.\nTippe mindestens 2 Zeichen.", false);
+            return;
+        }
+        ui.postDelayed(searchTask, 350);
+    }
+
+    private void performSearch(final String q) {
+        if (tab == TAB_GUIDE) {
+            performGuideSearch(q);
+            return;
+        }
+        final int req = ++searchGen;
+        loading.setVisibility(View.VISIBLE);
+        stateBox.setVisibility(View.GONE);
+        grid.setVisibility(View.INVISIBLE);
+        guidePane.setVisibility(View.GONE);
+        final String base = prefs.getServer();
+        final String token = prefs.getToken();
+        exec.execute(() -> {
+            try {
+                if (liveAll == null) {
+                    JSONObject r = api.xtreamCached(base, token, "get_live_streams", new HashMap<>(), "live__all");
+                    liveAll = new ArrayList<>(Models.parseLive(Api.asArray(r), ""));
+                }
+                if (!vodSeriesLocked()) {
+                    if (vodAll == null) {
+                        JSONObject r = api.xtreamCached(base, token, "get_vod_streams", new HashMap<>(), "vod__all");
+                        vodAll = new ArrayList<>(Models.parseVod(Api.asArray(r), ""));
+                    }
+                    if (seriesAll == null) {
+                        JSONObject r = api.xtreamCached(base, token, "get_series", new HashMap<>(), "series__all");
+                        seriesAll = new ArrayList<>(Models.parseSeries(Api.asArray(r), ""));
+                    }
+                }
+            } catch (final Exception e) {
+                ui.post(() -> {
+                    if (destroyed || req != searchGen || !searchMode) return;
+                    loading.setVisibility(View.GONE);
+                    if (handleSessionError(e)) return;
+                    showState(errorText(e), true);
+                });
+                return;
+            }
+            final String[] tokens = q.toLowerCase(Locale.GERMANY).split("\\s+");
+            final ArrayList<Models.Tile> out = new ArrayList<>();
+            addMatches(out, liveAll, tokens, 30, "live");
+            if (!vodSeriesLocked()) {
+                addMatches(out, vodAll, tokens, 40, "vod");
+                addMatches(out, seriesAll, tokens, 30, "series");
+            }
+            ui.post(() -> {
+                if (destroyed || req != searchGen || !searchMode) return;
+                loading.setVisibility(View.GONE);
+                if (out.isEmpty()) {
+                    showState("Keine Treffer für „" + q + "“.", false);
+                    return;
+                }
+                stateBox.setVisibility(View.GONE);
+                guidePane.setVisibility(View.GONE);
+                liveList.setVisibility(View.GONE);
+                grid.setVisibility(View.VISIBLE);
+                tiles.clear();
+                tiles.addAll(out);
+                notifyTileAdapters();
+                updateColumns();
+                grid.post(() -> grid.setSelection(0));
+            });
+        });
+    }
+
+    /** Searches today's programme titles of all guide channels and shows the hits as tiles. */
+    private void performGuideSearch(final String q) {
+        final int req = ++searchGen;
+        loading.setVisibility(View.VISIBLE);
+        stateBox.setVisibility(View.GONE);
+        grid.setVisibility(View.INVISIBLE);
+        liveList.setVisibility(View.GONE);
+        guidePane.setVisibility(View.GONE);
+        final String base = prefs.getServer();
+        final String token = prefs.getToken();
+        final long today = dayStart(0);
+        final long fromSec = today / 1000L;
+        final long toSec = (today + DAY_MS) / 1000L;
+        final String[] tokens = q.toLowerCase(Locale.GERMANY).split("\\s+");
+        final ArrayList<Models.Tile> chansCopy = new ArrayList<>(guideChannels);
+        final List<String> hidden = new ArrayList<>(hiddenCats);
+        final boolean hideCats = hiddenLocked();
+        exec.execute(() -> {
+            try {
+                List<Models.Tile> chans = chansCopy;
+                if (chans.isEmpty()) {
+                    JSONObject lr = api.xtreamCached(base, token, "get_live_streams", new HashMap<>(), "live__all");
+                    chans = Models.parseLive(Api.asArray(lr), "");
+                }
+                if (chans.size() > 200) chans = new ArrayList<>(chans.subList(0, 200));
+                final ArrayList<GuideHit> hits = new ArrayList<>();
+                for (int i = 0; i < chans.size(); i += 100) {
+                    if (destroyed || req != searchGen) return;
+                    List<Models.Tile> chunk = chans.subList(i, Math.min(chans.size(), i + 100));
+                    StringBuilder csv = new StringBuilder();
+                    final ArrayList<Models.Tile> use = new ArrayList<>();
+                    for (Models.Tile t : chunk) {
+                        if (hideCats && t.cat != null && !t.cat.isEmpty() && hidden.contains("live:" + t.cat)) continue;
+                        if (csv.length() > 0) csv.append(',');
+                        csv.append(t.id);
+                        use.add(t);
+                    }
+                    if (use.isEmpty()) continue;
+                    JSONObject r = api.epgCached(base, token, fromSec, toSec, csv.toString(), "gs_" + csv.toString().hashCode() + "_" + fromSec);
+                    JSONObject chs = r.optJSONObject("channels");
+                    if (chs == null) continue;
+                    for (Models.Tile t : use) {
+                        for (Models.Programme p : Models.parseProgrammes(chs, t.id)) {
+                            String title = p.title == null ? "" : p.title.toLowerCase(Locale.GERMANY);
+                            boolean ok = true;
+                            for (String tok : tokens) {
+                                if (!title.contains(tok)) { ok = false; break; }
+                            }
+                            if (ok) hits.add(new GuideHit(t, p));
+                        }
+                    }
+                }
+                Collections.sort(hits, (a, b) -> Long.compare(a.p.s, b.p.s));
+                final ArrayList<GuideHit> fh = hits;
+                ui.post(() -> {
+                    if (destroyed || req != searchGen || !searchMode || tab != TAB_GUIDE) return;
+                    loading.setVisibility(View.GONE);
+                    guideSearchProgs.clear();
+                    guideSearchChannels.clear();
+                    if (fh.isEmpty()) {
+                        showState("Keine Sendungen gefunden für „" + q + "“.", false);
+                        return;
+                    }
+                    stateBox.setVisibility(View.GONE);
+                    guidePane.setVisibility(View.GONE);
+                    liveList.setVisibility(View.GONE);
+                    grid.setVisibility(View.VISIBLE);
+                    tiles.clear();
+                    for (GuideHit h : fh) {
+                        Models.Tile tl = new Models.Tile();
+                        tl.kind = "epg";
+                        tl.id = h.ch.id;
+                        tl.name = h.p.title;
+                        tl.cat = h.ch.cat;
+                        tl.logo = "";
+                        tl.progStart = h.p.s;
+                        tl.sub = hhmm.format(new Date(h.p.s)) + "–" + hhmm.format(new Date(h.p.e)) + " · " + h.ch.name;
+                        tiles.add(tl);
+                        guideSearchProgs.put(h.ch.id + "|" + h.p.s, h.p);
+                        guideSearchChannels.put(h.ch.id, h.ch);
+                    }
+                    notifyTileAdapters();
+                    updateColumns();
+                    grid.post(() -> grid.setSelection(0));
+                });
+            } catch (final Exception e) {
+                ui.post(() -> {
+                    if (destroyed || req != searchGen || !searchMode || tab != TAB_GUIDE) return;
+                    loading.setVisibility(View.GONE);
+                    if (handleSessionError(e)) return;
+                    showState(errorText(e), true);
+                });
+            }
+        });
+    }
+
+    private void addMatches(List<Models.Tile> out, List<Models.Tile> src, String[] tokens, int limit, String prefix) {
+        if (src == null) return;
+        int added = 0;
+        for (Models.Tile t : src) {
+            if (isHidden(prefix, t.cat)) continue;
+            String n = t.name == null ? "" : t.name.toLowerCase(Locale.GERMANY);
+            boolean ok = true;
+            for (String tok : tokens) {
+                if (!n.contains(tok)) { ok = false; break; }
+            }
+            if (ok) {
+                out.add(t);
+                added++;
+                if (added >= limit) break;
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- TV guide
+
+    private long dayStart(int offset) {
+        Calendar c = Calendar.getInstance();
+        c.set(Calendar.HOUR_OF_DAY, 0);
+        c.set(Calendar.MINUTE, 0);
+        c.set(Calendar.SECOND, 0);
+        c.set(Calendar.MILLISECOND, 0);
+        if (offset != 0) c.add(Calendar.DAY_OF_YEAR, offset);
+        return c.getTimeInMillis();
+    }
+
+    private void updateDayLabel() {
+        long day = dayStart(guideDayOffset);
+        String prefix;
+        if (guideDayOffset == 0) prefix = "Heute";
+        else if (guideDayOffset == 1) prefix = "Morgen";
+        else if (guideDayOffset == -1) prefix = "Gestern";
+        else prefix = "";
+        String date = prefix.isEmpty()
+                ? new SimpleDateFormat("EEE, dd.MM.", Locale.GERMANY).format(new Date(day))
+                : new SimpleDateFormat("dd.MM.", Locale.GERMANY).format(new Date(day));
+        tvGuideDay.setText(prefix.isEmpty() ? date : prefix + ", " + date);
+    }
+
+    /** Drops cached guide channels so the next Guide visit applies the current lock state. */
+    private void resetGuide() {
+        guideChannels.clear();
+        guideSelected = -1;
+        guideShownChannelId = "";
+        guideWantedKey = "";
+        guideAdapter.selectedPos = -1;
+        guideAdapter.notifyDataSetChanged();
+        overviewGen++;
+        overviewLoading = false;
+        overviewDayFor = -1;
+    }
+
+    private void enterGuide() {
+        gen++;
+        browser.setVisibility(View.VISIBLE);
+        accountView.setVisibility(View.GONE);
+        leftPane.setVisibility(View.VISIBLE);
+        leftDivider.setVisibility(View.VISIBLE);
+        tvLeftTitle.setText("Sender");
+        tiles.clear();
+        notifyTileAdapters();
+        grid.setVisibility(View.GONE);
+        stateBox.setVisibility(View.GONE);
+        loading.setVisibility(View.GONE);
+        if (catList.getAdapter() != guideAdapter) catList.setAdapter(guideAdapter);
+        updateDayLabel();
+        if (guideChannels.isEmpty()) {
+            guidePane.setVisibility(View.GONE);
+            guideAdapter.notifyDataSetChanged();
+            showState("TV-Guide wird geladen …", false);
+            loadGuideChannels();
+        } else {
+            if (guideSelected < 0 || guideSelected >= guideChannels.size()) guideSelected = 0;
+            guideAdapter.selectedPos = guideSelected;
+            guideAdapter.notifyDataSetChanged();
+            final int sel = guideSelected;
+            catList.post(() -> {
+                if (!destroyed && tab == TAB_GUIDE && sel < guideChannels.size()) catList.setSelection(sel);
+            });
+            showGuideForSelection();
+            if (overviewDayFor != dayStart(0) && !overviewLoading) loadTodayOverview();
+        }
+    }
+
+    private void loadGuideChannels() {
+        final int req = gen;
+        final String base = prefs.getServer();
+        final String token = prefs.getToken();
+        exec.execute(() -> {
+            try {
+                JSONObject r = api.xtreamCached(base, token, "get_live_streams", new HashMap<>(), "live__all");
+                final List<Models.Tile> parsed = Models.parseLive(Api.asArray(r), "");
+                ui.post(() -> {
+                    if (destroyed) return;
+                    for (int i = parsed.size() - 1; i >= 0; i--) {
+                        if (isHidden("live", parsed.get(i).cat)) parsed.remove(i);
+                    }
+                    if (parsed.isEmpty()) {
+                        if (tab == TAB_GUIDE && req == gen) showState("Keine Sender gefunden.", true);
+                        return;
+                    }
+                    guideChannels.clear();
+                    guideChannels.addAll(parsed);
+                    String want = prefs.getGuideChannel();
+                    guideSelected = 0;
+                    if (!want.isEmpty()) {
+                        for (int i = 0; i < guideChannels.size(); i++) {
+                            if (guideChannels.get(i).id.equals(want)) { guideSelected = i; break; }
+                        }
+                    }
+                    guideShownChannelId = "";
+                    guideWantedKey = "";
+                    guideAdapter.selectedPos = guideSelected;
+                    guideAdapter.notifyDataSetChanged();
+                    if (tab != TAB_GUIDE || req != gen) return;
+                    final int sel = guideSelected;
+                    catList.post(() -> {
+                        if (!destroyed && tab == TAB_GUIDE && sel < guideChannels.size()) catList.setSelection(sel);
+                    });
+                    showGuideForSelection();
+                    if (overviewDayFor != dayStart(0) && !overviewLoading) loadTodayOverview();
+                });
+            } catch (final Exception e) {
+                ui.post(() -> {
+                    if (destroyed || req != gen) return;
+                    if (handleSessionError(e)) return;
+                    if (tab == TAB_GUIDE) showState(errorText(e), true);
+                });
+            }
+        });
+    }
+
+    private void selectGuideAt(int position) {
+        if (tab != TAB_GUIDE || destroyed) return;
+        if (position < 0 || position >= guideChannels.size()) return;
+        Models.Tile ch = guideChannels.get(position);
+        if (position == guideSelected && ch.id.equals(guideShownChannelId)) return;
+        guideSelected = position;
+        prefs.setGuideChannel(ch.id);
+        if (guideAdapter.selectedPos != position) {
+            guideAdapter.selectedPos = position;
+            guideAdapter.notifyDataSetChanged();
+        }
+        showGuideForSelection();
+    }
+
+    private void showGuideForSelection() {
+        if (guideChannels.isEmpty()) return;
+        if (guideSelected < 0 || guideSelected >= guideChannels.size()) guideSelected = 0;
+        final Models.Tile ch = guideChannels.get(guideSelected);
+        final long dayStart = dayStart(guideDayOffset);
+        updateDayLabel();
+        guideShownChannelId = ch.id;
+        final String key = ch.id + "|" + dayStart;
+        guideWantedKey = key;
+        // Remember a focused day button: hiding the guide pane while loading would drop its focus.
+        final View dayBtn = getCurrentFocus() == btnDayPrev ? btnDayPrev : (getCurrentFocus() == btnDayNext ? btnDayNext : null);
+        final ArrayList<Models.Programme> cached = epgCache.get(key);
+        if (cached != null) {
+            renderProgrammes(cached);
+            restoreGuideDayFocus(dayBtn);
+            return;
+        }
+        loading.setVisibility(View.VISIBLE);
+        stateBox.setVisibility(View.GONE);
+        grid.setVisibility(View.GONE);
+        liveList.setVisibility(View.GONE);
+        guidePane.setVisibility(View.GONE);
+        final String base = prefs.getServer();
+        final String token = prefs.getToken();
+        exec.execute(() -> {
+            try {
+                JSONObject r = api.epgCached(base, token, dayStart / 1000L, (dayStart + DAY_MS) / 1000L, ch.id,
+                        "ch_" + ch.id + "_" + (dayStart / 1000L));
+                final JSONObject fr = r;
+                ui.post(() -> {
+                    if (destroyed) return;
+                    mergeEpg(fr, dayStart);
+                    if (tab != TAB_GUIDE) return;
+                    if (!guideWantedKey.equals(key)) return;
+                    ArrayList<Models.Programme> list = epgCache.get(key);
+                    renderProgrammes(list == null ? new ArrayList<>() : list);
+                    guideAdapter.notifyDataSetChanged();
+                    restoreGuideDayFocus(dayBtn);
+                });
+            } catch (final Exception e) {
+                ui.post(() -> {
+                    if (destroyed || tab != TAB_GUIDE) return;
+                    if (!guideWantedKey.equals(key)) return;
+                    loading.setVisibility(View.GONE);
+                    if (handleSessionError(e)) return;
+                    showState(errorText(e), true);
+                });
+            }
+        });
+    }
+
+    /** Gives focus back to the day button after the guide pane became visible again. */
+    private void restoreGuideDayFocus(final View btn) {
+        if (btn == null) return;
+        btn.post(() -> {
+            if (destroyed || tab != TAB_GUIDE || !btn.isShown()) return;
+            View f = getCurrentFocus();
+            if (f == null || f == btn || f == btnSearch) btn.requestFocus();
+        });
+    }
+
+    private void mergeEpg(JSONObject r, long dayStart) {
+        JSONObject chs = r == null ? null : r.optJSONObject("channels");
+        if (chs == null) return;
+        Iterator<String> it = chs.keys();
+        while (it.hasNext()) {
+            String cid = it.next();
+            epgCache.put(cid + "|" + dayStart, new ArrayList<>(Models.parseProgrammes(chs, cid)));
+        }
+    }
+
+    private void renderProgrammes(List<Models.Programme> list) {
+        guideProgrammes.clear();
+        guideProgrammes.addAll(list);
+        progAdapter.notifyDataSetChanged();
+        loading.setVisibility(View.GONE);
+        stateBox.setVisibility(View.GONE);
+        grid.setVisibility(View.GONE);
+        liveList.setVisibility(View.GONE);
+        guideList.setVisibility(View.GONE);
+        tvGuideEmpty.setVisibility(View.GONE);
+        guidePane.setVisibility(View.VISIBLE);
+        if (guideProgrammes.isEmpty()) {
+            tvGuideEmpty.setVisibility(View.VISIBLE);
+            return;
+        }
+        guideList.setVisibility(View.VISIBLE);
+        final int sel = Math.max(0, currentProgrammeIndex());
+        guideList.post(() -> {
+            if (!destroyed && tab == TAB_GUIDE) guideList.setSelection(sel);
+        });
+    }
+
+    /** Index of the first programme that is still running or starts later; 0 when all are over. */
+    private int currentProgrammeIndex() {
+        long now = System.currentTimeMillis();
+        for (int i = 0; i < guideProgrammes.size(); i++) {
+            if (guideProgrammes.get(i).e > now) return i;
+        }
+        return guideProgrammes.isEmpty() ? -1 : 0;
+    }
+
+    private void loadTodayOverview() {
+        final long today = dayStart(0);
+        if (overviewLoading || overviewDayFor == today) return;
+        StringBuilder ids = new StringBuilder();
+        int count = 0;
+        for (Models.Tile t : guideChannels) {
+            if (t.live != null && t.live.epgId != null && !t.live.epgId.isEmpty()) {
+                if (count > 0) ids.append(',');
+                ids.append(t.id);
+                count++;
+                if (count >= 200) break;
+            }
+        }
+        if (count == 0) {
+            overviewDayFor = today;
+            return;
+        }
+        overviewLoading = true;
+        final int oreq = ++overviewGen;
+        final String allIds = ids.toString();
+        final String base = prefs.getServer();
+        final String token = prefs.getToken();
+        exec.execute(() -> {
+            boolean any = false;
+            String[] parts = allIds.split(",");
+            for (int i = 0; i < parts.length; i += 100) {
+                StringBuilder chunk = new StringBuilder();
+                for (int j = i; j < Math.min(parts.length, i + 100); j++) {
+                    if (chunk.length() > 0) chunk.append(',');
+                    chunk.append(parts[j]);
+                }
+                try {
+                    JSONObject r = api.epgCached(base, token, today / 1000L, (today + DAY_MS) / 1000L, chunk.toString(),
+                            "ov_" + chunk.toString().hashCode() + "_" + (today / 1000L));
+                    final JSONObject fr = r;
+                    any = true;
+                    ui.post(() -> {
+                        if (destroyed || oreq != overviewGen) return;
+                        mergeEpg(fr, today);
+                        guideAdapter.notifyDataSetChanged();
+                        if (tab == TAB_GUIDE) {
+                            ArrayList<Models.Programme> cur = epgCache.get(guideWantedKey);
+                            if (cur != null && guidePane.getVisibility() != View.VISIBLE && stateBox.getVisibility() != View.VISIBLE) {
+                                renderProgrammes(cur);
+                            }
+                        }
+                    });
+                } catch (Exception e) {
+                    if (e instanceof Api.ApiException && Api.isSessionError(((Api.ApiException) e).code)) {
+                        final String msg = e.getMessage();
+                        ui.post(() -> {
+                            if (!destroyed) sessionLost(msg);
+                        });
+                        break;
+                    }
+                }
+            }
+            final boolean ok = any;
+            ui.post(() -> {
+                if (destroyed || oreq != overviewGen) return;
+                overviewLoading = false;
+                if (ok) overviewDayFor = today;
+                guideAdapter.notifyDataSetChanged();
+            });
+        });
+    }
+
+    private void openProgrammeDialog(final Models.Tile ch, final Models.Programme p) {
+        long now = System.currentTimeMillis();
+        boolean current = p.s <= now && p.e > now;
+        boolean past = p.e <= now;
+        boolean hasArchive = ch.live != null && ch.live.archiveDays > 0;
+        boolean canCatch = past && hasArchive
+                && p.s >= now - ch.live.archiveDays * DAY_MS && p.e - p.s >= 60000;
+        StringBuilder msg = new StringBuilder();
+        msg.append(hhmm.format(new Date(p.s))).append(" – ").append(hhmm.format(new Date(p.e))).append(" Uhr");
+        if (p.cat != null && !p.cat.isEmpty()) msg.append("  ·  ").append(p.cat);
+        if (p.desc != null && !p.desc.trim().isEmpty()) msg.append("\n\n").append(p.desc.trim());
+        if (past && !hasArchive) msg.append("\n\nNachholen ist für diesen Sender nicht verfügbar.");
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle(p.title)
+                .setMessage(msg.toString())
+                .setNegativeButton("Schließen", null);
+        if (past) {
+            if (canCatch) b.setPositiveButton("Nachholen", (d, w) -> startCatchup(ch, p));
+        } else if (current) {
+            b.setPositiveButton("Ansehen", (d, w) -> startPlayer("live", ch.id, "ts", ch.name, CAT_ALL, ch.logo));
+            b.setNeutralButton("Aufnehmen", (d, w) -> startRecordingNow(ch, p));
+        } else {
+            final boolean has = prefs.hasReminder(ch.id, p.s);
+            b.setPositiveButton(has ? "Erinnerung löschen" : "Erinnern", (d, w) -> {
+                if (has) {
+                    Reminders.remove(MainActivity.this, ch.id, p.s);
+                    Toast.makeText(MainActivity.this, "Erinnerung gelöscht.", Toast.LENGTH_SHORT).show();
+                } else {
+                    Reminders.add(MainActivity.this, ch.id, ch.name, p.title, p.s, p.e);
+                    Toast.makeText(MainActivity.this, "Erinnerung gesetzt: 5 Minuten vor Beginn.", Toast.LENGTH_LONG).show();
+                    requestNotifPermission();
+                }
+            });
+            final boolean scheduled = prefs.hasScheduledRecording(ch.id, p.s);
+            b.setNeutralButton(scheduled ? "Aufnahme löschen" : "Aufnehmen", (d, w) -> {
+                if (prefs.hasScheduledRecording(ch.id, p.s)) {
+                    ScheduledRecordings.remove(MainActivity.this, ch.id, p.s);
+                    Toast.makeText(MainActivity.this, "Geplante Aufnahme gelöscht.", Toast.LENGTH_SHORT).show();
+                } else {
+                    ScheduledRecordings.add(MainActivity.this, ch.id, ch.name, p.title, p.s, p.e);
+                    Toast.makeText(MainActivity.this, "Aufnahme geplant: " + hhmm.format(new Date(p.s)) + " Uhr.", Toast.LENGTH_LONG).show();
+                    requestNotifPermission();
+                }
+            });
+        }
+        b.show();
+    }
+
+    /** Starts a recording of the running programme right away; it stops at the programme end. */
+    private void startRecordingNow(Models.Tile ch, Models.Programme p) {
+        if (RecordingService.isRecording()) {
+            Toast.makeText(this, "Es läuft bereits eine Aufnahme.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        try {
+            Api a = new Api(this);
+            String title = p != null && p.title != null && !p.title.isEmpty() ? ch.name + " – " + p.title : ch.name;
+            RecordingService.start(this, a.streamUrl("live", ch.id, "ts"), a.streamUrl("live", ch.id, "m3u8"),
+                    title, p == null ? 0 : p.e);
+            Toast.makeText(this, "Aufnahme gestartet: " + ch.name, Toast.LENGTH_SHORT).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, "Aufnahme konnte nicht gestartet werden.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Lists all planned reminders; tap a row to see details and delete it. */
+    private void openRemindersDialog() {
+        long now = System.currentTimeMillis();
+        final List<JSONObject> list = new ArrayList<>();
+        for (JSONObject r : prefs.getReminders()) {
+            if (r.optLong("e", 0) > now) list.add(r);
+        }
+        Collections.sort(list, (a, b) -> Long.compare(a.optLong("s", 0), b.optLong("s", 0)));
+        if (list.isEmpty()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Erinnerungen")
+                    .setMessage("Keine Erinnerungen geplant.")
+                    .setPositiveButton("Schließen", null)
+                    .show();
+            return;
+        }
+        SimpleDateFormat dayFmt = new SimpleDateFormat("EEE, dd.MM. HH:mm", Locale.GERMANY);
+        String[] labels = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) {
+            JSONObject r = list.get(i);
+            String t = r.optString("title", "");
+            if (t.isEmpty()) t = r.optString("cname", "");
+            labels[i] = dayFmt.format(new Date(r.optLong("s", 0))) + " · " + r.optString("cname", "") + " · " + t;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Erinnerungen")
+                .setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, labels), (d, which) -> showReminderDetail(list.get(which)))
+                .setNegativeButton("Schließen", null)
+                .show();
+    }
+
+    private void showReminderDetail(final JSONObject r) {
+        final String cid = r.optString("cid", "");
+        final long s = r.optLong("s", 0);
+        String msg = r.optString("cname", "") + "\n"
+                + new SimpleDateFormat("EEE, dd.MM.yyyy · HH:mm", Locale.GERMANY).format(new Date(s)) + " – "
+                + new SimpleDateFormat("HH:mm", Locale.GERMANY).format(new Date(r.optLong("e", 0))) + " Uhr"
+                + "\n\nErinnerung: 5 Minuten vor Beginn";
+        new AlertDialog.Builder(this)
+                .setTitle(r.optString("title", "Erinnerung"))
+                .setMessage(msg)
+                .setPositiveButton("Erinnerung löschen", (d, w) -> {
+                    Reminders.remove(MainActivity.this, cid, s);
+                    Toast.makeText(MainActivity.this, "Erinnerung gelöscht.", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Schließen", null)
+                .show();
+    }
+
+    private void requestNotifPermission() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 77);
+                }
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    private void startCatchup(Models.Tile ch, Models.Programme p) {
+        String start = new SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.US).format(new Date(p.s));
+        int dur = (int) Math.max(1, (p.e - p.s) / 60000L);
+        Intent i = new Intent(this, PlayerActivity.class);
+        i.putExtra(PlayerActivity.EXTRA_KIND, "catchup");
+        i.putExtra(PlayerActivity.EXTRA_ID, ch.id);
+        i.putExtra(PlayerActivity.EXTRA_TITLE, ch.name);
+        i.putExtra(PlayerActivity.EXTRA_START, start);
+        i.putExtra(PlayerActivity.EXTRA_DUR, dur);
+        i.putExtra(PlayerActivity.EXTRA_CAT, CAT_ALL);
+        i.putExtra(PlayerActivity.EXTRA_LOGO, ch.logo);
+        i.putExtra(PlayerActivity.EXTRA_LOCKED, hiddenLocked());
+        startActivity(i);
+    }
+
+    // ---------------------------------------------------------------- series
+
+    private void openSeries(final Models.Tile tl) {
+        final int req = gen;
+        loading.setVisibility(View.VISIBLE);
+        Map<String, String> params = new HashMap<>();
+        params.put("series_id", tl.id);
+        exec.execute(() -> {
+            final List<Models.Episode> eps;
+            try {
+                JSONObject r = api.xtream(prefs.getServer(), prefs.getToken(), "get_series_info", params);
+                eps = Models.parseEpisodes(r);
+            } catch (final Exception e) {
+                ui.post(() -> {
+                    if (destroyed) return;
+                    loading.setVisibility(View.GONE);
+                    if (e instanceof Api.ApiException && Api.isSessionError(((Api.ApiException) e).code)) {
+                        sessionLost(e.getMessage());
+                    } else {
+                        Toast.makeText(MainActivity.this, errorText(e), Toast.LENGTH_LONG).show();
+                    }
+                });
+                return;
+            }
+            ui.post(() -> {
+                if (destroyed || req != gen) return;
+                loading.setVisibility(View.GONE);
+                if (eps.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "Keine Folgen gefunden.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                String[] labels = new String[eps.size()];
+                for (int i = 0; i < eps.size(); i++) labels[i] = eps.get(i).label;
+                AlertDialog d = new AlertDialog.Builder(MainActivity.this)
+                        .setTitle(tl.name)
+                        .setAdapter(new ArrayAdapter<>(MainActivity.this, android.R.layout.simple_list_item_1, labels), (dlg, which) -> {
+                            startEpisode(tl, eps.get(which));
+                        })
+                        .setNegativeButton("Schließen", null)
+                        .create();
+                d.show();
+            });
+        });
+    }
+
+    private void startEpisode(Models.Tile series, Models.Episode ep) {
+        Intent i = new Intent(this, PlayerActivity.class);
+        i.putExtra(PlayerActivity.EXTRA_KIND, "series");
+        i.putExtra(PlayerActivity.EXTRA_ID, ep.id);
+        i.putExtra(PlayerActivity.EXTRA_EXT, ep.ext == null ? "" : ep.ext);
+        i.putExtra(PlayerActivity.EXTRA_TITLE, series.name + " · " + ep.label);
+        i.putExtra(PlayerActivity.EXTRA_LOGO, series.logo == null ? "" : series.logo);
+        i.putExtra(PlayerActivity.EXTRA_SERIES_ID, series.id == null ? "" : series.id);
+        i.putExtra(PlayerActivity.EXTRA_SERIES_NAME, series.name == null ? "" : series.name);
+        i.putExtra(PlayerActivity.EXTRA_CAT, series.cat == null ? "" : series.cat);
+        i.putExtra(PlayerActivity.EXTRA_LOCKED, hiddenLocked());
+        startActivity(i);
+    }
+
+    private void startPlayer(String kind, String id, String ext, String title, String catId, String logo) {
+        Intent i = new Intent(this, PlayerActivity.class);
+        i.putExtra(PlayerActivity.EXTRA_KIND, kind);
+        i.putExtra(PlayerActivity.EXTRA_ID, id);
+        i.putExtra(PlayerActivity.EXTRA_EXT, ext == null ? "" : ext);
+        i.putExtra(PlayerActivity.EXTRA_TITLE, title == null ? "" : title);
+        i.putExtra(PlayerActivity.EXTRA_CAT, catId == null ? "" : catId);
+        i.putExtra(PlayerActivity.EXTRA_LOGO, logo == null ? "" : logo);
+        i.putExtra(PlayerActivity.EXTRA_LOCKED, hiddenLocked());
+        startActivity(i);
+    }
+
+    // ---------------------------------------------------------------- account
+
+    private void showAccount() {
+        boolean direct = prefs.isDirect();
+        cardDevice.setVisibility(direct ? View.GONE : View.VISIBLE);
+        tvAccTitle.setText(direct ? "Konto & Zugang" : "Konto & Gerät");
+        tvAccSubtitle.setText(direct
+                ? "Direkter Zugang zum IPTV-Anbieter. Die Zugangsdaten sind nur auf diesem Gerät gespeichert."
+                : "Dieses Gerät wird über seine MAC-Adresse und das Geräte-Passwort erkannt.");
+        tvAccNameLabel.setText(direct ? "Benutzer" : "Gerät / Name");
+        tvAccServerLabel.setText(direct ? "Anbieter-Adresse" : "Server-Adresse");
+        tvAccMac.setText(prefs.getMac());
+        tvAccPw.setText(prefs.getPassword());
+        tvAccServer.setText(direct ? prefs.getDirectHost() : prefs.getServer());
+        btnAccServer.setText(direct ? "Zugang ändern" : "Server-Adresse ändern");
+        btnAccUpdate.setVisibility(View.VISIBLE);
+        btnAccUpdateUrl.setVisibility(direct ? View.VISIBLE : View.GONE);
+        updateComfortLabels();
+        applyAccountLabels();
+        refreshPing(false);
+    }
+
+    private void updateComfortLabels() {
+        if (btnAccZapFav != null) btnAccZapFav.setText("Zappen nur durch Favoriten: " + (prefs.isZapFavorites() ? "An" : "Aus"));
+    }
+
+    private void applyAccountLabels() {
+        if (tvAccName == null || destroyed) return;
+        String name = prefs.getDevName();
+        if (name.isEmpty() && prefs.isDirect()) name = prefs.getDirectUser();
+        tvAccName.setText(name.isEmpty() ? "—" : name);
+        String exp = prefs.getExpires();
+        tvAccExpires.setText(exp.isEmpty() || "null".equals(exp) ? "Unbegrenzt" : exp);
+        String status = prefs.getStatus();
+        String label;
+        int color;
+        if ("active".equals(status)) {
+            label = prefs.isDirect() ? "Aktiv" : "Aktiv / Freigegeben";
+            color = getColor(R.color.ok);
+        } else if ("blocked".equals(status)) {
+            label = "Gesperrt";
+            color = getColor(R.color.danger);
+        } else if ("expired".equals(status)) {
+            label = "Abgelaufen";
+            color = getColor(R.color.warn);
+        } else if ("pending".equals(status)) {
+            label = "Wartet auf Freigabe";
+            color = getColor(R.color.warn);
+        } else {
+            label = "Unbekannt";
+            color = getColor(R.color.muted);
+        }
+        tvAccStatus.setText(label);
+        tvAccStatus.setTextColor(color);
+        tvAccInfo.setText(prefs.isDirect()
+                ? "App: " + Config.APP_NAME + " " + Config.VERSION_NAME
+                + "\nDirekter Zugang (Xtream Codes). Die Zugangsdaten bleiben nur auf diesem Gerät gespeichert."
+                : "App: " + Config.APP_NAME + " " + Config.VERSION_NAME
+                + "\nDie Zugangsdaten zum IPTV-Anbieter werden nur auf deinem Server verwaltet. Dieses Gerät speichert nur sein Sitzungs-Token.");
+
+        String pin = prefs.getPin();
+        int hiddenCount = hiddenCats.size();
+        String hiddenInfo = hiddenCount > 0 ? (hiddenCount == 1 ? " · 1 Kategorie ausgeblendet" : " · " + hiddenCount + " Kategorien ausgeblendet") : "";
+        if (pin.isEmpty()) {
+            tvAccLock.setText("Aus" + hiddenInfo);
+            tvAccLock.setTextColor(getColor(R.color.muted));
+            btnAccLock.setVisibility(View.GONE);
+        } else if (unlocked) {
+            tvAccLock.setText("Aktiv – für diese Sitzung entsperrt" + hiddenInfo);
+            tvAccLock.setTextColor(getColor(R.color.ok));
+            btnAccLock.setVisibility(View.VISIBLE);
+        } else {
+            tvAccLock.setText("Aktiv (Filme & Serien mit PIN geschützt)" + hiddenInfo);
+            tvAccLock.setTextColor(getColor(R.color.accent_light));
+            btnAccLock.setVisibility(View.GONE);
+        }
+        boolean direct = prefs.isDirect();
+        btnAccPin.setVisibility(direct ? View.VISIBLE : View.GONE);
+        btnAccHideCats.setVisibility(direct ? View.VISIBLE : View.GONE);
+        btnAccRemovePin.setVisibility(direct && !pin.isEmpty() ? View.VISIBLE : View.GONE);
+        if (direct) btnAccPin.setText(pin.isEmpty() ? "PIN setzen" : "PIN ändern");
+    }
+
+    private void refreshPing(final boolean announce) {
+        if (!prefs.isLoggedIn()) return;
+        final String base = prefs.getServer();
+        final String token = prefs.getToken();
+        exec.execute(() -> {
+            try {
+                final JSONObject r = api.ping(base, token);
+                final boolean ok = r.optBoolean("ok", false);
+                final String status = r.optString("status", "");
+                if (ok && "active".equals(status)) {
+                    prefs.setStatus("active");
+                    if (r.has("name")) prefs.setDevName(r.optString("name", ""));
+                    if (r.has("expires")) prefs.setExpires(r.optString("expires", ""));
+                    final String oldPin = prefs.getPin();
+                    final List<String> oldHidden = hiddenCats;
+                    // Direct mode uses the local PIN; server policy must not overwrite it.
+                    if (!prefs.isDirect()) prefs.setDevicePolicy(r.optString("pin", ""), r.optJSONArray("hidden_cats"));
+                    final List<String> newHidden = prefs.getHiddenCats();
+                    final boolean policyChanged = !oldPin.equals(prefs.getPin()) || !oldHidden.equals(newHidden);
+                    if (announce) ui.post(() -> {
+                        if (!destroyed) Toast.makeText(MainActivity.this, "Konto ist aktiv.", Toast.LENGTH_SHORT).show();
+                    });
+                    ui.post(() -> {
+                        if (destroyed) return;
+                        hiddenCats = newHidden;
+                        if (policyChanged) {
+                            unlocked = false;
+                            resetGuide();
+                            if (tab == TAB_GUIDE) enterGuide();
+                            else if ((tab == TAB_VOD || tab == TAB_SERIES) && vodSeriesLocked()) switchTab(TAB_LIVE);
+                            else if (tab <= TAB_SERIES && !searchMode) rebuildSideCategories(tab);
+                        }
+                        applyAccountLabels();
+                    });
+                } else {
+                    final String msg = r.optString("message", "Die Freigabe für dieses Gerät ist nicht mehr aktiv.");
+                    ui.post(() -> {
+                        if (!destroyed) sessionLost(msg);
+                    });
+                }
+            } catch (final Exception e) {
+                if (e instanceof Api.ApiException && Api.isSessionError(((Api.ApiException) e).code)) {
+                    final String msg = e.getMessage();
+                    ui.post(() -> {
+                        if (!destroyed) sessionLost(msg);
+                    });
+                } else if (announce) {
+                    ui.post(() -> {
+                        if (!destroyed) Toast.makeText(MainActivity.this, "Server nicht erreichbar.", Toast.LENGTH_SHORT).show();
+                    });
+                }
+            }
+        });
+    }
+
+    private void sessionLost(String msg) {
+        if (destroyed || isFinishing()) return;
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+        Intent i;
+        if (prefs.isDirect()) {
+            prefs.clearDirect();
+            Api.clearCache(this);
+            i = new Intent(this, ActivationActivity.class);
+            i.putExtra(ActivationActivity.EXTRA_ERROR, msg == null ? "" : msg);
+        } else {
+            prefs.clearToken();
+            i = new Intent(this, ServerActivationActivity.class);
+        }
+        i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(i);
+        finish();
+    }
+
+    private void changeServerDialog() {
+        if (prefs.isDirect()) {
+            Intent i = new Intent(this, ActivationActivity.class);
+            i.putExtra(ActivationActivity.EXTRA_EDIT, true);
+            startActivity(i);
+            return;
+        }
+        final EditText et = new EditText(this);
+        et.setSingleLine(true);
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        et.setText(prefs.getServer());
+        et.setSelection(et.getText().length());
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        FrameLayout box = new FrameLayout(this);
+        box.setPadding(pad, pad / 2, pad, 0);
+        box.addView(et, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        new AlertDialog.Builder(this)
+                .setTitle("Server-Adresse")
+                .setMessage("Nach dem Wechsel wird das Gerät auf dem neuen Server neu angemeldet.")
+                .setView(box)
+                .setPositiveButton("Speichern", (d, w) -> {
+                    String base = Api.normalizeBase(et.getText().toString());
+                    if (base.isEmpty()) {
+                        Toast.makeText(MainActivity.this, "Bitte eine gültige Adresse eingeben.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    prefs.setServer(base);
+                    prefs.setMode(Prefs.MODE_SERVER);
+                    prefs.clearToken();
+                    Api.clearCache(MainActivity.this);
+                    catsMem.clear();
+                    Intent i = new Intent(MainActivity.this, ServerActivationActivity.class);
+                    i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                    finish();
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    // ---------------------------------------------------------------- local parental lock (direct mode)
+
+    private EditText newPinField(String hint) {
+        final EditText et = new EditText(this);
+        et.setSingleLine(true);
+        et.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        et.setHint(hint);
+        et.setGravity(android.view.Gravity.CENTER);
+        et.setTextSize(22);
+        return et;
+    }
+
+    private FrameLayout wrapPin(EditText et) {
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        FrameLayout box = new FrameLayout(this);
+        box.setPadding(pad, pad / 2, pad, 0);
+        box.addView(et, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return box;
+    }
+
+    private static String validPin(String s) {
+        if (s == null) return null;
+        String t = s.trim();
+        return t.matches("\\d{4,6}") ? t : null;
+    }
+
+    private void changePinDialog() {
+        if (!prefs.getPin().isEmpty()) {
+            final EditText et = newPinField("Aktuelle PIN");
+            new AlertDialog.Builder(this)
+                    .setTitle("PIN ändern")
+                    .setMessage("Gib zuerst die aktuelle PIN ein.")
+                    .setView(wrapPin(et))
+                    .setPositiveButton("Weiter", (d, w) -> {
+                        if (prefs.getPin().equals(et.getText().toString().trim())) newPinDialog();
+                        else Toast.makeText(this, "Falsche PIN.", Toast.LENGTH_SHORT).show();
+                    })
+                    .setNegativeButton("Abbrechen", null)
+                    .show();
+            return;
+        }
+        newPinDialog();
+    }
+
+    private void newPinDialog() {
+        final EditText et = newPinField("Neue PIN (4–6 Ziffern)");
+        new AlertDialog.Builder(this)
+                .setTitle("PIN setzen")
+                .setMessage("Die PIN schützt Filme und Serien und die ausgeblendeten Kategorien, bis sie eingegeben wird.")
+                .setView(wrapPin(et))
+                .setPositiveButton("Speichern", (d, w) -> {
+                    String pin = validPin(et.getText().toString());
+                    if (pin == null) {
+                        Toast.makeText(this, "Bitte 4 bis 6 Ziffern eingeben.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    prefs.setLocalPin(pin);
+                    unlocked = false;
+                    pinFails = 0;
+                    hiddenCats = prefs.getHiddenCats();
+                    resetGuide();
+                    applyAccountLabels();
+                    Toast.makeText(this, "PIN gespeichert.", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    private void removePinDialog() {
+        final EditText et = newPinField("PIN");
+        new AlertDialog.Builder(this)
+                .setTitle("PIN entfernen")
+                .setMessage("Gib die aktuelle PIN ein. Danach sind Filme, Serien und alle Kategorien wieder frei.")
+                .setView(wrapPin(et))
+                .setPositiveButton("Entfernen", (d, w) -> {
+                    if (!prefs.getPin().equals(et.getText().toString().trim())) {
+                        Toast.makeText(this, "Falsche PIN.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    prefs.setLocalPin("");
+                    prefs.setLocalHiddenCats(new ArrayList<>());
+                    unlocked = false;
+                    pinFails = 0;
+                    hiddenCats = prefs.getHiddenCats();
+                    resetGuide();
+                    applyAccountLabels();
+                    btnAccPin.post(() -> { if (!destroyed) btnAccPin.requestFocus(); });
+                    Toast.makeText(this, "Kindersicherung entfernt.", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    /** Lets the user hide live, movie and series categories on this device (direct mode). */
+    private void chooseHiddenCatsDialog() {
+        if (prefs.getPin().isEmpty()) {
+            Toast.makeText(this, "Bitte zuerst eine PIN setzen.", Toast.LENGTH_LONG).show();
+            newPinDialog();
+            return;
+        }
+        final String base = prefs.getServer();
+        final String token = prefs.getToken();
+        exec.execute(() -> {
+            final ArrayList<String> values = new ArrayList<>();
+            final ArrayList<String> labels = new ArrayList<>();
+            String[] names = {"Live", "Filme", "Serien"};
+            String[] prefixes = {"live", "vod", "series"};
+            for (int t = 0; t < 3; t++) {
+                try {
+                    JSONObject r = api.xtreamCached(base, token, TAB_CATEGORY_ACTION[t], null, "cats_" + t);
+                    for (Models.Category c : Models.parseCategories(Api.asArray(r))) {
+                        values.add(prefixes[t] + ":" + c.id);
+                        labels.add("[" + names[t] + "] " + c.name);
+                    }
+                } catch (final Exception e) {
+                    if (e instanceof Api.ApiException && Api.isSessionError(((Api.ApiException) e).code)) {
+                        final String msg = e.getMessage();
+                        ui.post(() -> { if (!destroyed) sessionLost(msg); });
+                        return;
+                    }
+                }
+            }
+            ui.post(() -> {
+                if (destroyed) return;
+                if (values.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "Keine Kategorien gefunden.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                final boolean[] checked = new boolean[values.size()];
+                for (int i = 0; i < values.size(); i++) checked[i] = hiddenCats.contains(values.get(i));
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Kategorien ausblenden")
+                        .setMultiChoiceItems(labels.toArray(new String[0]), checked, (d, which, isChecked) -> checked[which] = isChecked)
+                        .setPositiveButton("Speichern", (d, w) -> {
+                            ArrayList<String> sel = new ArrayList<>();
+                            for (int i = 0; i < values.size(); i++) if (checked[i]) sel.add(values.get(i));
+                            prefs.setLocalHiddenCats(sel);
+                            hiddenCats = prefs.getHiddenCats();
+                            resetGuide();
+                            applyAccountLabels();
+                            Toast.makeText(MainActivity.this,
+                                    sel.isEmpty() ? "Alle Kategorien sind sichtbar."
+                                            : (sel.size() == 1 ? "1 Kategorie ausgeblendet." : sel.size() + " Kategorien ausgeblendet."),
+                                    Toast.LENGTH_SHORT).show();
+                        })
+                        .setNegativeButton("Abbrechen", null)
+                        .show();
+            });
+        });
+    }
+
+    // ---------------------------------------------------------------- backup (export / import)
+
+    /** True when the system has a real file picker (not the Android TV stub that only shows a message). */
+    private boolean hasFilePicker(Intent i) {
+        try {
+            ResolveInfo ri = getPackageManager().resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY);
+            if (ri == null || ri.activityInfo == null) return false;
+            String pkg = ri.activityInfo.packageName;
+            String cls = ri.activityInfo.name;
+            if (pkg != null && pkg.contains("frameworkpackagestubs")) return false;
+            if (cls != null && cls.contains("Stubs$")) return false;
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void exportData() {
+        final JSONObject data = prefs.exportBackup();
+        pendingExport = data.toString();
+        String name = "novatv-backup-" + new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date()) + ".json";
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/json");
+        i.putExtra(Intent.EXTRA_TITLE, name);
+        if (hasFilePicker(i)) {
+            try {
+                startActivityForResult(i, REQ_EXPORT);
+                return;
+            } catch (ActivityNotFoundException ignored) { }
+        }
+        pendingExport = null;
+        writeExportFallback(data);
+    }
+
+    /** Some TV devices have no file picker: store the backup in the app's external folder instead. */
+    private void writeExportFallback(final JSONObject data) {
+        exec.execute(() -> {
+            String path = "";
+            try {
+                File dir = getExternalFilesDir("backup");
+                if (dir == null) dir = new File(getFilesDir(), "backup");
+                if (!dir.exists()) dir.mkdirs();
+                File f = new File(dir, "novatv-backup.json");
+                FileOutputStream fos = new FileOutputStream(f);
+                fos.write(data.toString(2).getBytes(StandardCharsets.UTF_8));
+                fos.close();
+                path = f.getAbsolutePath();
+            } catch (Exception ignored) { }
+            final String fp = path;
+            ui.post(() -> {
+                if (!destroyed) Toast.makeText(MainActivity.this,
+                        fp.isEmpty() ? "Sicherung fehlgeschlagen." : "Sicherung gespeichert:\n" + fp, Toast.LENGTH_LONG).show();
+            });
+        });
+    }
+
+    private void confirmImportDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("Daten wiederherstellen")
+                .setMessage("Vorhandene Favoriten, Merkliste, Fortschritt und Erinnerungen werden durch die Sicherung ersetzt. Die PIN bleibt unverändert.")
+                .setPositiveButton("Datei wählen", (d, w) -> pickImportFile())
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    private void pickImportFile() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/plain", "application/octet-stream"});
+        if (hasFilePicker(i)) {
+            try {
+                startActivityForResult(i, REQ_IMPORT);
+                return;
+            } catch (ActivityNotFoundException ignored) { }
+        }
+        importFallback();
+    }
+
+    /** No file picker on this TV: restore the backup that Export stored in the app folder. */
+    private void importFallback() {
+        exec.execute(() -> {
+            JSONObject obj = null;
+            boolean missing = false;
+            try {
+                File dir = getExternalFilesDir("backup");
+                if (dir == null) dir = new File(getFilesDir(), "backup");
+                File f = new File(dir, "novatv-backup.json");
+                if (!f.exists()) {
+                    missing = true;
+                } else {
+                    obj = readBackup(new FileInputStream(f));
+                }
+            } catch (Exception ignored) { }
+            final JSONObject fobj = obj;
+            final boolean fmissing = missing;
+            ui.post(() -> {
+                if (destroyed) return;
+                if (fmissing) {
+                    Toast.makeText(MainActivity.this, "Kein Dateiauswahl-Dialog auf diesem Gerät. Sichere die Daten zuerst mit „Daten sichern“ im App-Ordner.", Toast.LENGTH_LONG).show();
+                } else {
+                    applyImport(fobj);
+                }
+            });
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_EXPORT) {
+            final String json = pendingExport;
+            pendingExport = null;
+            if (resultCode != RESULT_OK || data == null || data.getData() == null || json == null) return;
+            final Uri uri = data.getData();
+            exec.execute(() -> {
+                boolean ok = false;
+                try {
+                    OutputStream os = getContentResolver().openOutputStream(uri);
+                    if (os != null) {
+                        os.write(json.getBytes(StandardCharsets.UTF_8));
+                        os.close();
+                        ok = true;
+                    }
+                } catch (Exception ignored) { }
+                final boolean fok = ok;
+                ui.post(() -> {
+                    if (!destroyed) Toast.makeText(MainActivity.this, fok ? "Sicherung gespeichert." : "Sicherung fehlgeschlagen.", Toast.LENGTH_SHORT).show();
+                });
+            });
+        } else if (requestCode == REQ_IMPORT) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+            final Uri uri = data.getData();
+            exec.execute(() -> {
+                JSONObject obj = null;
+                try {
+                    InputStream in = getContentResolver().openInputStream(uri);
+                    if (in != null) obj = readBackup(in);
+                } catch (Exception ignored) { }
+                final JSONObject fobj = obj;
+                ui.post(() -> { if (!destroyed) applyImport(fobj); });
+            });
+        }
+    }
+
+    /** Reads a UTF-8 JSON backup from a stream and closes it. */
+    private static JSONObject readBackup(InputStream in) throws Exception {
+        try {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
+        } finally {
+            try { in.close(); } catch (Exception ignored) { }
+        }
+    }
+
+    private void applyImport(JSONObject o) {
+        if (o == null || (!o.has("favorites") && !o.has("watchlist") && !o.has("progress") && !o.has("reminders"))) {
+            Toast.makeText(this, "Diese Datei ist keine NovaTV-Sicherung.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        // Remove alarms of the previous reminders before replacing them with the imported ones.
+        try {
+            for (JSONObject r : prefs.getReminders()) {
+                Reminders.cancel(this, r.optString("cid", ""), r.optLong("s", 0));
+            }
+        } catch (Throwable ignored) { }
+        int[] c = prefs.importBackup(o);
+        try { Reminders.rescheduleAll(this); } catch (Throwable ignored) { }
+        hiddenCats = prefs.getHiddenCats();
+        unlocked = false;
+        pinFails = 0;
+        resetGuide();
+        catsMem.clear();
+        applyAccountLabels();
+        Toast.makeText(this, "Wiederhergestellt: " + c[0] + " Favoriten, " + c[1] + " Merkliste, " + c[2]
+                + " Fortschritt, " + c[3] + " Erinnerungen.", Toast.LENGTH_LONG).show();
+    }
+
+    // ---------------------------------------------------------------- update
+
+    private int currentVersionCode() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** Full URL of version.json for the direct mode, or "" when no update address is set. */
+    private String directUpdateJsonUrl() {
+        String raw = prefs.getUpdateUrl();
+        if (raw == null || raw.trim().isEmpty()) raw = Config.UPDATE_URL;
+        if (raw == null || raw.trim().isEmpty()) return "";
+        raw = raw.trim();
+        if (!raw.matches("(?i)^https?://.*")) raw = "https://" + raw;
+        String low = raw.toLowerCase(Locale.US);
+        int q = low.indexOf('?');
+        String path = q >= 0 ? low.substring(0, q) : low;
+        if (path.endsWith(".json")) return raw;
+        while (raw.endsWith("/")) raw = raw.substring(0, raw.length() - 1);
+        return raw + "/download/version.json";
+    }
+
+    /** Lets the user enter the update address used in direct mode (e.g. a GitHub Releases link). */
+    private void updateUrlDialog(final boolean thenCheck) {
+        final EditText et = new EditText(this);
+        et.setSingleLine(true);
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        et.setHint("https://…/version.json");
+        String cur = prefs.getUpdateUrl();
+        if (cur.isEmpty()) cur = Config.UPDATE_URL;
+        et.setText(cur);
+        et.setSelection(et.getText().length());
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        FrameLayout box = new FrameLayout(this);
+        box.setPadding(pad, pad / 2, pad, 0);
+        box.addView(et, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        new AlertDialog.Builder(this)
+                .setTitle("Update-Adresse")
+                .setMessage("Adresse der version.json für Updates ohne Server, z. B. https://…/releases/latest/download/version.json. Die APK muss im selben Ordner liegen. Leer lassen löscht die Adresse.")
+                .setView(box)
+                .setPositiveButton("Speichern", (d, w) -> {
+                    String v = et.getText().toString().trim();
+                    if (v.isEmpty()) {
+                        prefs.setUpdateUrl("");
+                        Toast.makeText(this, "Update-Adresse gelöscht.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (!v.matches("(?i)^https?://.*")) v = "https://" + v;
+                    prefs.setUpdateUrl(v);
+                    Toast.makeText(this, "Update-Adresse gespeichert.", Toast.LENGTH_SHORT).show();
+                    if (thenCheck) checkForUpdate(true);
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    private void checkForUpdate(final boolean manual) {
+        if (updateBusy) return;
+        final String jsonUrl;
+        if (prefs.isDirect()) {
+            jsonUrl = directUpdateJsonUrl();
+            if (jsonUrl.isEmpty()) {
+                if (manual) updateUrlDialog(true);
+                return;
+            }
+        } else {
+            if (prefs.getToken().isEmpty()) return;
+            jsonUrl = prefs.getServer() + "/download/version.json";
+        }
+        updateBusy = true;
+        exec.execute(() -> {
+            JSONObject info = null;
+            String err = null;
+            try {
+                info = UpdateManager.fetchLatestUrl(jsonUrl);
+            } catch (Exception e) {
+                err = e.getMessage();
+            }
+            final JSONObject finfo = info;
+            final String ferr = err;
+            ui.post(() -> {
+                updateBusy = false;
+                if (destroyed) return;
+                int cur = currentVersionCode();
+                if (finfo == null) {
+                    if (manual) Toast.makeText(MainActivity.this, "Update-Server nicht erreichbar. (" + ferr + ")", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                final int code = finfo.optInt("code", 0);
+                final String name = finfo.optString("name", "");
+                final String apk = finfo.optString("apk", "novatv.apk");
+                final String sha = finfo.optString("sha256", "");
+                if (code <= cur) {
+                    if (manual) Toast.makeText(MainActivity.this, "Du hast die neueste Version (" + Config.VERSION_NAME + ").", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (!manual && prefs.getSkippedUpdate() >= code) return;
+                final String baseDir = jsonUrl.substring(0, jsonUrl.lastIndexOf('/') + 1);
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Update verfügbar")
+                        .setMessage("Version " + name + " ist verfügbar (du hast " + Config.VERSION_NAME + ").\nJetzt installieren?")
+                        .setPositiveButton("Installieren", (d, w) -> UpdateManager.downloadAndInstall(MainActivity.this, baseDir + apk, sha))
+                        .setNegativeButton("Später", (d, w) -> prefs.setSkippedUpdate(code))
+                        .show();
+            });
+        });
+    }
+
+    // ---------------------------------------------------------------- lifecycle
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!ready || prefs == null) return;
+        if (tab <= TAB_SERIES && !searchMode) {
+            // Progress / watchlist / favorites may have changed in the player: refresh the side list too.
+            rebuildSideCategories(tab);
+            tileAdapter.notifyDataSetChanged();
+            liveAdapter.notifyDataSetChanged();
+            if (RESUME_ID.equals(currentCatId) || WATCH_ID.equals(currentCatId) || (tab == TAB_LIVE && FAV_ID.equals(currentCatId))) {
+                Models.Category c = findCat(currentCatId);
+                if (c != null) loadItems(tab, c);
+            }
+        } else if (tab == TAB_ACCOUNT) {
+            applyAccountLabels();
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (searchMode) {
+            exitSearchMode(true);
+            return;
+        }
+        if (tab != TAB_LIVE) {
+            switchTab(TAB_LIVE);
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onDestroy() {
+        destroyed = true;
+        ui.removeCallbacksAndMessages(null);
+        exec.shutdownNow();
+        super.onDestroy();
+    }
+
+    // ---------------------------------------------------------------- adapters
+
+    private class CategoryAdapter extends BaseAdapter {
+        int selectedPos = -1;
+
+        @Override
+        public int getCount() { return cats.size(); }
+
+        @Override
+        public Object getItem(int position) { return cats.get(position); }
+
+        @Override
+        public long getItemId(int position) { return position; }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            View v = convertView;
+            if (v == null) v = LayoutInflater.from(MainActivity.this).inflate(R.layout.item_category, parent, false);
+            TextView tv = (TextView) v;
+            tv.setText(cats.get(position).name);
+            // Styling is set directly: ListView overwrites the child's selected state during layout.
+            boolean sel = position == selectedPos;
+            tv.setSelected(sel);
+            if (sel) {
+                tv.setBackgroundResource(R.drawable.bg_cat_selected);
+                tv.setTextColor(getColor(R.color.accent));
+            } else {
+                tv.setBackgroundColor(0x00000000);
+                tv.setTextColor(getColor(R.color.text_soft));
+            }
+            return v;
+        }
+    }
+
+    private class GuideAdapter extends BaseAdapter {
+        int selectedPos = -1;
+
+        @Override
+        public int getCount() { return guideChannels.size(); }
+
+        @Override
+        public Object getItem(int position) { return guideChannels.get(position); }
+
+        @Override
+        public long getItemId(int position) { return position; }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            View v = convertView;
+            if (v == null) v = LayoutInflater.from(MainActivity.this).inflate(R.layout.item_guide_channel, parent, false);
+            Models.Tile t = guideChannels.get(position);
+            TextView name = v.findViewById(R.id.tvGcName);
+            TextView now = v.findViewById(R.id.tvGcNow);
+            name.setText(t.name);
+            now.setText(nowTitle(t.id));
+            boolean sel = position == selectedPos;
+            v.setSelected(sel);
+            if (sel) {
+                v.setBackgroundResource(R.drawable.bg_cat_selected);
+                name.setTextColor(getColor(R.color.accent));
+            } else {
+                v.setBackgroundColor(0x00000000);
+                name.setTextColor(getColor(R.color.text));
+            }
+            return v;
+        }
+
+        private String nowTitle(String cid) {
+            ArrayList<Models.Programme> list = epgCache.get(cid + "|" + dayStart(0));
+            if (list == null) return "";
+            if (list.isEmpty()) return "Kein Programm";
+            long now = System.currentTimeMillis();
+            for (Models.Programme p : list) {
+                if (p.s <= now && p.e > now) return "Jetzt: " + p.title;
+            }
+            return "";
+        }
+    }
+
+    private class ProgrammeAdapter extends BaseAdapter {
+        @Override
+        public int getCount() { return guideProgrammes.size(); }
+
+        @Override
+        public Object getItem(int position) { return guideProgrammes.get(position); }
+
+        @Override
+        public long getItemId(int position) { return position; }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            View v = convertView;
+            if (v == null) v = LayoutInflater.from(MainActivity.this).inflate(R.layout.item_programme, parent, false);
+            Models.Programme p = guideProgrammes.get(position);
+            long now = System.currentTimeMillis();
+            TextView tvStart = v.findViewById(R.id.tvStart);
+            TextView tvEnd = v.findViewById(R.id.tvEnd);
+            TextView tvTitle = v.findViewById(R.id.tvTitle);
+            TextView tvNow = v.findViewById(R.id.tvNow);
+            TextView tvCat = v.findViewById(R.id.tvCat);
+            TextView tvDesc = v.findViewById(R.id.tvDesc);
+            tvStart.setText(hhmm.format(new Date(p.s)));
+            tvEnd.setText(hhmm.format(new Date(p.e)));
+            tvTitle.setText(p.title);
+            boolean current = p.s <= now && p.e > now;
+            tvNow.setVisibility(current ? View.VISIBLE : View.GONE);
+            if (p.cat != null && !p.cat.isEmpty()) {
+                tvCat.setVisibility(View.VISIBLE);
+                tvCat.setText(p.cat);
+            } else {
+                tvCat.setVisibility(View.GONE);
+            }
+            if (p.desc != null && !p.desc.trim().isEmpty()) {
+                tvDesc.setVisibility(View.VISIBLE);
+                tvDesc.setText(p.desc.trim());
+            } else {
+                tvDesc.setVisibility(View.GONE);
+            }
+            v.setAlpha(p.e <= now ? 0.55f : 1f);
+            return v;
+        }
+    }
+
+    /** Live channels as a list: name and current programme under it (comfort view). */
+    private class LiveAdapter extends BaseAdapter {
+        @Override
+        public int getCount() { return tiles.size(); }
+
+        @Override
+        public Object getItem(int position) { return tiles.get(position); }
+
+        @Override
+        public long getItemId(int position) { return position; }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            View v = convertView;
+            if (v == null) v = LayoutInflater.from(MainActivity.this).inflate(R.layout.item_live_channel, parent, false);
+            Models.Tile t = tiles.get(position);
+            ImageView logo = v.findViewById(R.id.ivLcLogo);
+            TextView name = v.findViewById(R.id.tvLcName);
+            TextView now = v.findViewById(R.id.tvLcNow);
+            name.setText(t.name);
+            ImageLoader.load(t.logo, logo);
+            String line = liveNowLine(t.id);
+            now.setText(line);
+            now.setVisibility(line.isEmpty() ? View.GONE : View.VISIBLE);
+            return v;
+        }
+    }
+
+    private class TileAdapter extends BaseAdapter {
+        @Override
+        public int getCount() { return tiles.size(); }
+
+        @Override
+        public Object getItem(int position) { return tiles.get(position); }
+
+        @Override
+        public long getItemId(int position) { return position; }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            View v = convertView;
+            if (v == null) v = LayoutInflater.from(MainActivity.this).inflate(R.layout.item_tile, parent, false);
+            Models.Tile t = tiles.get(position);
+            ImageView iv = v.findViewById(R.id.ivLogo);
+            TextView name = v.findViewById(R.id.tvName);
+            TextView sub = v.findViewById(R.id.tvSub);
+            ProgressBar pb = v.findViewById(R.id.progress);
+            name.setText(t.name);
+            if (t.sub == null || t.sub.isEmpty()) {
+                sub.setVisibility(View.GONE);
+            } else {
+                sub.setVisibility(View.VISIBLE);
+                sub.setText(t.sub);
+            }
+            if ("movie".equals(t.kind) || "series".equals(t.kind)) {
+                JSONObject pg = "series".equals(t.kind) ? prefs.getSeriesProgress(t.id) : prefs.getProgress(t.kind, t.id);
+                long dur = pg == null ? 0 : pg.optLong("dur", 0);
+                if (pg != null && dur > 0) {
+                    pb.setVisibility(View.VISIBLE);
+                    pb.setProgress((int) Math.max(0, Math.min(1000, pg.optLong("pos", 0) * 1000 / dur)));
+                } else {
+                    pb.setVisibility(View.GONE);
+                }
+            } else {
+                pb.setVisibility(View.GONE);
+            }
+            ImageLoader.load(t.logo, iv);
+            return v;
+        }
+    }
+}

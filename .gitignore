@@ -1,0 +1,13 @@
+# Signaturschlüssel und Passwörter – niemals veröffentlichen
+keystore/
+
+# Fremde Muster-APKs (nur lokal zum Vergleich)
+Muster/
+
+# Sicherung der Vorversion: der Quellcode-Tar enthält den Signaturschlüssel
+backup/beste-version-2.1.0/novatv-2.1.0-quellcode.tar.gz
+
+# Build- und Test-Ausgaben
+build/
+.emutest/
+build_out.log

@@ -1,0 +1,411 @@
+package app.novatv.iptv;
+
+import android.content.Context;
+import android.os.Build;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Talks to the IPTV provider. Two modes:
+ * - direct: the app logs in to the provider's Xtream Codes API itself (player_api.php,
+ *   xmltv.php, streams). Host, user name and password are stored only on the device.
+ * - server: own maintenance server (app.php, xtream.php, epg.php, stream.php, download/).
+ *   The server holds the provider credentials and the app only keeps a session token.
+ */
+public class Api {
+    /** Key under which raw JSON arrays are wrapped into a JSONObject. */
+    public static final String ARRAY_KEY = "$array";
+
+    public static class ApiException extends IOException {
+        public final String code;
+        public ApiException(String code, String message) {
+            super(message == null || message.isEmpty() ? code : message);
+            this.code = code;
+        }
+    }
+
+    private interface Fetcher {
+        JSONObject fetch() throws IOException, JSONException;
+    }
+
+    private final Context ctx;
+    private final Prefs prefs;
+
+    public Api(Context ctx) {
+        this.ctx = ctx.getApplicationContext();
+        this.prefs = new Prefs(ctx);
+    }
+
+    public static String enc(String s) {
+        try {
+            return URLEncoder.encode(s == null ? "" : s, "UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** Normalises user input like "https://host/iptv/app.php/" to "https://host/iptv". */
+    public static String normalizeBase(String input) {
+        return normalizeUrl(input, "https://", "/app.php", "/xtream.php", "/stream.php", "/epg.php", "/index.php", "/admin");
+    }
+
+    /** Normalises a provider host typed by the user, e.g. "anbieter.de:8080" to "http://anbieter.de:8080". */
+    public static String normalizeHost(String input) {
+        return normalizeUrl(input, "http://", "/player_api.php", "/xmltv.php");
+    }
+
+    private static String normalizeUrl(String input, String defaultScheme, String... suffixes) {
+        if (input == null) return "";
+        String s = input.trim();
+        if (s.isEmpty()) return "";
+        if (!s.matches("(?i)^https?://.*")) s = defaultScheme + s;
+        while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+        String low = s.toLowerCase(Locale.US);
+        for (String suffix : suffixes) {
+            if (low.endsWith(suffix)) {
+                s = s.substring(0, s.length() - suffix.length());
+                while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+                break;
+            }
+        }
+        return s;
+    }
+
+    /** Removes all cached lists, EPG data and images of the previous account. */
+    public static void clearCache(Context ctx) {
+        try {
+            File base = ctx.getApplicationContext().getFilesDir();
+            deleteTree(new File(base, "cache"));
+            deleteTree(new File(base, "epg"));
+        } catch (Throwable ignored) { }
+    }
+
+    private static void deleteTree(File f) {
+        if (f == null || !f.exists()) return;
+        File[] children = f.listFiles();
+        if (children != null) {
+            for (File c : children) deleteTree(c);
+        }
+        f.delete();
+    }
+
+    public static JSONArray asArray(JSONObject wrapper) {
+        if (wrapper == null) return null;
+        JSONArray a = wrapper.optJSONArray(ARRAY_KEY);
+        if (a == null) a = wrapper.optJSONArray("data");
+        return a;
+    }
+
+    public static JSONObject request(String urlStr, String postBody) throws IOException, JSONException {
+        return request(urlStr, postBody, 30000);
+    }
+
+    public static JSONObject request(String urlStr, String postBody, int readTimeoutMs) throws IOException, JSONException {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(urlStr).openConnection();
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(readTimeoutMs);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("Accept", "application/json");
+            c.setRequestProperty("User-Agent", Config.APP_NAME + "/" + Config.VERSION_NAME);
+            if (postBody != null) {
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+                byte[] data = postBody.getBytes("UTF-8");
+                c.setFixedLengthStreamingMode(data.length);
+                OutputStream os = c.getOutputStream();
+                os.write(data);
+                os.close();
+            }
+            int code = c.getResponseCode();
+            InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            String body = is == null ? "" : readAll(is);
+            int objIdx = body.indexOf('{');
+            int arrIdx = body.indexOf('[');
+            int start;
+            if (arrIdx >= 0 && (objIdx < 0 || arrIdx < objIdx)) start = arrIdx;
+            else start = objIdx;
+            if (start > 0) body = body.substring(start);
+            body = body.trim();
+            if (body.isEmpty()) throw new IOException("Leere Antwort vom Server (HTTP " + code + ")");
+            if (body.startsWith("[")) return new JSONObject().put(ARRAY_KEY, new JSONArray(body));
+            try {
+                return new JSONObject(body);
+            } catch (JSONException je) {
+                throw new IOException("Ungültige Antwort vom Server (HTTP " + code + ")");
+            }
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    /** Plain GET of a small text file (e.g. download/version.json). */
+    public static String fetchText(String urlStr, int connectMs, int readMs) throws IOException {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(urlStr).openConnection();
+            c.setConnectTimeout(connectMs);
+            c.setReadTimeout(readMs);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("Cache-Control", "no-cache");
+            c.setRequestProperty("User-Agent", Config.APP_NAME + "/" + Config.VERSION_NAME);
+            int code = c.getResponseCode();
+            if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
+            InputStream in = c.getInputStream();
+            String s = readAll(in);
+            return s == null ? "" : s.trim();
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private static String readAll(InputStream is) throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+        is.close();
+        return new String(bos.toByteArray(), "UTF-8");
+    }
+
+    // ------------------------------------------------------------ direct mode (own provider login)
+
+    /** Returns an ApiException when the provider account is not usable, otherwise null. */
+    private static ApiException directUserError(JSONObject ui) {
+        if (ui == null) return null;
+        if (ui.has("auth")) {
+            String a = String.valueOf(ui.opt("auth"));
+            if ("0".equals(a) || "false".equalsIgnoreCase(a)) {
+                return new ApiException("unauthorized", "Der IPTV-Anbieter hat Benutzername oder Passwort abgelehnt.");
+            }
+        }
+        String st = ui.optString("status", "").trim().toLowerCase(Locale.US);
+        if ("banned".equals(st) || "disabled".equals(st) || "blocked".equals(st)) {
+            return new ApiException("blocked", "Dieser IPTV-Zugang ist gesperrt.");
+        }
+        if ("expired".equals(st)) {
+            return new ApiException("expired", "Dieser IPTV-Zugang ist abgelaufen.");
+        }
+        return null;
+    }
+
+    /** Tests host, user name and password against the provider (first start / Konto). */
+    public static JSONObject testDirectLogin(String host, String user, String pass) throws IOException, JSONException {
+        String url = host + "/player_api.php?username=" + enc(user) + "&password=" + enc(pass);
+        JSONObject o = request(url, null, 20000);
+        JSONObject ui = o.optJSONObject("user_info");
+        if (ui == null) {
+            throw new ApiException("bad_response", "Der Server hat keine Xtream-Codes-Anmeldung geliefert. Bitte die Anbieter-Adresse prüfen (z. B. http://anbieter.de:8080).");
+        }
+        ApiException err = directUserError(ui);
+        if (err != null) throw err;
+        return o;
+    }
+
+    /** One player_api.php call with the stored direct credentials. Empty action = account info. */
+    JSONObject directCall(String action, Map<String, String> params, int readTimeoutMs) throws IOException, JSONException {
+        String host = prefs.getDirectHost();
+        if (host.isEmpty()) throw new ApiException("unauthorized", "Kein IPTV-Zugang gespeichert.");
+        StringBuilder sb = new StringBuilder(host).append("/player_api.php?username=").append(enc(prefs.getDirectUser()))
+                .append("&password=").append(enc(prefs.getDirectPass()));
+        if (action != null && !action.isEmpty()) sb.append("&action=").append(enc(action));
+        if (params != null) {
+            for (Map.Entry<String, String> e : params.entrySet()) {
+                if (e.getValue() == null) continue;
+                sb.append('&').append(enc(e.getKey())).append('=').append(enc(e.getValue()));
+            }
+        }
+        JSONObject o = request(sb.toString(), null, readTimeoutMs);
+        ApiException err = directUserError(o.optJSONObject("user_info"));
+        if (err != null) throw err;
+        if (o.has("error") && o.length() == 1) {
+            throw new ApiException("provider_error", "Der IPTV-Anbieter hat die Anfrage abgelehnt: " + o.opt("error"));
+        }
+        return o;
+    }
+
+    /** Account info in the same format as app.php ping (used by the Konto page). */
+    private JSONObject directAccount() throws IOException, JSONException {
+        JSONObject o = directCall("", null, 15000);
+        JSONObject ui = o.optJSONObject("user_info");
+        if (ui == null) throw new ApiException("bad_response", "Der IPTV-Anbieter hat keine Kontodaten geliefert.");
+        // Expired, banned and disabled accounts were already rejected by directCall().
+        String st = ui.optString("status", "active").trim().toLowerCase(Locale.US);
+        boolean active = st.isEmpty() || "active".equals(st) || "trial".equals(st);
+        JSONObject r = new JSONObject();
+        r.put("ok", true);
+        r.put("status", active ? "active" : "blocked");
+        r.put("name", ui.optString("username", prefs.getDirectUser()));
+        r.put("expires", formatExpires(Models.optString(ui, "exp_date")));
+        if (!active) r.put("message", "Dieser IPTV-Zugang ist gesperrt. Bitte wende dich an deinen Anbieter.");
+        return r;
+    }
+
+    private static String formatExpires(String raw) {
+        if (raw == null || raw.isEmpty() || "null".equalsIgnoreCase(raw)) return "";
+        try {
+            long sec = Long.parseLong(raw.trim());
+            if (sec <= 0) return "";
+            return new SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(new Date(sec * 1000L));
+        } catch (Exception e) {
+            return raw;
+        }
+    }
+
+    public JSONObject activate(String base, String mac, String password) throws IOException, JSONException {
+        String body = "action=activate&mac=" + enc(mac) + "&password=" + enc(password)
+                + "&app_version=" + enc(Config.VERSION_NAME)
+                + "&model=" + enc(Build.MODEL)
+                + "&device_name=" + enc(Build.MODEL);
+        JSONObject o = request(base + "/app.php", body);
+        if (!o.optBoolean("ok", false)) {
+            throw new ApiException(o.optString("error", "error"), o.optString("message", "Der Server hat die Anfrage abgelehnt."));
+        }
+        return o;
+    }
+
+    public JSONObject ping(String base, String token) throws IOException, JSONException {
+        if (prefs.isDirect()) return directAccount();
+        return request(base + "/app.php", "action=ping&token=" + enc(token));
+    }
+
+    public JSONObject xtream(String base, String token, String action, Map<String, String> params) throws IOException, JSONException {
+        if (prefs.isDirect()) return directCall(action, params, 30000);
+        StringBuilder sb = new StringBuilder(base).append("/xtream.php?token=").append(enc(token)).append("&action=").append(enc(action));
+        if (params != null) {
+            for (Map.Entry<String, String> e : params.entrySet()) {
+                sb.append('&').append(enc(e.getKey())).append('=').append(enc(e.getValue()));
+            }
+        }
+        JSONObject o = request(sb.toString(), null);
+        if (o.has("ok") && !o.optBoolean("ok", true) && o.has("error")) {
+            throw new ApiException(o.optString("error"), o.optString("message", ""));
+        }
+        return o;
+    }
+
+    /**
+     * Xtream request with offline cache. Successful answers are stored in the app's
+     * files directory. If the network or the provider fails, the last answer is used.
+     * Session errors (blocked, expired, unauthorised) are never hidden by the cache.
+     */
+    public JSONObject xtreamCached(String base, String token, String action, Map<String, String> params, String cacheKey)
+            throws IOException, JSONException {
+        return cached(cacheFile("xt_" + cacheKey), () -> xtream(base, token, action, params));
+    }
+
+    /** EPG window request: programmes for the given stream ids between from and to (unix seconds). */
+    public JSONObject epgWindow(String base, String token, long from, long to, String channelsCsv) throws IOException, JSONException {
+        if (prefs.isDirect()) return DirectEpg.window(ctx, this, from, to, channelsCsv);
+        String url = base + "/epg.php?token=" + enc(token) + "&action=window&from=" + from + "&to=" + to
+                + "&channels=" + enc(channelsCsv);
+        JSONObject o = request(url, null, 75000);
+        if (!o.optBoolean("ok", false)) {
+            throw new ApiException(o.optString("error", "error"), o.optString("message", ""));
+        }
+        return o;
+    }
+
+    /** EPG request with offline cache (per channel/day). */
+    public JSONObject epgCached(String base, String token, long from, long to, String channelsCsv, String cacheKey)
+            throws IOException, JSONException {
+        return cached(cacheFile("epg_" + cacheKey), () -> epgWindow(base, token, from, to, channelsCsv));
+    }
+
+    private JSONObject cached(File f, Fetcher fetcher) throws IOException, JSONException {
+        try {
+            JSONObject o = fetcher.fetch();
+            try {
+                File dir = f.getParentFile();
+                if (dir != null) dir.mkdirs();
+                FileOutputStream fos = new FileOutputStream(f);
+                fos.write(o.toString().getBytes("UTF-8"));
+                fos.close();
+            } catch (Exception ignored) { }
+            return o;
+        } catch (ApiException ae) {
+            if (isSessionError(ae.code)) throw ae;
+            JSONObject cached = readCache(f);
+            if (cached != null) return cached;
+            throw ae;
+        } catch (IOException io) {
+            JSONObject cached = readCache(f);
+            if (cached != null) return cached;
+            throw io;
+        } catch (JSONException je) {
+            JSONObject cached = readCache(f);
+            if (cached != null) return cached;
+            throw je;
+        }
+    }
+
+    public static boolean isSessionError(String code) {
+        return "unauthorized".equals(code) || "inactive".equals(code) || "blocked".equals(code)
+                || "expired".equals(code) || "maintenance".equals(code);
+    }
+
+    private static String pathEnc(String s) {
+        try {
+            return URLEncoder.encode(s == null ? "" : s, "UTF-8").replace("+", "%20");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** Stream URL for live, movie or series (provider direct or via the own server). */
+    public String streamUrl(String kind, String id, String ext) {
+        String e = (ext == null || ext.isEmpty()) ? "ts" : ext;
+        if (prefs.isDirect()) {
+            String path = "live".equals(kind) ? "live" : ("movie".equals(kind) ? "movie" : "series");
+            return prefs.getDirectHost() + "/" + path + "/" + pathEnc(prefs.getDirectUser()) + "/"
+                    + pathEnc(prefs.getDirectPass()) + "/" + pathEnc(id) + "." + pathEnc(e);
+        }
+        return prefs.getServer() + "/stream.php?token=" + enc(prefs.getToken()) + "&kind=" + enc(kind)
+                + "&id=" + enc(id) + "&ext=" + enc(e);
+    }
+
+    /** Catch-up URL (provider timeshift archive directly or via the own server). */
+    public String catchUpUrl(String id, String start, int durMinutes) {
+        if (prefs.isDirect()) {
+            return prefs.getDirectHost() + "/timeshift/" + pathEnc(prefs.getDirectUser()) + "/"
+                    + pathEnc(prefs.getDirectPass()) + "/" + durMinutes + "/" + pathEnc(start) + "/" + pathEnc(id) + ".ts";
+        }
+        return prefs.getServer() + "/stream.php?token=" + enc(prefs.getToken()) + "&kind=catchup&id=" + enc(id)
+                + "&ext=ts&start=" + enc(start) + "&dur=" + durMinutes;
+    }
+
+    private File cacheFile(String name) {
+        String safe = name == null ? "x" : name.replaceAll("[^A-Za-z0-9_.-]", "_");
+        return new File(new File(ctx.getFilesDir(), "cache"), safe + ".json");
+    }
+
+    private static JSONObject readCache(File f) {
+        if (f == null || !f.exists()) return null;
+        try {
+            FileInputStream in = new FileInputStream(f);
+            String s = readAll(in);
+            return new JSONObject(s);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+}

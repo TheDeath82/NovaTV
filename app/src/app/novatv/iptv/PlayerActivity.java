@@ -1,0 +1,1081 @@
+package app.novatv.iptv;
+
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.KeyEvent;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.ImageButton;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.google.android.exoplayer2.C;
+import com.google.android.exoplayer2.DefaultLoadControl;
+import com.google.android.exoplayer2.MediaItem;
+import com.google.android.exoplayer2.PlaybackException;
+import com.google.android.exoplayer2.Player;
+import com.google.android.exoplayer2.SimpleExoPlayer;
+import com.google.android.exoplayer2.extractor.DefaultExtractorsFactory;
+import com.google.android.exoplayer2.source.MediaSource;
+import com.google.android.exoplayer2.source.ProgressiveMediaSource;
+import com.google.android.exoplayer2.source.hls.HlsMediaSource;
+import com.google.android.exoplayer2.upstream.DataSource;
+import com.google.android.exoplayer2.upstream.DefaultDataSourceFactory;
+import com.google.android.exoplayer2.upstream.DefaultHttpDataSourceFactory;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Fullscreen player for live channels (with zapping), VOD, episodes, catch-up and recordings.
+ * Uses ExoPlayer (TS, HLS, MP4, local files). Stream URLs come from Api: directly
+ * from the IPTV provider (direct mode) or via the own server's stream.php redirect.
+ */
+public class PlayerActivity extends Activity {
+    public static final String EXTRA_KIND = "kind";
+    public static final String EXTRA_ID = "id";
+    public static final String EXTRA_EXT = "ext";
+    public static final String EXTRA_TITLE = "title";
+    public static final String EXTRA_CAT = "cat";
+    public static final String EXTRA_LOGO = "logo";
+    public static final String EXTRA_START = "start";
+    public static final String EXTRA_DUR = "dur";
+    public static final String EXTRA_PATH = "path";
+    /** Series id and series name, sent along with a single episode so that "Weiterschauen" can reopen the series. */
+    public static final String EXTRA_SERIES_ID = "sid";
+    public static final String EXTRA_SERIES_NAME = "sname";
+    /** True when hidden live categories must stay hidden while zapping. */
+    public static final String EXTRA_LOCKED = "lockHidden";
+
+    /** Pseudo category: all live channels (used by search, TV guide and reminders). */
+    public static final String CAT_ALL = "__all__";
+
+    private static final String FAV_ID = "__fav__";
+    private static final String[] LIVE_EXTS = {"ts", "m3u8"};
+    /** If a stream is not ready after this time, try the next extension or show the error. */
+    private static final long LOAD_TIMEOUT_MS = 12000;
+    private static final long RESUME_MIN_MS = 5000;
+    private static final long RESUME_END_MARGIN_MS = 15000;
+    private static final long DAY_MS = 24L * 60L * 60L * 1000L;
+    private static final String LIVE_HINT = "OK: Steuerung   ·   Hoch/Runter: Sender   ·   Zahl: Sender wählen   ·   0: letzter Sender   ·   Zurück: Beenden";
+    private static final String TS_HINT = "OK: Steuerung   ·   Links/Rechts: 10 Sek.   ·   LIVE: zurück zu Live";
+
+    private Prefs prefs;
+    private Api api;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService exec = Executors.newSingleThreadExecutor();
+    private boolean destroyed = false;
+
+    private View root;
+    private SurfaceView surface;
+    private ProgressBar buffering;
+    private View osd;
+    private TextView osdTitle;
+    private TextView osdSub;
+    private TextView osdBadge;
+    private TextView osdHint;
+    private ImageButton btnPrev;
+    private ImageButton btnPlay;
+    private ImageButton btnNext;
+    private ImageButton btnRec;
+    private ImageButton btnExit;
+    private TextView btnGoLive;
+    private View errorBox;
+    private TextView tvError;
+    private Button btnRetry;
+    private Button btnExternal;
+
+    private SimpleExoPlayer player;
+    private DataSource.Factory dsFactory;
+
+    private String kind = "live";
+    private String seriesId = "";
+    private String seriesName = "";
+    private String curId = "";
+    private String ext = "";
+    private String title = "";
+    private String catId = "";
+    private String logo = "";
+    private String startStr = "";
+    private int durMin = 60;
+    private String localPath = "";
+
+    private final ArrayList<Models.LiveChannel> channels = new ArrayList<>();
+    private int index = -1;
+    private int liveAlt = 0;
+    private int liveRetries = 0;
+    private boolean prepared = false;
+    private boolean osdVisible = false;
+    private boolean wasPaused = false;
+    private boolean lockHidden = false;
+    private long resumePos = 0;
+    private String lastUrl = "";
+    private int lastChannelIndex = -1;
+    private final StringBuilder numBuf = new StringBuilder();
+    /** True while a live channel is paused via the provider's timeshift archive. */
+    private boolean timeshift = false;
+    /** True while the programme data for starting the live pause is loading. */
+    private boolean tsPending = false;
+    private int tsGen = 0;
+
+    private final Runnable numTask = new Runnable() {
+        @Override
+        public void run() {
+            commitChannelNumber();
+        }
+    };
+
+    private final Runnable hideOsdTask = new Runnable() {
+        @Override
+        public void run() {
+            hideOsd();
+        }
+    };
+
+    private final Runnable loadTimeoutTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!destroyed && !prepared) onPlaybackError(null);
+        }
+    };
+
+    private final Runnable reconnectTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!destroyed && "live".equals(kind) && errorBox.getVisibility() != View.VISIBLE) playCurrent();
+        }
+    };
+
+    private final Runnable recIconTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!destroyed) updateRecIcon();
+        }
+    };
+
+    private final Runnable progressTask = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed) return;
+            if (prepared && isProgressKind() && player != null && player.isPlaying()) saveProgress();
+            ui.postDelayed(this, 3000);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setContentView(R.layout.activity_player);
+        enterFullscreen();
+        prefs = new Prefs(this);
+        api = new Api(this);
+
+        root = findViewById(R.id.playerRoot);
+        surface = findViewById(R.id.video);
+        buffering = findViewById(R.id.buffering);
+        osd = findViewById(R.id.osd);
+        osdTitle = findViewById(R.id.osdTitle);
+        osdSub = findViewById(R.id.osdSub);
+        osdBadge = findViewById(R.id.osdBadge);
+        osdHint = findViewById(R.id.osdHint);
+        btnPrev = findViewById(R.id.btnPrev);
+        btnPlay = findViewById(R.id.btnPlay);
+        btnNext = findViewById(R.id.btnNext);
+        btnRec = findViewById(R.id.btnRec);
+        btnExit = findViewById(R.id.btnExit);
+        btnGoLive = findViewById(R.id.btnGoLive);
+        errorBox = findViewById(R.id.errorBox);
+        tvError = findViewById(R.id.tvError);
+        btnRetry = findViewById(R.id.btnRetry);
+        btnExternal = findViewById(R.id.btnExternal);
+
+        Intent it = getIntent();
+        kind = it.getStringExtra(EXTRA_KIND);
+        if (kind == null) kind = "live";
+        curId = it.getStringExtra(EXTRA_ID);
+        if (curId == null) curId = "";
+        ext = it.getStringExtra(EXTRA_EXT);
+        if (ext == null) ext = "";
+        title = it.getStringExtra(EXTRA_TITLE);
+        if (title == null) title = "";
+        catId = it.getStringExtra(EXTRA_CAT);
+        if (catId == null) catId = "";
+        logo = it.getStringExtra(EXTRA_LOGO);
+        if (logo == null) logo = "";
+        startStr = it.getStringExtra(EXTRA_START);
+        if (startStr == null) startStr = "";
+        durMin = it.getIntExtra(EXTRA_DUR, 60);
+        localPath = it.getStringExtra(EXTRA_PATH);
+        if (localPath == null) localPath = "";
+        seriesId = it.getStringExtra(EXTRA_SERIES_ID);
+        if (seriesId == null) seriesId = "";
+        seriesName = it.getStringExtra(EXTRA_SERIES_NAME);
+        if (seriesName == null) seriesName = "";
+        lockHidden = it.getBooleanExtra(EXTRA_LOCKED, false);
+
+        setupPlayer();
+        setupButtons();
+
+        if ("live".equals(kind)) {
+            osdBadge.setText("LIVE");
+            btnPrev.setVisibility(View.VISIBLE);
+            btnNext.setVisibility(View.VISIBLE);
+            btnRec.setVisibility(View.VISIBLE);
+            btnGoLive.setVisibility(View.GONE);
+            osdHint.setText(LIVE_HINT);
+            buffering.setVisibility(View.VISIBLE);
+            updateRecIcon();
+            loadChannelsAndPlay();
+        } else {
+            boolean movie = "movie".equals(kind);
+            boolean series = "series".equals(kind);
+            btnPrev.setVisibility(View.GONE);
+            btnNext.setVisibility(View.GONE);
+            btnRec.setVisibility(View.GONE);
+            btnGoLive.setVisibility(View.GONE);
+            osdHint.setText("OK: Steuerung   ·   Links/Rechts: 10 Sek. spulen   ·   Zurück: Beenden");
+            osdTitle.setText(title);
+            if ("catchup".equals(kind)) {
+                osdBadge.setText("CATCH-UP");
+                osdSub.setText("Sendung nachholen");
+            } else if ("local".equals(kind)) {
+                osdBadge.setText("AUFNAHME");
+                osdSub.setText("Aufnahme");
+            } else {
+                osdBadge.setText(movie ? "FILM" : "SERIE");
+                String sub = movie ? "Film" : "Serie";
+                if (movie || series) {
+                    JSONObject pg = prefs.getProgress(kind, curId);
+                    if (pg != null) {
+                        long p = pg.optLong("pos", 0);
+                        long d = pg.optLong("dur", 0);
+                        if (p > RESUME_MIN_MS && (d <= 0 || p < d - RESUME_END_MARGIN_MS)) {
+                            resumePos = p;
+                            sub += " · Weiter ab " + fmt(resumePos);
+                        }
+                    }
+                }
+                osdSub.setText(sub);
+            }
+            playSingle();
+            showOsd(true);
+        }
+    }
+
+    /** Hide the status and navigation bars so the video uses the whole screen. */
+    private void enterFullscreen() {
+        Window w = getWindow();
+        if (Build.VERSION.SDK_INT >= 30) {
+            w.setDecorFitsSystemWindows(false);
+            WindowInsetsController c = w.getInsetsController();
+            if (c != null) {
+                c.hide(WindowInsets.Type.systemBars());
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            w.setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) enterFullscreen();
+    }
+
+    private void setupPlayer() {
+        DefaultHttpDataSourceFactory http = new DefaultHttpDataSourceFactory(
+                Config.APP_NAME + "/" + Config.VERSION_NAME, null, 15000, 15000, true);
+        dsFactory = new DefaultDataSourceFactory(this, http);
+        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(15000, 45000, 1500, 3000)
+                .build();
+        player = new SimpleExoPlayer.Builder(this).setLoadControl(loadControl).build();
+        player.setVideoSurfaceView(surface);
+        player.addListener(new Player.Listener() {
+            @Override
+            public void onPlaybackStateChanged(int state) {
+                if (destroyed) return;
+                if (state == Player.STATE_READY) {
+                    onPrepared();
+                } else if (state == Player.STATE_BUFFERING) {
+                    if (prepared) buffering.setVisibility(View.VISIBLE);
+                } else if (state == Player.STATE_ENDED) {
+                    onEnded();
+                }
+            }
+
+            @Override
+            public void onPlayerError(PlaybackException error) {
+                if (!destroyed) onPlaybackError(error);
+            }
+
+            @Override
+            public void onIsPlayingChanged(boolean isPlaying) {
+                if (!destroyed) updatePlayIcon();
+            }
+        });
+        root.setOnClickListener(v -> {
+            if (errorBox.getVisibility() == View.VISIBLE) return;
+            if (osdVisible) hideOsd();
+            else showOsd(true);
+        });
+        surface.setOnClickListener(v -> {
+            if (errorBox.getVisibility() == View.VISIBLE) return;
+            if (osdVisible) hideOsd();
+            else showOsd(true);
+        });
+    }
+
+    private void setupButtons() {
+        btnPrev.setOnClickListener(v -> {
+            if ("live".equals(kind)) zap(-1);
+        });
+        btnNext.setOnClickListener(v -> {
+            if ("live".equals(kind)) zap(1);
+        });
+        btnPlay.setOnClickListener(v -> {
+            togglePlay();
+            scheduleHideOsd(6000);
+        });
+        btnRec.setOnClickListener(v -> toggleRecording());
+        btnGoLive.setOnClickListener(v -> goLive());
+        btnExit.setOnClickListener(v -> finish());
+        btnRetry.setOnClickListener(v -> retry());
+        btnExternal.setOnClickListener(v -> openExternal());
+        osd.setOnClickListener(v -> hideOsd());
+    }
+
+    // ------------------------------------------------------------- playback
+
+    private void loadChannelsAndPlay() {
+        final String wantedId = curId;
+        final String wantedTitle = title;
+        final String wantedCat = catId;
+        final List<String> hidden = lockHidden ? prefs.getHiddenCats() : Collections.emptyList();
+        exec.execute(() -> {
+            ArrayList<Models.LiveChannel> list = null;
+            if (FAV_ID.equals(wantedCat)) {
+                list = favoritesForPlayback(hidden);
+            } else {
+                try {
+                    Map<String, String> params = new HashMap<>();
+                    boolean all = CAT_ALL.equals(wantedCat);
+                    String cacheKey = all ? "live__all" : "live_" + wantedCat;
+                    if (!all) params.put("category_id", wantedCat);
+                    JSONObject r = api.xtreamCached(prefs.getServer(), prefs.getToken(), "get_live_streams", params, cacheKey);
+                    List<Models.Tile> parsed = Models.parseLive(Api.asArray(r), all ? "" : wantedCat);
+                    list = new ArrayList<>();
+                    for (Models.Tile t : parsed) {
+                        if (t.live != null && !hiddenForPlayback(hidden, t.live.catId)) list.add(t.live);
+                    }
+                } catch (Exception ignored) { }
+            }
+            // Optional comfort setting: zap only through the favourites when the current channel is one.
+            if (list != null && !FAV_ID.equals(wantedCat) && prefs.isZapFavorites()) {
+                boolean inFavs = false;
+                for (Models.LiveChannel ch : prefs.getFavorites()) {
+                    if (ch.id.equals(wantedId) && !hiddenForPlayback(hidden, ch.catId)) { inFavs = true; break; }
+                }
+                if (inFavs) list = favoritesForPlayback(hidden);
+            }
+            final ArrayList<Models.LiveChannel> fl = list;
+            ui.post(() -> {
+                if (destroyed) return;
+                channels.clear();
+                if (fl != null) channels.addAll(fl);
+                index = -1;
+                for (int i = 0; i < channels.size(); i++) {
+                    if (channels.get(i).id.equals(wantedId)) {
+                        index = i;
+                        break;
+                    }
+                }
+                if (index < 0) {
+                    Models.LiveChannel lc = new Models.LiveChannel();
+                    lc.id = wantedId;
+                    lc.name = wantedTitle.isEmpty() ? "Sender" : wantedTitle;
+                    channels.clear();
+                    channels.add(lc);
+                    index = 0;
+                }
+                playCurrent();
+            });
+        });
+    }
+
+    /** True when this live category is hidden by the parental lock (no zapping into it). */
+    private static boolean hiddenForPlayback(List<String> hidden, String channelCat) {
+        return channelCat != null && !channelCat.isEmpty() && hidden.contains("live:" + channelCat);
+    }
+
+    /** Playable favourites (visible categories) with their catch-up days filled in. */
+    private ArrayList<Models.LiveChannel> favoritesForPlayback(List<String> hidden) {
+        ArrayList<Models.LiveChannel> favs = new ArrayList<>();
+        boolean needArchive = false;
+        for (Models.LiveChannel ch : prefs.getFavorites()) {
+            if (hiddenForPlayback(hidden, ch.catId)) continue;
+            if (ch.archiveDays < 0) needArchive = true;
+            favs.add(ch);
+        }
+        if (needArchive) fillArchiveDays(favs);
+        return favs;
+    }
+
+    /** Favourites saved by older versions have no archive days: look them up once in the live list. */
+    private void fillArchiveDays(ArrayList<Models.LiveChannel> favs) {
+        Map<String, Integer> archive = new HashMap<>();
+        try {
+            JSONObject r = api.xtreamCached(prefs.getServer(), prefs.getToken(), "get_live_streams", new HashMap<>(), "live__all");
+            for (Models.Tile t : Models.parseLive(Api.asArray(r), "")) {
+                if (t.live != null) archive.put(t.id, t.live.archiveDays);
+            }
+        } catch (Exception ignored) { }
+        for (Models.LiveChannel ch : favs) {
+            if (ch.archiveDays < 0) {
+                Integer days = archive.get(ch.id);
+                ch.archiveDays = days == null ? 0 : days;
+            }
+        }
+    }
+
+    private void playCurrent() {
+        if (destroyed || index < 0 || index >= channels.size()) return;
+        Models.LiveChannel ch = channels.get(index);
+        curId = ch.id;
+        timeshift = false;
+        tsPending = false;
+        tsGen++;
+        osdBadge.setText("LIVE");
+        btnGoLive.setVisibility(View.GONE);
+        osdHint.setText(LIVE_HINT);
+        osdTitle.setText(ch.name);
+        final String baseSub = "Sender " + (index + 1) + " / " + channels.size();
+        osdSub.setText(baseSub + (RecordingService.isRecording() ? "   ·   ● Aufnahme läuft" : ""));
+        boolean hls = "m3u8".equalsIgnoreCase(LIVE_EXTS[liveAlt]);
+        String url = api.streamUrl("live", ch.id, LIVE_EXTS[liveAlt]);
+        playUrl(url, 0, hls);
+        updateRecIcon();
+        showOsd(true);
+        fetchEpg(ch.id, baseSub);
+    }
+
+    private void playSingle() {
+        String url;
+        boolean hls = false;
+        if ("local".equals(kind)) {
+            url = Uri.fromFile(new File(localPath)).toString();
+        } else if ("catchup".equals(kind)) {
+            url = api.catchUpUrl(curId, startStr, durMin);
+        } else {
+            String e = ext.isEmpty() ? "mp4" : ext;
+            url = api.streamUrl(kind, curId, e);
+            hls = "m3u8".equalsIgnoreCase(e);
+        }
+        playUrl(url, resumePos, hls);
+    }
+
+    private void playUrl(String url, long seekMs, boolean hls) {
+        if (destroyed || player == null) return;
+        lastUrl = url == null ? "" : url;
+        ui.removeCallbacks(numTask);
+        numBuf.setLength(0);
+        prepared = false;
+        errorBox.setVisibility(View.GONE);
+        buffering.setVisibility(View.VISIBLE);
+        ui.removeCallbacks(loadTimeoutTask);
+        ui.removeCallbacks(reconnectTask);
+        try {
+            MediaSource ms;
+            if (hls) {
+                ms = new HlsMediaSource.Factory(dsFactory).createMediaSource(MediaItem.fromUri(Uri.parse(url)));
+            } else {
+                ms = new ProgressiveMediaSource.Factory(dsFactory, new DefaultExtractorsFactory())
+                        .createMediaSource(MediaItem.fromUri(Uri.parse(url)));
+            }
+            player.setMediaSource(ms);
+            if (seekMs > 0) player.seekTo(seekMs);
+            player.setPlayWhenReady(true);
+            player.prepare();
+        } catch (Throwable t) {
+            showError("Der Stream konnte nicht geladen werden.\nPrüfe deine Verbindung und versuche es erneut.", true);
+            return;
+        }
+        ui.postDelayed(loadTimeoutTask, LOAD_TIMEOUT_MS);
+    }
+
+    private void onPrepared() {
+        ui.removeCallbacks(loadTimeoutTask);
+        ui.removeCallbacks(reconnectTask);
+        buffering.setVisibility(View.GONE);
+        if (!prepared) {
+            prepared = true;
+            liveRetries = 0;
+            scheduleHideOsd(4500);
+            if (isProgressKind()) {
+                ui.removeCallbacks(progressTask);
+                ui.postDelayed(progressTask, 3000);
+            }
+        }
+        updatePlayIcon();
+    }
+
+    private void onPlaybackError(PlaybackException error) {
+        buffering.setVisibility(View.GONE);
+        if ("live".equals(kind)) {
+            if (timeshift) {
+                // Pausing live TV is not possible for this channel: continue with the live stream.
+                Toast.makeText(this, "Live-Pause ist für diesen Sender nicht verfügbar.", Toast.LENGTH_LONG).show();
+                liveAlt = 0;
+                liveRetries = 0;
+                playCurrent();
+                return;
+            }
+            if (liveAlt + 1 < LIVE_EXTS.length) {
+                liveAlt++;
+                liveRetries = 0;
+                playCurrent();
+                return;
+            }
+            if (liveRetries < 2) {
+                liveRetries++;
+                ui.removeCallbacks(reconnectTask);
+                ui.postDelayed(reconnectTask, 1500);
+                return;
+            }
+        }
+        boolean formatError = error != null && isFormatError(error);
+        String msg = formatError
+                ? "Dieses Videoformat kann die App nicht abspielen.\nVersuche es in einem anderen Player."
+                : "Der Stream konnte nicht geladen werden.\nPrüfe deine Verbindung und versuche es erneut.";
+        showError(msg, true);
+    }
+
+    /** Codec or container problems: an external player may handle the stream. */
+    private static boolean isFormatError(PlaybackException e) {
+        int c = e.errorCode;
+        return c == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                || c == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED
+                || c == PlaybackException.ERROR_CODE_DECODING_FAILED
+                || c == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES
+                || c == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+                || c == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
+                || c == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED;
+    }
+
+    private void onEnded() {
+        if ("live".equals(kind)) {
+            if (timeshift) {
+                Toast.makeText(this, "Die Sendung ist zu Ende. Zurück zu Live.", Toast.LENGTH_SHORT).show();
+                liveAlt = 0;
+                liveRetries = 0;
+                playCurrent();
+                return;
+            }
+            onPlaybackError(null);
+            return;
+        }
+        resumePos = 0;
+        if (isProgressKind()) {
+            prefs.removeProgress(kind, curId);
+            // "Erneut versuchen" starts from the beginning: drop the old "Weiter ab ..." label.
+            osdSub.setText("movie".equals(kind) ? "Film" : "Serie");
+        }
+        showError("Wiedergabe beendet.", false);
+    }
+
+    private void showError(String msg, boolean allowExternal) {
+        ui.removeCallbacks(loadTimeoutTask);
+        ui.removeCallbacks(reconnectTask);
+        buffering.setVisibility(View.GONE);
+        hideOsd();
+        tvError.setText(msg);
+        btnExternal.setVisibility(allowExternal && isHttpUrl(lastUrl) ? View.VISIBLE : View.GONE);
+        errorBox.setVisibility(View.VISIBLE);
+        btnRetry.requestFocus();
+    }
+
+    private void retry() {
+        errorBox.setVisibility(View.GONE);
+        if ("live".equals(kind)) {
+            liveAlt = 0;
+            liveRetries = 0;
+            playCurrent();
+        } else {
+            playSingle();
+            showOsd(true);
+        }
+    }
+
+    private static boolean isHttpUrl(String u) {
+        return u != null && (u.startsWith("http://") || u.startsWith("https://"));
+    }
+
+    /** Opens the current stream in another installed player (for formats ExoPlayer cannot decode). */
+    private void openExternal() {
+        if (!isHttpUrl(lastUrl)) {
+            Toast.makeText(this, "Für diese Aufnahme ist kein anderer Player nötig.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(Uri.parse(lastUrl), "video/*");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(i);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Kein anderer Player gefunden.", Toast.LENGTH_LONG).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, "Anderer Player konnte nicht geöffnet werden.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void zap(int delta) {
+        if (channels.size() < 2) {
+            showOsd(true);
+            return;
+        }
+        switchChannel((index + delta + channels.size()) % channels.size());
+    }
+
+    private void switchChannel(int newIndex) {
+        if (newIndex < 0 || newIndex >= channels.size()) return;
+        if (newIndex == index && !timeshift) {
+            showOsd(true);
+            return;
+        }
+        if (index >= 0 && index != newIndex) lastChannelIndex = index;
+        index = newIndex;
+        liveAlt = 0;
+        liveRetries = 0;
+        timeshift = false;
+        playCurrent();
+    }
+
+    private void goLive() {
+        if (!"live".equals(kind) || !timeshift) return;
+        liveAlt = 0;
+        liveRetries = 0;
+        timeshift = false;
+        playCurrent();
+    }
+
+    // ------------------------------------------------------------- channel numbers / live pause
+
+    private static int digitOf(int keyCode) {
+        if (keyCode >= KeyEvent.KEYCODE_0 && keyCode <= KeyEvent.KEYCODE_9) return keyCode - KeyEvent.KEYCODE_0;
+        if (keyCode >= KeyEvent.KEYCODE_NUMPAD_0 && keyCode <= KeyEvent.KEYCODE_NUMPAD_9) return keyCode - KeyEvent.KEYCODE_NUMPAD_0;
+        return -1;
+    }
+
+    /** Remote number keys: type a channel number, or 0 alone for the previous channel. */
+    private void handleDigit(int d) {
+        if (!"live".equals(kind)) return;
+        if (numBuf.length() >= 4) numBuf.setLength(0);
+        numBuf.append(d);
+        ui.removeCallbacks(numTask);
+        showOsd(false);
+        osdSub.setText("Sender " + numBuf + " wählen …");
+        ui.postDelayed(numTask, 1200);
+    }
+
+    private void commitChannelNumber() {
+        if (numBuf.length() == 0) return;
+        String txt = numBuf.toString();
+        numBuf.setLength(0);
+        int n;
+        try {
+            n = Integer.parseInt(txt);
+        } catch (Exception e) {
+            n = -1;
+        }
+        if (n == 0) {
+            if (lastChannelIndex >= 0 && lastChannelIndex < channels.size() && lastChannelIndex != index) {
+                switchChannel(lastChannelIndex);
+            } else {
+                Toast.makeText(this, "Kein vorheriger Sender.", Toast.LENGTH_SHORT).show();
+                osdSub.setText("Sender " + (index + 1) + " / " + channels.size());
+                scheduleHideOsd(3000);
+            }
+            return;
+        }
+        if (n >= 1 && n <= channels.size()) {
+            switchChannel(n - 1);
+        } else {
+            Toast.makeText(this, "Sender " + n + " gibt es nicht.", Toast.LENGTH_SHORT).show();
+            osdSub.setText("Sender " + (index + 1) + " / " + channels.size());
+            scheduleHideOsd(3000);
+        }
+    }
+
+    /**
+     * Live pause with the provider's timeshift archive: plays the running programme from the
+     * archive (same position as live), so pause and 10-second jumps work. Needs catch-up (tv_archive).
+     */
+    private void startTimeshift() {
+        if (!"live".equals(kind) || timeshift || tsPending || destroyed || index < 0 || index >= channels.size()) return;
+        final Models.LiveChannel ch = channels.get(index);
+        if (ch.archiveDays <= 0) {
+            Toast.makeText(this, "Live-Pause wird von diesem Sender nicht unterstützt.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Calendar c = Calendar.getInstance();
+        c.set(Calendar.HOUR_OF_DAY, 0);
+        c.set(Calendar.MINUTE, 0);
+        c.set(Calendar.SECOND, 0);
+        c.set(Calendar.MILLISECOND, 0);
+        final long day = c.getTimeInMillis();
+        final long now = System.currentTimeMillis();
+        final String base = prefs.getServer();
+        final String token = prefs.getToken();
+        final String cid = ch.id;
+        tsPending = true;
+        final int gen = ++tsGen;
+        Toast.makeText(this, "Live-Pause wird vorbereitet …", Toast.LENGTH_SHORT).show();
+        exec.execute(() -> {
+            try {
+                JSONObject r = api.epgCached(base, token, day / 1000L, (day + DAY_MS) / 1000L, cid, "ts_" + cid + "_" + (day / 1000L));
+                JSONObject chs = r.optJSONObject("channels");
+                JSONArray arr = chs == null ? null : chs.optJSONArray(cid);
+                long ps = 0, pe = 0;
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o == null) continue;
+                        long s = o.optLong("s", 0), e = o.optLong("e", 0);
+                        if (s > 0 && s < 100000000000L) s *= 1000L;
+                        if (e > 0 && e < 100000000000L) e *= 1000L;
+                        if (s <= now && e > now) { ps = s; pe = e; break; }
+                    }
+                }
+                final long fps = ps, fpe = pe;
+                ui.post(() -> {
+                    if (gen != tsGen) return;
+                    tsPending = false;
+                    if (destroyed || index < 0 || index >= channels.size() || !channels.get(index).id.equals(cid)) return;
+                    if (fps <= 0 || fpe <= fps) {
+                        Toast.makeText(PlayerActivity.this, "Live-Pause nicht verfügbar: Keine Programmdaten für diesen Sender.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    String tsStart = new SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.US).format(new Date(fps));
+                    int tsDur = (int) Math.max(1, (fpe - fps) / 60000L);
+                    long pos = Math.max(0, Math.min(fpe - fps - 2000L, System.currentTimeMillis() - fps));
+                    timeshift = true;
+                    osdBadge.setText("TIMESHIFT");
+                    osdHint.setText(TS_HINT);
+                    btnGoLive.setVisibility(View.VISIBLE);
+                    String url = api.catchUpUrl(cid, tsStart, tsDur);
+                    playUrl(url, pos, false);
+                    fetchEpg(cid, "Live-Pause · Sender " + (index + 1) + " / " + channels.size());
+                    showOsd(true);
+                });
+            } catch (final Exception e) {
+                ui.post(() -> {
+                    if (gen != tsGen) return;
+                    tsPending = false;
+                    if (!destroyed) Toast.makeText(PlayerActivity.this, "Live-Pause ist für diesen Sender nicht verfügbar.", Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private void seek(int deltaMs) {
+        if (!prepared || player == null) return;
+        if ("live".equals(kind) && !timeshift) return;
+        long dur = player.getDuration();
+        long pos = player.getCurrentPosition() + deltaMs;
+        if (pos < 0) pos = 0;
+        if (dur != C.TIME_UNSET && dur > 0 && pos > dur) pos = dur;
+        player.seekTo(pos);
+    }
+
+    private void togglePlay() {
+        if ("live".equals(kind) && !timeshift) {
+            if (!prepared) return;
+            startTimeshift();
+            return;
+        }
+        if (!prepared || player == null) return;
+        if (player.isPlaying()) player.setPlayWhenReady(false);
+        else player.setPlayWhenReady(true);
+        updatePlayIcon();
+    }
+
+    private void updatePlayIcon() {
+        if (btnPlay == null || player == null) return;
+        btnPlay.setImageResource(player.isPlaying() ? R.drawable.ic_pause : R.drawable.ic_play);
+    }
+
+    // ------------------------------------------------------------- progress
+
+    private boolean isProgressKind() {
+        return "movie".equals(kind) || "series".equals(kind);
+    }
+
+    private void saveProgress() {
+        if (!isProgressKind() || !prepared || player == null || prefs == null) return;
+        long dur = player.getDuration();
+        if (dur == C.TIME_UNSET || dur <= 0) return;
+        long pos = player.getCurrentPosition();
+        if (pos < 2000) return;
+        if (pos >= dur - RESUME_END_MARGIN_MS) {
+            prefs.removeProgress(kind, curId);
+            return;
+        }
+        prefs.saveProgress(kind, curId, ext, title, logo, pos, dur, seriesId, seriesName, catId);
+    }
+
+    private static String fmt(long ms) {
+        long total = Math.max(0, ms / 1000);
+        long h = total / 3600;
+        long m = (total % 3600) / 60;
+        long s = total % 60;
+        if (h > 0) return String.format(Locale.US, "%d:%02d:%02d", h, m, s);
+        return String.format(Locale.US, "%d:%02d", m, s);
+    }
+
+    // ------------------------------------------------------------- recording
+
+    private void updateRecIcon() {
+        if (btnRec == null || !"live".equals(kind)) return;
+        btnRec.setImageResource(RecordingService.isRecording() ? R.drawable.ic_rec_on : R.drawable.ic_rec);
+    }
+
+    private void toggleRecording() {
+        if (!"live".equals(kind) || destroyed) return;
+        if (RecordingService.isRecording()) {
+            startService(new Intent(this, RecordingService.class).setAction(RecordingService.ACTION_STOP));
+            Toast.makeText(this, "Aufnahme beendet.", Toast.LENGTH_SHORT).show();
+        } else if (index >= 0 && index < channels.size()) {
+            Models.LiveChannel ch = channels.get(index);
+            try {
+                RecordingService.start(this, api.streamUrl("live", ch.id, "ts"), api.streamUrl("live", ch.id, "m3u8"),
+                        ch.name, 0);
+                Toast.makeText(this, "Aufnahme gestartet: " + ch.name, Toast.LENGTH_SHORT).show();
+            } catch (Throwable t) {
+                Toast.makeText(this, "Aufnahme konnte nicht gestartet werden.", Toast.LENGTH_LONG).show();
+            }
+        }
+        ui.removeCallbacks(recIconTask);
+        ui.postDelayed(recIconTask, 400);
+        ui.postDelayed(recIconTask, 1500);
+    }
+
+    // ------------------------------------------------------------- EPG in OSD
+
+    private void fetchEpg(final String streamId, final String baseSub) {
+        exec.execute(() -> {
+            final String epg = loadEpgText(streamId);
+            if (epg.isEmpty()) return;
+            ui.post(() -> {
+                if (destroyed || !"live".equals(kind)) return;
+                if (index >= 0 && index < channels.size() && channels.get(index).id.equals(streamId)) {
+                    osdSub.setText(baseSub + "   ·   " + epg);
+                }
+            });
+        });
+    }
+
+    private String loadEpgText(String streamId) {
+        try {
+            Map<String, String> params = new HashMap<>();
+            params.put("stream_id", streamId);
+            params.put("limit", "2");
+            JSONObject r = api.xtream(prefs.getServer(), prefs.getToken(), "get_short_epg", params);
+            JSONArray arr = r.optJSONArray("epg_listings");
+            if (arr == null || arr.length() == 0) return "";
+            JSONObject e0 = arr.optJSONObject(0);
+            String t1 = Models.decodeMaybeBase64(e0 == null ? "" : e0.optString("title", ""));
+            StringBuilder sb = new StringBuilder();
+            if (!t1.isEmpty()) sb.append("Jetzt: ").append(t1);
+            if (arr.length() > 1) {
+                JSONObject e1 = arr.optJSONObject(1);
+                String t2 = Models.decodeMaybeBase64(e1 == null ? "" : e1.optString("title", ""));
+                if (!t2.isEmpty()) {
+                    if (sb.length() > 0) sb.append("   ·   ");
+                    sb.append("Danach: ").append(t2);
+                }
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    // ------------------------------------------------------------- OSD/keys
+
+    private void showOsd(boolean autoHide) {
+        if (errorBox.getVisibility() == View.VISIBLE) return;
+        osdVisible = true;
+        osd.setVisibility(View.VISIBLE);
+        updatePlayIcon();
+        updateRecIcon();
+        btnPlay.requestFocus();
+        ui.removeCallbacks(hideOsdTask);
+        if (autoHide) ui.postDelayed(hideOsdTask, 6000);
+    }
+
+    private void hideOsd() {
+        osdVisible = false;
+        osd.setVisibility(View.GONE);
+        ui.removeCallbacks(hideOsdTask);
+        root.requestFocus();
+    }
+
+    private void scheduleHideOsd(long ms) {
+        ui.removeCallbacks(hideOsdTask);
+        if (osdVisible && errorBox.getVisibility() != View.VISIBLE) ui.postDelayed(hideOsdTask, ms);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        // While the error box is shown, keys belong to its buttons (e.g. "Erneut versuchen" with OK).
+        if (errorBox != null && errorBox.getVisibility() == View.VISIBLE) return super.dispatchKeyEvent(e);
+        int code = e.getKeyCode();
+        int action = e.getAction();
+        if (action == KeyEvent.ACTION_DOWN && "live".equals(kind)) {
+            int digit = digitOf(code);
+            if (digit >= 0) {
+                handleDigit(digit);
+                return true;
+            }
+        }
+        if (action == KeyEvent.ACTION_DOWN) {
+            boolean live = "live".equals(kind);
+            if (osdVisible) {
+                if (code == KeyEvent.KEYCODE_DPAD_UP && live) { zap(-1); return true; }
+                if (code == KeyEvent.KEYCODE_DPAD_DOWN && live) { zap(1); return true; }
+                if (code == KeyEvent.KEYCODE_MEDIA_NEXT && live) { zap(1); return true; }
+                if (code == KeyEvent.KEYCODE_MEDIA_PREVIOUS && live) { zap(-1); return true; }
+                if (code == KeyEvent.KEYCODE_MEDIA_RECORD && live) { toggleRecording(); return true; }
+                if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || code == KeyEvent.KEYCODE_MEDIA_PLAY || code == KeyEvent.KEYCODE_MEDIA_PAUSE) {
+                    togglePlay();
+                    return true;
+                }
+                scheduleHideOsd(6000);
+            } else {
+                switch (code) {
+                    case KeyEvent.KEYCODE_DPAD_UP:
+                        if (live) { zap(-1); return true; }
+                        showOsd(true);
+                        return true;
+                    case KeyEvent.KEYCODE_DPAD_DOWN:
+                        if (live) { zap(1); return true; }
+                        showOsd(true);
+                        return true;
+                    case KeyEvent.KEYCODE_DPAD_CENTER:
+                    case KeyEvent.KEYCODE_ENTER:
+                    case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                    case KeyEvent.KEYCODE_MENU:
+                        showOsd(true);
+                        return true;
+                    case KeyEvent.KEYCODE_DPAD_LEFT:
+                    case KeyEvent.KEYCODE_DPAD_RIGHT:
+                        if (!live || timeshift) {
+                            seek(code == KeyEvent.KEYCODE_DPAD_LEFT ? -10000 : 10000);
+                            return true;
+                        }
+                        showOsd(true);
+                        return true;
+                    case KeyEvent.KEYCODE_MEDIA_NEXT:
+                        if (live) { zap(1); return true; }
+                        break;
+                    case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                        if (live) { zap(-1); return true; }
+                        break;
+                    case KeyEvent.KEYCODE_MEDIA_RECORD:
+                        if (live) { toggleRecording(); return true; }
+                        break;
+                    case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                    case KeyEvent.KEYCODE_MEDIA_PLAY:
+                    case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                        togglePlay();
+                        showOsd(true);
+                        return true;
+                    default:
+                        break;
+                }
+            }
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (osdVisible) {
+            hideOsd();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (player != null && prepared) {
+            saveProgress();
+            if (player.isPlaying()) {
+                wasPaused = true;
+                player.setPlayWhenReady(false);
+            }
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        enterFullscreen();
+        if (wasPaused) {
+            wasPaused = false;
+            if ("live".equals(kind) && !timeshift) {
+                liveAlt = 0;
+                liveRetries = 0;
+                playCurrent();
+            } else if (prepared && player != null) {
+                player.setPlayWhenReady(true);
+            }
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (player != null && prepared) saveProgress();
+        destroyed = true;
+        ui.removeCallbacksAndMessages(null);
+        if (player != null) {
+            try { player.release(); } catch (Throwable ignored) { }
+            player = null;
+        }
+        exec.shutdownNow();
+        super.onDestroy();
+    }
+}

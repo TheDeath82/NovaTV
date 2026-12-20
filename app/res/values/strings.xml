@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NovaTV</string>
+    <string name="app_tagline">IPTV für Familie &amp; Freunde</string>
+    <string name="server_hint">https://dein-server.de/iptv</string>
+    <string name="host_hint">http://anbieter.de:8080</string>
+</resources>

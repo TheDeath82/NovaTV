@@ -1,0 +1,422 @@
+# NovaTV 2.1 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
+
+NovaTV ist eine eigenständige Android-IPTV-App (APK, kein PWA) auf Basis der Xtream-Codes-API.
+Sie übernimmt den direkten Zugang mit einmaliger Eingabe der Zugangsdaten von **TiviMate** und die
+Geräte-Bindung per MAC-Adresse von **Smart IPTV** – ohne Code oder Grafiken dieser Apps zu kopieren.
+
+**Neu in 2.1:** Beim ersten Start gibt man Adresse, Benutzername und Passwort seines IPTV-Anbieters
+einmal ein. Die Daten bleiben nur auf dem Gerät gespeichert – kein Server und kein Hoster nötig.
+Der bisherige Wartungsserver mit Geräte-Freigabe bleibt als zweite Option erhalten.
+
+## Was liegt wo?
+
+| Pfad | Inhalt |
+|---|---|
+| `dist/NovaTV-2.1.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 7.0) |
+| `screenshots/` | 14 Bildschirmfotos aus dem Handy-Emulator-Test (Aktivierung, Live, Guide, Player, Suche, Filme/Weiterschauen, Serien, Aufnahmen, Kindersicherung, Konto) |
+| `screenshots/tv/` | 19 Bildschirmfotos aus dem Android-TV-Emulator-Test mit Fernbedienung (D-Pad): Start, Aktivierung, Kategorien, Suche, Live-OSD, Aufnahme, Guide, Film, PIN, Konto, TV-Launcher |
+| `screenshots/direkt/` | 7 Bildschirmfotos aus dem TV-Emulator-Test des direkten Zugangs (Anmeldung, Fehlermeldung, Live, Guide, Konto, Zugang ändern, Wartungsserver) |
+| `server/` | eigener Wartungs-Webserver (PHP 7.4+, keine Datenbank nötig) – komplette Ordner hochladen |
+| `server/download/novatv.apk` + `version.json` | APK und Versionsinfo für Download-Seite und In-App-Update (schreibt das Build-Skript automatisch) |
+| `app/` | Quellcode der App (Java, Android SDK, ohne Gradle) |
+| `app/libs/` | ExoPlayer 2.15.1 + Guava (Apache-2.0) als JARs für die Wiedergabe |
+| `tools/build_apk.sh` | Build-Skript (aapt2 + javac + d8 + zipalign + apksigner) |
+| `tools/test_server.py` | End-to-End-Test des Servers mit Mock-Xtream-Server (148 Prüfungen) |
+| `keystore/` | **Signaturschlüssel – unbedingt aufbewahren!** Nur damit lassen sich Updates installieren, die die alte APK ersetzen. |
+| `Muster/` | die beiden Original-APKs (unverändert) |
+
+## Kurz zur Analyse der beiden Vorlagen
+
+- **SmartIPTV (2).apk**: Paket `app.siptv.android`, Version 3.1.4, Start-Activity `siptv.app.AccessActivity`.
+  Die App bindet die Wiedergabe an die MAC-Adresse („Lock Device MAC“, PIN-Schutz) und tauscht sich dafür mit
+  Endpunkten unter `appsrc.link` aus (`lock_mac.php`, `check_mac.php`); Wiedergabe über AndroidX Media3.
+- **tivimate-5-1-5.apk**: Paket `ar.tvplayer.tv`, Version 5.1.5. Klassischer IPTV-Client mit Playlist-/Xtream-Zugang,
+  Kategorien, TV-Guide und Favoriten.
+
+NovaTV nutzt diese Erkenntnisse nur als Design-Vorbild: MAC-basierte Geräteerkennung plus moderner Katalog-Aufbau.
+Der Server- und App-Code ist neu geschrieben.
+
+## Zwei Zugangswege (Version 2.1)
+
+**Direkter IPTV-Zugang (Standard, wie TiviMate)**
+- Beim ersten Start: Anbieter-Adresse (z. B. `http://anbieter.de:8080`), Benutzername und Passwort eingeben
+  → „Anmelden & speichern“. Die App prüft die Daten direkt beim Anbieter (`player_api.php`).
+- Gespeichert wird nur auf dem Gerät, in den privaten App-Einstellungen (SharedPreferences, für andere Apps nicht lesbar;
+  wie bei TiviMate im Klartext – ein Geräte-Passwort schützt nicht davor). App deinstallieren löscht die Daten.
+- Alle Abrufe gehen direkt an den Anbieter: Kategorien/Sender/Filme/Serien (`player_api.php`), Streams
+  (`/live/…`, `/movie/…`, `/series/…`, Timeshift `/timeshift/…`) und der TV-Guide.
+- TV-Guide: Die App lädt die XMLTV-Liste des Anbieters (`xmltv.php`) selbst herunter, liest sie auf dem Gerät
+  und speichert sie pro Sender zwischen (4 Stunden gültig). Sender ohne XMLTV-Daten nutzen `get_simple_data_table`.
+  Nach einem Fehlschlag wird 15 Minuten gewartet. Listen und Guide bleiben bei kurzen Netzproblemen aus dem Cache nutzbar.
+- Konto: Status, Benutzer, Ablaufdatum und „Zugang ändern“ (fragt die Daten erneut ab); kein In-App-Update
+  und keine Kindersicherung per Admin (die gab es nur über den Server).
+- Kein Wartungsserver, kein Hoster, keine Freigabe nötig. Es gelten die Zugangsdaten und Verbindungsgrenzen des Anbieters.
+
+**Wartungsserver (optional, wie bisher)**
+- Auf dem Startbildschirm „Wartungsserver (Geräte-Freigabe)“ wählen oder einen Setup-Link `novatv://setup?server=…` öffnen.
+- Dann läuft alles wie unten beschrieben (MAC + Geräte-Passwort, Freigabe im Admin-Panel, EPG über `epg.php`,
+  Streams über `stream.php`, Kindersicherung, In-App-Update).
+- Ein Hoster ist nur für diesen Weg nötig.
+
+## So funktioniert der Wartungsserver
+
+1. **Geräte-Code**: Beim ersten Start liest die App die MAC-Adresse des Geräts (Wi-Fi/Ethernet).
+   Falls Android die Hardware-MAC sperrt, wird eine stabile Ersatz-MAC aus der Android-Geräte-ID abgeleitet
+   (beginnt mit `02:`).
+2. **Geräte-Passwort**: Die App erzeugt daraus ein eindeutiges Passwort im Format `XXXX-XXXX`:
+   `HMAC-SHA256(PEPPER, "novatv|MAC|v1")`, erste 40 Bit, 8 Zeichen aus einem Alphabet ohne 0/O/1/I.
+   Derselbe Algorithmus steht in `server/inc.php` (`device_password`), der Server prüft es bei jeder Anmeldung.
+3. **Registrierung**: Die App schickt MAC + Passwort an `app.php`. Neue Geräte landen als „Wartet auf Freigabe“.
+4. **Freigabe**: Der Administrator öffnet `/admin/`, hinterlegt die Xtream-Zugangsdaten (oder nutzt die Standard-Zugangsdaten)
+   und drückt „Freigeben“. Die App merkt das automatisch und startet die Oberfläche.
+5. **Wartung**: Die App spricht **nur** mit dem eigenen Server:
+   - `xtream.php` prüft das Geräte-Token und leitet die Xtream-Aufrufe (`player_api.php`) serverseitig weiter.
+   - `epg.php` liefert den TV-Guide: lädt die XMLTV-Datei (`xmltv.php`) des Anbieters in eine temporäre Datei,
+     speichert sie im Cache (`data/epg/<Anbieter>/`, ein Ordner pro Zugang) und schneidet das angefragte Zeitfenster
+     und die gewünschten Sender heraus. Fehlt XMLTV beim Anbieter, wird `get_simple_data_table` als Ersatz genutzt.
+     Nach einem fehlgeschlagenen Abruf wartet der Server 15 Minuten bis zum nächsten Versuch.
+   - `stream.php` prüft das Token erneut und leitet per 302 auf den echten Stream weiter – auch auf den
+     Catch-up-Speicher des Anbieters (`kind=catchup`).
+   - Die App speichert nur ihr Sitzungs-Token und bekommt die Xtream-Zugangsdaten in keiner API-Antwort zu sehen.
+     Beim Stream-Redirect (`stream.php`) steht in der Weiterleitungs-Adresse zum Anbieter dessen Zugangsdaten –
+     das ist bei Xtream üblich. Deshalb HTTPS verwenden.
+   - Sperren, Ablaufdatum (`Gültig bis`), Gerätename, Kindersicherung, Token-Erneuerung oder der Ersatz-Zugang
+     wirken sofort auf dem Server.
+6. **Offline**: Kategorien, Listen und der zuletzt geladene TV-Guide werden in der App zwischengespeichert.
+   Ist der Server kurz nicht erreichbar, nutzt die App die zuletzt geladenen Daten; bei Sperre/Ablauf wird sie sofort abgemeldet.
+
+## Funktionen der App (Version 2.x)
+
+- **Start / Anmeldung**: Direkter IPTV-Zugang (Anbieter-Adresse, Benutzername, Passwort – einmalig, nur auf dem Gerät gespeichert);
+  als zweite Option Wartungsserver mit MAC-Adresse, Geräte-Passwort, „MAC, Passwort & Server kopieren“, Server-Adresse,
+  Freigabe-Prüfung; Setup-Links `novatv://setup?server=https://…` aus dem Admin-Panel werden direkt übernommen.
+- **Live TV**: Kategorien, Favoriten (auf Sender lange OK drücken), Senderwechsel mit Hoch/Runter.
+- **Suche**: Lupe oben links durchsucht Live-Sender, Filme und Serien gleichzeitig (auch über alle Kategorien).
+- **Filme / Serien**: Poster, Bewertung, Staffel-/Folgen-Auswahl; **Weiterschauen** (Fortschritt wird automatisch
+  gespeichert, Fortschrittsbalken auf der Kachel) und **Merkliste** (Film/Serie lange OK drücken).
+- **TV-Guide (EPG)**: Senderliste links mit „Jetzt“-Titel, Tagesleiste (gestern bis +6 Tage), Sendungsliste mit
+  Uhrzeit, Kategorie, Beschreibung; Vorschau-Dialog beim Antippen einer Sendung:
+  - **Ansehen** (läuft gerade), **Erinnern** (Benachrichtigung 5 Minuten vor Beginn, übersteht Neustart),
+    **Nachholen** (Catch-up bei Sendern mit Archiv, z. B. 7 Tage rückwärts – je nach Anbieter).
+- **Player (ExoPlayer 2.15.1)**: Vollbild, eigenes OSD (Play/Pause, Senderwechsel, Aufnahme, Beenden),
+  Puffer-Anzeige, Live-Fallback `.ts` → `.m3u8`, automatische Wiederverbindung, Spulen ±10 s,
+  Weiterschauen ab gespeicherter Stelle, Catch-up-Badge, D-Pad- und Touch-Steuerung.
+- **Aufnahmen**: Live-Sendung im Player aufnehmen (läuft als Vordergrund-Dienst weiter, auch im Hintergrund);
+  Liste unter Live TV → Aufnahmen: abspielen, lange drücken zum Löschen. (Aufnahmen liegen im App-Speicher,
+  nicht auf einer SD-Karte.)
+- **Kindersicherung**: PIN (4–6 Ziffern) im Admin-Panel setzen; sperrt Filme/Serien mit PIN-Abfrage (nach 5 Fehlversuchen
+  30 Sekunden Pause) und blendet im Admin-Panel markierte Kategorien aus – in Kategorienliste, Suche, Guide, Favoriten,
+  Weiterschauen/Merkliste und beim Senderwechsel –, bis die PIN in der Sitzung eingegeben wurde. „Jetzt sperren“ in Konto.
+- **Konto**: MAC, Passwort, Status, Ablaufdatum, Gerätename, Kindersicherung, Server-Adresse ändern,
+  Status aktualisieren, **Nach Update suchen**.
+- **In-App-Update**: Die App liest `download/version.json` vom eigenen Server, lädt die neue APK und startet
+  die Installation (Android fragt beim ersten Mal nach „Unbekannte Apps installieren“ für NovaTV). Daten bleiben erhalten.
+- Optimiert für Android-TV-Fernbedienung (D-Pad) und Touch; Hoch- und Querformat werden unterstützt.
+
+## Server installieren
+
+1. Ordner `server/` per FTP/SFTP auf den eigenen Webspace hochladen, z. B. nach `/iptv/`.
+   Voraussetzungen: PHP 7.4 oder neuer (getestet mit PHP 8.5), Schreibrechte für `data/`, `curl`-Erweiterung empfohlen
+   (für Xtream-Aufrufe und XMLTV), HTTPS möglichst aktivieren.
+2. `https://deine-domain.tld/iptv/admin/` öffnen.
+   Erste Anmeldung: Benutzer `admin`, Passwort `admin` → das Panel verlangt **sofort** ein neues Passwort (mind. 8 Zeichen).
+3. In den Einstellungen den Standard-Xtream-Zugang (Host, Benutzer, Passwort) eintragen und mit
+   „Xtream-Verbindung testen“ prüfen. Optional: `notify_email` für eine Mail bei neuen Geräten (wenn der Server Mail senden kann).
+4. Optional `FORCE_HTTPS = true` in `server/config.php` setzen, sobald HTTPS läuft (leitet HTTP auf HTTPS um).
+   Die TLS-Zertifikate des IPTV-Anbieters werden geprüft (`HTTP_VERIFY_TLS = true`); nur bei Anbietern mit
+   kaputtem oder selbstsigniertem Zertifikat auf `false` setzen.
+5. Geräte erscheinen automatisch in der Liste. Pro Gerät: **Bearbeiten** (Name, Gültig bis, Xtream-Zugang,
+   Ersatz-Zugang, PIN, Kategorien ausblenden, Token erneuern), **Freigeben**, **Sperren**, **Löschen**.
+6. `data/` ist per `.htaccess` geschützt (Apache). Bei **Nginx** bitte selbst sperren:
+   `location ^~ /iptv/data/ { deny all; }`. Besser: HTTPS verwenden, damit Tokens und Passwörter verschlüsselt übertragen werden.
+
+Weitere Admin-Funktionen: Protokoll der letzten Ereignisse (Login, Freigaben, Sperren, Mails, Backups – max. 200 Einträge),
+Backup-Download der Datenbank (JSON), Rate-Limits (Login 5 Versuche/15 min, Aktivierung 10/10 min → HTTP 429),
+Warnung wenn HTTPS fehlt. Die Startseite (`/iptv/`) zeigt Server-Adresse, Setup-Link `novatv://setup?server=…`,
+APK-Download und die neueste Versionsinfo.
+
+## App installieren und verbinden
+
+1. `dist/NovaTV-2.1.0.apk` auf das Gerät bringen (USB, Download-Link des Servers) und installieren
+   („Unbekannte Quellen“ bzw. „Dieser Quelle vertrauen“ erlauben).
+2. App starten. Beim ersten Start erscheint **IPTV-Zugang (Xtream Codes)**: Anbieter-Adresse (z. B. `http://anbieter.de:8080`),
+   Benutzername und Passwort eingeben und „Anmelden & speichern“ drücken. Mit der Fernbedienung: Nach der Eingabe mit
+   **Zurück** die Bildschirmtastatur schließen, mit **Runter** zum nächsten Feld, am Ende **OK** auf „Anmelden & speichern“.
+   Die Daten werden nur auf dem Gerät gespeichert; danach startet die App direkt (auch nach Neustart).
+   Zugangsdaten ändern: **Konto → Zugang ändern**.
+3. **Nur für den Wartungsserver:** Auf dem Startbildschirm „Wartungsserver (Geräte-Freigabe)“ wählen (oder den Setup-Link
+   des Servers öffnen). Im Feld **Server-Adresse** die Adresse deines Servers eingeben, z. B. `https://deine-domain.tld/iptv`
+   (auch `.../app.php` oder `.../admin` werden automatisch zur Basis-Adresse umgeschrieben).
+4. „Verbinden & registrieren“ drücken. Die App zeigt **Geräte-Code (MAC)** und **Passwort** an und wartet auf Freigabe.
+   Mit „MAC, Passwort & Server kopieren“ landen alle drei Werte in der Zwischenablage (z. B. für WhatsApp).
+   Beides an den Administrator geben (oder selbst im Admin-Panel freigeben). Nach der Freigabe startet die App automatisch.
+   Die Server-Adresse kann später unter **Konto → Server-Adresse ändern** gewechselt werden.
+
+## Updates verteilen (In-App-Update)
+
+- Version erhöhen: `versionCode` und `versionName` in `app/AndroidManifest.xml` **und** `VERSION_NAME` in
+  `app/src/app/novatv/iptv/Config.java`.
+- `tools/build_apk.sh` bauen: Es kopiert die neue APK nach `server/download/novatv.apk` und schreibt
+  `server/download/version.json` (`code`, `name`, `apk`, `size`, `sha256`).
+- Den Ordner `server/download/` auf den Webspace hochladen. Beim nächsten Start (oder unter Konto → „Nach Update suchen“)
+  bietet die App das Update an: Herunterladen → Android-Installer bestätigen → fertig, Daten bleiben erhalten.
+- Voraussetzung: Die neue APK ist mit **demselben Schlüssel** (`keystore/novatv.jks`) signiert und hat einen höheren
+  `versionCode`. Beim ersten Update fragt Android einmalig nach der Erlaubnis „Unbekannte Apps installieren“ für NovaTV.
+- Ohne In-App-Update geht auch: APK über die Download-Seite des Servers oder per USB installieren (drüberinstallieren).
+- Im direkten Zugang (ohne Server) gibt es kein In-App-Update: Neue APK einfach über die alte installieren (gleicher Schlüssel, Daten bleiben erhalten).
+
+## Hoster für den Webteil – geht auch GitHub?
+
+**Für den direkten Zugang brauchst du keinen Hoster.** Ein Webspace ist nur nötig, wenn du den Wartungsserver
+(Geräte-Freigabe, Verwaltung, In-App-Update) nutzen willst. Dann gilt:
+
+**GitHub Pages reicht nicht.** GitHub Pages liefert nur statische Dateien aus (HTML, CSS, JS, Bilder).
+Dort läuft **kein PHP** – `app.php`, `xtream.php`, `epg.php`, `stream.php` und `/admin/` funktionieren dort nicht.
+GitHub ist trotzdem nützlich: als Code-Ablage und für **GitHub Releases** (fertige APK zum Herunterladen).
+
+Für den PHP-Server gibt es zwei Wege:
+
+| Möglichkeit | Geeignet für | Beispiele (Stand 2026) | Hinweis |
+|---|---|---|---|
+| **PHP-Shared-Hosting** (empfohlen für Einsteiger) | Familie/Freunde, wenige Geräte | All-Inkl, IONOS, Strato, Hostinger, Netcup Webhosting, Dogado | ab ca. 3–8 €/Monat, FTP-Upload, PHP 8, HTTPS/Let's Encrypt meist inklusive. Darauf achten: **PHP 7.4+**, **Schreibrechte** (läuft automatisch), **genug Speicher** für den EPG-Cache (wenige MB pro Sender) |
+| **Kleiner VPS / Root-Server** | mehr Kontrolle, eigene Domain, viele Geräte | Hetzner (CX/CA), Netcup VPS, IONOS VPS, Contabo | ab ca. 4–6 €/Monat; PHP + Webserver (Apache/Nginx) + HTTPS selbst einrichten (z. B. mit Paket „PHP“ oder ISPConfig/Plesk) |
+
+Empfehlung: Ein normales **PHP-Webhosting-Paket mit Domain und SSL** reicht völlig. `server/` per FTP hochladen,
+`data/` muss beschreibbar sein, HTTPS einschalten, `FORCE_HTTPS = true` setzen – fertig.
+Kostenlose Anbieter mit PHP (z. B. InfinityFree) gehen technisch auch, sind aber langsamer und für Streams über den
+eigenen Server (Stream-Weiterleitung, EPG-Abruf) weniger zuverlässig.
+
+## Eigene Anpassungen / neues APK bauen
+
+- **Name / Branding**: `app/res/values/strings.xml` (`app_name`), `app/src/app/novatv/iptv/Config.java` (`APP_NAME`)
+  und Icon/Banner über `tools/make_icons.py` bzw. eigene PNGs ersetzen. Danach neu bauen.
+- **Feste Server-Adresse**: in `Config.java` `DEFAULT_SERVER_URL` setzen, z. B. `https://deine-domain.tld/iptv`.
+  Dann müssen Nutzer die Adresse nicht eintippen.
+- **Eigenes Passwort-Geheimnis**: `PEPPER` in `Config.java` **und** `server/config.php` auf denselben neuen Wert ändern.
+  Wichtig: Beide müssen identisch sein, sonst lehnt der Server die Geräte-Passwörter ab.
+  Bereits freigegebene Geräte müssen danach neu registriert/freigegeben werden.
+- **Build**: `tools/build_apk.sh` braucht JDK 17 und Android SDK (Plattform 34, Build-Tools 34.0.0).
+  Standardpfade sind `/tmp/tools/jdk` und `/tmp/tools/sdk`; alternativ `ANDROID_SDK_ROOT` setzen.
+  Das Skript kompiliert Ressourcen und Java (inkl. ExoPlayer-JARs), erzeugt `classes.dex`, signiert mit `keystore/novatv.jks`,
+  prüft die Signatur und kopiert die APK nach `dist/`, `server/download/novatv.apk` und schreibt `version.json`.
+- **Signatur**: `keystore/novatv.jks` und `keystore/keystore.properties` (Passwörter) geheim halten und sichern.
+  Geht der Schlüssel verloren, lässt sich die App nicht per Update ersetzen (nur Neuinstallation mit Datenverlust).
+
+## Server-Protokoll (Kurzreferenz)
+
+| Aufruf | Zweck |
+|---|---|
+| `POST app.php` `action=activate&mac=..&password=..&app_version=..&model=..` | Gerät registrieren / Status abfragen (`pending`, `active` + Token + `pin` + `hidden_cats`, `blocked`, `expired`) |
+| `POST app.php` `action=ping&token=..` | Sitzung, Freigabe und Kindersicherungs-Einstellungen prüfen |
+| `GET app.php?action=config` | App-Name, Willkommenstext, Serverzeit |
+| `GET xtream.php?token=..&action=get_live_categories` (usw.) | Xtream-Aufrufe, Parameter `category_id`, `stream_id`, `series_id`, `limit` werden durchgereicht; fällt bei Fehler auf den Ersatz-Zugang zurück |
+| `GET epg.php?token=..&action=window&from=<unix>&to=<unix>&channels=101,102` | TV-Guide-Fenster: `{"ok":true,"channels":{"101":[{"s":..,"e":..,"t":"Titel","d":"Beschreibung","c":"Kategorie"}]}}` (Unix-Sekunden) |
+| `GET stream.php?token=..&kind=live\|movie\|series&id=..&ext=..` | 302-Redirect zum Anbieter-Stream nach Token- und Statusprüfung |
+| `GET stream.php?token=..&kind=catchup&id=..&start=YYYY-MM-DD:HH-MM&dur=1..600` | 302 auf `{host}/timeshift/{user}/{pass}/{dur}/{start}/{id}.ts` (Catch-up) |
+| `GET download/version.json`, `GET download/novatv.apk` | Versionsinfo und APK für das In-App-Update (ohne Token erreichbar) |
+
+Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`, `blocked`, `expired`, `xtream_not_configured`,
+`xtream_unreachable`, `bad_upstream`, `bad_action`, `bad_request`; bei zu vielen Versuchen HTTP 429 `rate_limited`.
+
+## Geprüft / nicht geprüft (Version 2.1.0)
+
+- **Gebaut und geprüft (2.1.0)**: APK erfolgreich kompiliert, verlinkt, mit v2/v3 signiert und per `apksigner verify` bestätigt;
+  `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 10, versionName 2.1.0, Label NovaTV, Start-Activity `ActivationActivity`.
+  `dist/NovaTV-2.1.0.apk` (1.809.939 Bytes, sha256 `f4187ac03bfb89c992d36c0f9c004b7700939e6955b572e8db6ef810d75e4ba0`)
+  ist identisch mit `server/download/novatv.apk` und `server/download/version.json` (code 10, name 2.1.0).
+- **Android-TV-Test direkter Zugang (Version 2.1.0, AOSP-TV-Emulator Android 11 / API 30, 1920×1080, nur D-Pad – keine Maus, kein Touch)**
+  mit Mock-Xtream-Anbieter:
+  - Erster Start: Eingabemaske „IPTV-Zugang (Xtream Codes)“; Fokus per D-Pad, Adresse/Benutzer/Passwort eingegeben
+    (Tastatur mit Zurück schließen, Runter zum nächsten Feld, OK auf „Anmelden & speichern“). Falsches Passwort →
+    „Anmeldung fehlgeschlagen – Der IPTV-Anbieter hat Benutzername oder Passwort abgelehnt.“; richtiges Passwort →
+    „Angemeldet“ und direkter Wechsel zur Oberfläche.
+  - Kaltstart: App öffnet direkt die Live-Ansicht (keine erneute Anmeldung). Anbieter-Aufrufe im Mock-Protokoll:
+    `player_api.php?username=…&password=…` (Konto), `…&action=get_live_categories`, `…&action=get_live_streams&category_id=1`.
+  - Live: Kategorien „Nachrichten“/„Sport“ und Sender erscheinen; Sender starten → direkte Stream-Adresse
+    `/live/<user>/<pass>/101.ts` (danach Fallback `.m3u8`) und Kurz-EPG (`get_short_epg`) werden beim Anbieter angefragt.
+  - Guide: XMLTV des Anbieters (`xmltv.php`) wird auf dem Gerät geladen und geparst – „Jetzt: Nachrichten & Wetter“,
+    Sendungsliste mit Zeiten, „JETZT“-Markierung, Tageswechsel „Morgen“ zeigt „Morgenmagazin“; Sender ohne XMLTV-Eintrag
+    nutzen `get_simple_data_table` („Jetzt: Ersatz-Programm“). XMLTV wird nur einmal geladen (Guide und Übersicht teilen
+    sich den Download), danach 4 Stunden aus dem Gerätespeicher.
+  - Konto: „Konto & Zugang“ mit Status „Aktiv“, Benutzer, „Gültig bis 01.01.2030“, Anbieter-Adresse, „Status aktualisieren“,
+    „Zugang ändern“ (Maske mit gespeicherten Daten vorbelegt; Speichern prüft erneut beim Anbieter und startet die App mit
+    frischen Listen neu); kein „Nach Update suchen“ und keine MAC-Karte im direkten Modus.
+  - Wartungsserver-Option: „Wartungsserver (Geräte-Freigabe)“ öffnet den bisherigen Aktivierungsbildschirm (MAC, Geräte-Passwort,
+    Server-Adresse, „Eigener IPTV-Zugang (direkt)“); Setup-Link `novatv://setup?server=http://…:8088/iptv` wird angenommen
+    und die Server-Adresse vorbelegt.
+  - Wartungsserver-Kompatibilität (Kurztest mit PHP-Server + Mock): Registrierung → „Wartet auf Freigabe“ → Freigabe in der
+    Datenbank → automatischer Wechsel zur Oberfläche; Kaltstart mit Token öffnet die Live-Liste über `xtream.php`.
+  - Bildschirmfotos: `screenshots/direkt/` (01–07); kein Absturz der App im `logcat`.
+- **Code-Prüfung und Vereinfachung (Version 2.1.0, 19.12.2026)** – APK neu gebaut (sha256 `1d6b296d…4ec4f02`) und im TV-Emulator nachgetestet:
+  - Behoben: „Status aktualisieren“ im Direktmodus meldete bei abgelaufenem oder gesperrtem Zugang nur „Server nicht erreichbar“
+    und ließ die Konto-Seite auf „Aktiv“ stehen → jetzt erscheint die Meldung des Anbieters („Dieser IPTV-Zugang ist abgelaufen.“)
+    und die Anmeldemaske (Zugangsdaten und Cache werden geleert).
+  - Behoben: Wurde aus dem Direktmodus heraus eine Wartungsserver-Registrierung gestartet (Warte auf Freigabe oder Setup-Link),
+    öffnete ein Neustart wieder die Direktansicht → der Modus „Wartungsserver“ wird jetzt bei jeder Server-Antwort und beim
+    Setup-Link gespeichert; der Neustart zeigt den Server-Bildschirm mit „Warte auf Freigabe“.
+  - Behoben: Beim Wechsel in den Servermodus blieben die direkt gespeicherten Anbieter-Zugangsdaten erhalten → sie werden jetzt
+    gelöscht (im Servermodus speichert die App nur ihr Sitzungs-Token, wie oben beschrieben).
+  - Behoben: Ein zweiter Tipp auf „Anmelden & speichern“ während des Wechsels zur Oberfläche löste eine doppelte Anmeldung aus → verhindert.
+  - Vereinfacht: gemeinsame URL-Normalisierung für Server- und Anbieter-Adresse; `DirectEpg` ohne doppelte Lesefunktionen und mit
+    einem gemeinsamen Ersatz-EPG-Abruf (4 Threads) statt eines Sonderfalls für einen Sender; ungenutzte XMLTV-Hilfsmethode entfernt;
+    kürzere Konto-Antwort im Direktmodus; veraltete Klassen-Kommentare („nur eigener Server“) korrigiert.
+  - Nachgetestet (AOSP-TV-Emulator, Mock-Xtream + PHP-Server): Anmeldung, Live-Liste, Guide mit XMLTV („Nachrichten & Wetter“)
+    und Ersatz-EPG („Jetzt: Ersatz-Programm“ für Sport Eins, XMLTV nur einmal geladen); Konto „Aktiv“; Anbieter auf „Expired“
+    gestellt → „Status aktualisieren“ → „Nicht angemeldet – Dieser IPTV-Zugang ist abgelaufen.“; erneut angemeldet, Setup-Link zum
+    Wartungsserver → „Warte auf Freigabe“ (MAC/Passwort), Neustart → Server-Bildschirm, Freigabe in der Datenbank → Wechsel zur
+    Oberfläche und Live-Liste über `xtream.php`, Konto „Konto & Gerät / Aktiv / Freigegeben“; Kaltstart im Servermodus öffnet die
+    Live-Liste; kein Absturz im `logcat`. Die Bildschirmfotos in `screenshots/direkt/` stammen weiterhin vom ersten Testdurchlauf
+    (die Oberfläche ist unverändert).
+- **TV-Test direkter Zugang: Filme, Serien, Suche, Aufnahmen, Catch-up (Version 2.1.0, 19.12.2026)** – AOSP-TV-Emulator
+  (Android 11, 1920×1080, nur D-Pad), Mock-Xtream-Anbieter, APK mit den beiden Korrekturen unten neu gebaut (`02a1a767…1224d7`):
+  - Filme: Kategorien „Action“/„Komödie“, Kacheln mit Bewertung und Poster; Wiedergabe direkt vom Anbieter
+    (`/movie/testuser/testpass/501.mp4` und `/movie/testuser/testpass/502.mkv` – `container_extension` wird verwendet);
+    Fortschritt wird beim Verlassen gespeichert, „Weiterschauen“ zeigt „… % gesehen“ und setzt an der gespeicherten Stelle fort
+    (OSD „Weiter ab 0:13“), Spulen per Links/Rechts um 10 Sekunden; Merkliste per Langdruck auf OK, Eintrag unter „★ Merkliste“.
+  - Serien: Kategorien, Kacheln („★ 8.1 · 2021“), Folgen-Dialog über `get_series_info` („Staffel 1 · Folge 1 · Pilot“, „Staffel 1 ·
+    Folge 2 · Zweite Folge“, „Staffel 2 · Folge 1 · Rückkehr“); Folge startet über `/series/testuser/testpass/9001.mp4`; Fortschritt
+    je Folge, „Weiterschauen“ öffnet wieder den Folgen-Dialog, dieselbe Folge setzt fort („Serie · Weiter ab 0:12“), eine andere
+    Folge startet von vorn.
+  - Suche: Lupe → Suchfeld, „test“ findet Film und Serie (Anbieter-Aufrufe `get_live_streams`, `get_vod_streams` und `get_series`
+    ohne Kategorie), Treffer starten Film, Serie (Folgen-Dialog) und Sender; „tag“ findet „Tagesschau 24“ und startet die
+    Live-Wiedergabe mit Kurz-EPG, Senderwechsel per Hoch/Runter.
+  - Aufnahmen: Aufnahme im Live-OSD per D-Pad gestartet (Aufnahme-Dienst lädt `/live/testuser/testpass/101.ts`, Vordergrunddienst
+    mit Benachrichtigung), Player verlassen → Aufnahme läuft weiter, Live TV → „Aufnahmen“ zeigt „● Läuft gerade · … · 2,1 MB“;
+    im Player über die Aufnahme-Taste gestoppt → Eintrag „Aufnahme · … · 2,1 MB“; Aufnahme abspielen (Badge „AUFNAHME“, Video
+    sichtbar), Langdruck → Löschen-Dialog → gelöscht, leerer Zustand.
+  - Catch-up: Guide (XMLTV vom Anbieter, Ersatz-EPG für Sport Eins) → vergangene Sendung „Frühere Sendung“ → Dialog mit
+    „NACHHOLEN“ → Player mit Badge „CATCH-UP“ und `GET /timeshift/testuser/testpass/60/2026-12-19%3A19-21/101.ts` (Dauer und
+    Startzeit aus der Sendung, Zugangsdaten direkt in der URL), Wiedergabe läuft.
+  - Behoben: „Erneut versuchen“ im Player ließ sich mit der TV-Fernbedienung nicht auslösen – bei sichtbarem Fehlerdialog fing
+    der Player das OK der Fernbedienung ab (er wollte das OSD einblenden, das bei sichtbarem Fehlerdialog nichts tut). Jetzt
+    bekommen die Knöpfe im Fehlerdialog die Tasten; geprüft: Film-Stream liefert zuerst 404 → „Der Stream konnte nicht geladen
+    werden.“ + „Erneut versuchen“ fokussiert → OK → Stream lädt → Wiedergabe startet. Gilt auch für „Wiedergabe beendet“ am Filmende.
+  - Behoben: „Weiterschauen“ zeigte bei Serien für jede angesehene Folge eine eigene Kachel mit demselben Seriennamen (z. B.
+    „Testserie · 20 % gesehen“ und „Testserie · 9 % gesehen“) → jetzt eine Kachel je Serie mit dem Stand der zuletzt gesehenen Folge.
+  - Kein Absturz der App im `logcat`. Der Test lief gegen einen Mock-Anbieter mit kurzen Testvideos (90 s) und einem 300-s-Liveclip.
+- **TV-Test direkter Zugang: Filmende, Guide ohne Catch-up, HLS (Version 2.1.0, 20.12.2026)** – AOSP-TV-Emulator
+  (Android 11, 1920×1080, nur D-Pad), Mock-Xtream-Anbieter, APK mit den Korrekturen unten neu gebaut (`f4187ac0…d75e4ba0`):
+  - Film bis zum Ende (12-s-Kurzfilm und 90-s-Testfilm, auch aus „Weiterschauen“ fortgesetzt): danach „Wiedergabe beendet.“ mit
+    fokussiertem „Erneut versuchen“; OK startet den Film von vorn (`GET /movie/…/505.mp4` ab Byte 0, OSD „Film“), der Fortschritt
+    ist gelöscht.
+  - Guide bei einem Sender ohne Catch-up (Sport Eins, `tv_archive=0`, Ersatz-EPG mit vergangener, laufender und künftiger Sendung):
+    Sender in der Liste wählen → die Sendungsliste startet auf der laufenden Sendung („Ersatz-Programm“, JETZT); vergangene Sendung
+    „Frühere Sportschau“ → Dialog ohne „Nachholen“ mit Hinweis „Nachholen ist für diesen Sender nicht verfügbar.“ und „Schließen“;
+    laufende Sendung → „Ansehen“ startet die Live-Wiedergabe; künftige Sendung → „Erinnern“ setzt die Erinnerung (zweiter Aufruf:
+    „Erinnerung löschen“); nach dem Schließen bleibt die gewählte Sendung markiert. Bei Tagesschau 24 (Archiv vorhanden) bietet
+    die vergangene Sendung weiterhin „Nachholen“ an.
+  - HLS-Film (`container_extension` = `m3u8`, `/movie/…/504.m3u8` mit VOD-Playlist und Segmenten): Wiedergabe läuft, Fortschritt
+    und „Weiterschauen“ funktionieren („Weiter ab 0:27“, Einstieg bei Segment 6), der Film endet mit „Wiedergabe beendet.“.
+  - HLS-Live (Sender „HLS Sender“, `.ts` liefert 404, `/live/…/103.m3u8` liefert eine Live-Playlist mit wachsender Segmentliste):
+    Der Player versucht `.ts` und wechselt nach dem Fehler automatisch auf `.m3u8` (rund 3–4 s); danach Live-Wiedergabe mit OSD
+    („Sender 2 / 2 · Jetzt: HLS Testprogramm“, Badge „LIVE“), die Playlist wird alle 2 s neu geladen, neue Segmente werden nachgeladen.
+  - Behoben: Nach „Wiedergabe beendet.“ und OK auf „Erneut versuchen“ zeigte das OSD weiter „Film · Weiter ab 0:10“, obwohl
+    der Film von vorn lief → die alte Fortsetzen-Angabe wird beim Filmende entfernt (OSD „Film“ bzw. „Serie“).
+  - Behoben: Die Sendungsliste im Guide sprang beim Fokus per Fernbedienung immer auf die erste (älteste) Zeile, obwohl sie auf
+    die laufende Sendung setzen sollte (z. B. „Frühere Sendung“ statt „Nachrichten & Wetter“) → beim Fokus steht jetzt die
+    laufende oder nächste Sendung im Fokus; Hoch/Runter und die Tagesleiste funktionieren wie bisher, nach einem Dialog bleibt
+    die gewählte Sendung markiert.
+  - Ergänzt: Der Dialog einer vergangenen Sendung bei Sendern ohne Archiv nennt jetzt den Grund („Nachholen ist für diesen Sender
+    nicht verfügbar.“) statt kommentarlos nur „Schließen“ anzubieten.
+  - Kein Absturz der App im `logcat`. Bekannte Grenze: Aufnahmen nutzen die TS-Adresse des Senders; ein reiner HLS-Sender
+    (ohne `.ts`-Adresse) lässt sich nicht aufnehmen. Der Test lief gegen einen Mock-Anbieter mit kurzen Testvideos (12 s/90 s,
+    HLS 60 s) und einer HLS-Live-Playlist aus 4-s-Segmenten.
+- **Server-End-to-End-Test mit Mock-Xtream-Server** (`tools/test_server.py`): **148 Prüfungen bestanden** –
+  Registrierung, falsches Passwort, Rate-Limits (429), erzwungener Passwortwechsel, Admin-Login, Freigabe mit/ohne Zugangsdaten,
+  PIN + ausgeblendete Kategorien (Speichern und Ausliefern an die App), Ersatz-Zugang, Aktivierung + Token, Ping,
+  Xtream-Proxy (Kategorien, Sender, Serien, EPG), EPG-Fenster (XMLTV + Fallback `get_simple_data_table`, Cache je
+  Anbieter, Fehler-Backoff, alter Cache bleibt bei fehlgeschlagener Aktualisierung nutzbar),
+  Stream-Redirects (live/movie/series/catchup), Ablaufdatum, Sperren, Protokoll, Backup, CSRF-Schutz, 401/403/400-Fälle.
+  Ein Test mit einem echten IPTV-Anbieter (große XMLTV-Datei, HTTPS, Catch-up) steht noch aus.
+  Der Servercode ist in 2.1.0 unverändert; der Test wurde in dieser Runde nicht erneut ausgeführt.
+- **Handy-Emulator-Test (Version 2.0.x, Android 11 / API 30, 720×1280, Hoch- und Querformat)** mit Mock-Xtream-Server
+  (H.264/AAC als MPEG-TS, HLS, MP4, XMLTV-EPG, Timeshift-Archiv):
+  - Aktivierung: MAC + Geräte-Passwort, „Kopieren“, Registrierung, automatischer Wechsel nach Freigabe;
+    Setup-Link `novatv://setup?server=…` übernommen und Gerät automatisch wieder verbunden
+  - Live TV: Kategorien, Senderkacheln, Wiedergabe mit ExoPlayer, OSD per Tippen, Kurz-EPG, Aufnahme starten;
+    Datei (119,9 MB) vollständig geschrieben
+  - Aufnahmen: Liste mit Größe/Datum, lokale Wiedergabe, Löschen per Langdruck (Dialog); Aufnahme-Dienst beendet sich am Stream-Ende
+  - Suche: „der“ findet Filme aus allen Kategorien und zeigt sie als Kacheln
+  - Filme: Wiedergabe, Fortschritt wird beim Verlassen gespeichert, „Weiterschauen“ mit Prozent + Balken,
+    Antippen setzt an gespeicherter Stelle fort (OSD „Weiter ab 0:38“); Merkliste per Langdruck
+  - Serien: Kategorien, Folgen-Dialog (Staffeln/Folgen), Folgen-Wiedergabe, „Weiterschauen“ öffnet wieder die Serie
+  - TV-Guide: Senderliste mit „Jetzt“-Titel, Tageswechsel (gestern/heute), Sendungsliste, Vorschau-Dialog;
+    Erinnerung gespeichert und ausgelöst (Benachrichtigung „Gleich: …“ erscheint); Catch-up gestartet (302 auf Timeshift, CATCH-UP-Badge)
+  - Kindersicherung: PIN im Panel gesetzt → Live-Kategorie „Unterhaltung“ ausgeblendet, Filme nur nach PIN;
+    falsche PIN abgelehnt, richtige PIN entsperrt (Kategorien wieder sichtbar), „Jetzt sperren“ sperrt erneut; PIN entfernen → „Aus“
+  - In-App-Update: 2.0.0 → 2.0.1 im Emulator durchgespielt (Dialog „Update verfügbar“, Download, Android-Installer
+    „INSTALL“, danach Version 2.0.1 mit erhaltenen Daten)
+  - Bildschirmfotos dazu liegen in `screenshots/` (01–14); kein Absturz der App im Emulator-Log (`logcat`).
+- **Behoben nach den Emulator-Tests (2.0.1 – 2.0.4)**:
+  - EPG-Zeiten: Server liefert Sekunden, die App rechnete mit Millisekunden → Uhrzeiten waren falsch, „Jetzt“ fehlte (behoben).
+  - „Weiterschauen“ erschien nach der Wiedergabe nicht sofort in der Seitenleiste (Seitenliste wird jetzt bei Rückkehr aktualisiert).
+  - Serien-Einträge in „Weiterschauen“ öffneten „Keine Folgen gefunden“ (Folgen-ID statt Serien-ID); jetzt wird die Serie
+    mit Serien-ID und Name gespeichert und der Folgen-Dialog öffnet sich, die Folge startet an der gespeicherten Stelle.
+  - Sonderzeichen: Pfeil-Symbol vor „Weiterschauen“ wurde als Kästchen dargestellt → entfernt; Labels gekürzt, damit
+    „Weiterschauen“, „Aufnahmen“ und Sendungstitel im Guide nicht mehr abgeschnitten bzw. umbrochen werden; Tagesanzeige kompakter.
+- **Überarbeitung 2.0.5 (Code-Prüfung, App + Server)**:
+  - EPG: Cache jetzt pro Anbieterkonto getrennt (`data/epg/<Anbieter>/`), XMLTV wird als Datei geladen statt komplett in den
+    Speicher, fehlgeschlagene Abrufe werden 15 Minuten nicht wiederholt, der aktive Anbieter wird beachtet.
+  - App: Base64-Erkennung für Kurz-EPG-Titel prüft jetzt streng auf gültiges UTF-8 (keine Zeichensalat-Titel mehr).
+  - Kindersicherung greift jetzt auch in Guide, Suche, Favoriten, Weiterschauen/Merkliste und beim Senderwechsel;
+    PIN-Abfrage mit Fehlversuchs-Pause; Serien-Kacheln zeigen den Fortschritt; „Erneut versuchen“ nach dem Ende eines Films
+    startet wieder von vorn; Aufnahmen liegen immer im selben Ordner, den die Liste anzeigt.
+  - Server: TLS-Zertifikate der Anbieter werden geprüft (`HTTP_VERIFY_TLS`), doppelte Token-Erzeugung im Admin behoben,
+    gemeinsame Helfer zusammengeführt, irreführende Aussage zu Zugangsdaten korrigiert.
+  - Toter Code entfernt (ungenutzte Methoden, Importe, Layout-ID, Berechtigung, überflüssige Versionsabfragen).
+  - Hinweis: Die Handy-Emulator-Abläufe wurden nach diesen Änderungen nicht erneut durchgespielt; die TV-Abläufe schon
+    (siehe 2.0.6), der Server-Test (148 Prüfungen) und der APK-Build sind grün.
+- **Android-TV-Test mit Fernbedienung (Version 2.0.6, AOSP-TV-Emulator Android 11 / API 30, 1920×1080, nur D-Pad – keine Maus, kein Touch)**:
+  - Umgebung: AVD `tv_1080p` mit D-Pad-Tastatur (`hw.dPad=yes`, `hw.keyboard=no`), APK 2.0.6, Mock-Xtream-Server + PHP-Server,
+    Start über den echten TV-Launcher („Apps“ → Installierte Apps → NovaTV-Banner → OK).
+  - Aktivierung: Fokus sichtbar (Rahmen/Farbfläche), OK öffnet die TV-Bildschirmtastatur, Server-Adresse eingegeben, Zurück schließt die Tastatur,
+    „Verbinden & registrieren“ → „Warte auf Freigabe“ → Freigabe im Admin-Panel → App wechselt automatisch zur Oberfläche.
+  - Live TV: Start mit Fokus im Senderraster; Links → Kategorienliste (gewählte Kategorie mit Akzentbalken), Hoch/Runter wechselt die Kategorie
+    (Senderliste lädt), Rechts → Raster, Hoch → Tab-Leiste, Links/Rechts + OK wechselt den Tab; Sender per OK starten; OSD: Play fokussiert,
+    Rechts → Senderwechsel/Aufnahme/Beenden, OK Pause, Hoch/Runter Senderwechsel mit Kurz-EPG („Sender 1 / 4“ … „4 / 4“), Zurück beendet.
+  - Suche: Lupe → Suchfeld fokussiert, TV-Tastatur, Treffer erscheinen, Zurück schließt die Tastatur, Runter → Treffer, Hoch → zurück ins Suchfeld,
+    Rechts → „Abbrechen“ + OK; Sender-Treffer startet die Wiedergabe (Senderwechsel durch alle Sender).
+  - Filme/Serien: Tab per OK, Kategorien per Links + Hoch/Runter, Film per OK starten, OSD (Pause/Beenden) per D-Pad, Pause per OK.
+  - TV-Guide: Tab „Guide“ → Runter auf die Tagesleiste (‹ fokussiert), Rechts → ›, OK wechselt den Tag („Morgen, 20.12.“, Fokus bleibt auf ›),
+    Runter → Sendungsliste, OK → Sendungsdialog („Ansehen“/„Schließen“), Links → Senderliste, Senderwechsel lädt die Sendungen.
+  - Aufnahmen: Aufnahme im Live-OSD starten (Stopp-Symbol), Player verlassen speichert sie; Live TV → „Aufnahmen“ öffnet die Liste nur per OK
+    (nicht mehr beim Vorbeifahren), Eintrag fokussiert, OK spielt die Aufnahme, Langdruck OK → Löschdialog (Links „Abbrechen“, OK „Löschen“).
+  - Kindersicherung: PIN im Admin-Panel gesetzt (Kategorie `live:3` ausgeblendet) → Kategorie verschwindet; Filme/Serien fragen die PIN;
+    Ziffernblock per D-Pad, Zurück schließt die Tastatur, Runter → „Abbrechen“, Rechts → „OK“; richtige PIN entsperrt, Konto zeigt „Jetzt sperren“,
+    OK sperrt erneut (Fokus bleibt auf „Status aktualisieren“), der Tab fragt wieder die PIN.
+  - Konto: Runter/Hoch durch die Buttons, „Server-Adresse ändern“ (Dialog mit Tastatur; Zurück schließt die Tastatur, Runter → „Abbrechen“),
+    „Status aktualisieren“ übernimmt PIN und ausgeblendete Kategorien, Hoch vom obersten Button → Tab „Konto“.
+  - TV-Launcher: NovaTV erscheint unter „Installierte Apps“ mit Banner; Kaltstart per OK öffnet die App mit Fokus im Senderraster.
+  - Bildschirmfotos dazu liegen in `screenshots/tv/` (01–19).
+- **Behoben nach dem TV-Test (Version 2.0.6)**:
+  - „Aufnahmen“ (Live-Kategorie) öffnete die Aufnahmenliste schon beim Vorbeifahren mit dem D-Pad → öffnet jetzt nur per OK.
+  - Fokuswege fest verdrahtet: Links vom Raster zu den Kategorien, Rechts von den Kategorien ins Raster, Hoch aus Raster/Kategorien zur aktiven
+    Tab-Leiste, Runter von den Tabs ins Raster; am rechten Rand bleibt der Fokus im Raster (sprang vorher zur Lupe); der erste Pfeil nach einem
+    Fokuswechsel ins Raster wird nicht mehr verschluckt.
+  - Start: Fokus liegt im Senderraster, beim ersten Start wird eine echte Kategorie statt der leeren Favoriten gewählt.
+  - Gewählte Kategorie war nicht sichtbar markiert (die Liste überschreibt den Selected-Zustand) → Akzentbalken + Farbe werden jetzt direkt gesetzt;
+    beim Fokus auf die Liste springt die Auswahl auf die geladene Kategorie.
+  - Guide: Tagesleiste war per Fernbedienung nicht erreichbar → von Tab „Guide“ runter auf ‹, rechts auf ›, OK wechselt den Tag; Fokus bleibt auf dem
+    Tagespfeil, Runter führt zu den Sendungen, Hoch am Listenanfang zurück zur Tagesleiste.
+  - Konto: Hoch vom obersten Button verlor den Fokus (ScrollView) → führt jetzt zum Tab „Konto“; nach „Jetzt sperren“ bleibt der Fokus auf „Status aktualisieren“.
+  - Suche: Hoch aus den Treffern führt zurück ins Suchfeld.
+- **Nicht geprüft (2.1.0)**: direkter Zugang mit einem echten IPTV-Anbieter (echte Zugangsdaten, große XMLTV-Datei, HTTPS,
+  Anbieter-Eigenheiten wie Master-HLS-Playlists, Zeitzonen bei Catch-up oder abweichende Xtream-Antworten). Filme, Serien, Suche,
+  Aufnahmen, Catch-up, Filmende, Guide ohne Catch-up und HLS (Film und Live) wurden im direkten Modus nur gegen den Mock-Anbieter
+  mit kurzen Testvideos (12 s/90 s, HLS 60 s) und einem 300-s-Liveclip durchgeklickt. Aufnahmen von reinen HLS-Sendern (ohne
+  `.ts`-Adresse) werden nicht unterstützt. Der Wartungsserver wurde in 2.1.0 nur per Kurztest (Registrierung, Freigabe, Live-Liste)
+  geprüft; der volle TV-Test von 2.0.6 und der Server-Test (148 Prüfungen) wurden nicht wiederholt.
+- **Nicht geprüft**: echtes Android-TV-Gerät / Fire TV (nur der AOSP-TV-Emulator mit D-Pad; Hersteller-Launcher, echte Fernbedienung mit
+  Tastenwiederholung, HDMI-CEC und Leistung auf schwacher Hardware stehen aus) und die Wiedergabe mit einem echten IPTV-Anbieter.
+  Der Emulator lief mit Software-Grafik (ohne Audioausgabe; im OSD war dort ein dunkles Rechteck-Artefakt der Emulator-Grafik zu sehen –
+  im Layout nicht vorhanden). Bitte zuerst mit einem Testgerät und einem Testzugang ausprobieren. Catch-up-URLs (`/timeshift/…`) sind
+  Anbieter-abhängig; unterstützt wird das übliche Xtream-Format. Aufnahmen sind nicht getestet mit sehr langen Sendungen (Speicherplatz beachten).
+  Die App nutzt ExoPlayer 2.15.1; gängige H.264/AAC-Streams (HLS `.m3u8`, `.ts`, MP4/MKV) laufen damit, exotische Codecs (z. B. HEVC auf alten Geräten)
+  hängen vom Gerät ab.
+
+## Rechtlicher Hinweis
+
+Nutze nur APKs, Inhalte und Zugänge, für die du die nötigen Rechte hast. Die App enthält keinen Code der Vorlagen;
+„Smart IPTV“ und „TiviMate“ sind fremde Produkte und werden hier nur als Inspirationsquelle genannt.
+Das Geräte-Passwort ist eine Zugangshürde, kein starker Kopierschutz: Der PEPPER-Wert steckt in der APK und kann
+von erfahrenen Nutzern extrahiert werden. Die eigentliche Kontrolle liegt bei der Freigabe im Admin-Panel.
