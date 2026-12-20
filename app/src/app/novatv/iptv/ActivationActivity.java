@@ -209,7 +209,7 @@ public class ActivationActivity extends Activity {
 
     private void showStatus(String title, String msg, boolean spinning, int colorRes) {
         tvStatusTitle.setText(title);
-        tvStatusTitle.setTextColor(getColor(colorRes));
+        tvStatusTitle.setTextColor(getResources().getColor(colorRes));
         tvStatus.setText(msg);
         progress.setVisibility(spinning ? View.VISIBLE : View.GONE);
     }

@@ -1949,19 +1949,19 @@ public class MainActivity extends Activity {
         int color;
         if ("active".equals(status)) {
             label = prefs.isDirect() ? "Aktiv" : "Aktiv / Freigegeben";
-            color = getColor(R.color.ok);
+            color = getResources().getColor(R.color.ok);
         } else if ("blocked".equals(status)) {
             label = "Gesperrt";
-            color = getColor(R.color.danger);
+            color = getResources().getColor(R.color.danger);
         } else if ("expired".equals(status)) {
             label = "Abgelaufen";
-            color = getColor(R.color.warn);
+            color = getResources().getColor(R.color.warn);
         } else if ("pending".equals(status)) {
             label = "Wartet auf Freigabe";
-            color = getColor(R.color.warn);
+            color = getResources().getColor(R.color.warn);
         } else {
             label = "Unbekannt";
-            color = getColor(R.color.muted);
+            color = getResources().getColor(R.color.muted);
         }
         tvAccStatus.setText(label);
         tvAccStatus.setTextColor(color);
@@ -1976,15 +1976,15 @@ public class MainActivity extends Activity {
         String hiddenInfo = hiddenCount > 0 ? (hiddenCount == 1 ? " · 1 Kategorie ausgeblendet" : " · " + hiddenCount + " Kategorien ausgeblendet") : "";
         if (pin.isEmpty()) {
             tvAccLock.setText("Aus" + hiddenInfo);
-            tvAccLock.setTextColor(getColor(R.color.muted));
+            tvAccLock.setTextColor(getResources().getColor(R.color.muted));
             btnAccLock.setVisibility(View.GONE);
         } else if (unlocked) {
             tvAccLock.setText("Aktiv – für diese Sitzung entsperrt" + hiddenInfo);
-            tvAccLock.setTextColor(getColor(R.color.ok));
+            tvAccLock.setTextColor(getResources().getColor(R.color.ok));
             btnAccLock.setVisibility(View.VISIBLE);
         } else {
             tvAccLock.setText("Aktiv (Filme & Serien mit PIN geschützt)" + hiddenInfo);
-            tvAccLock.setTextColor(getColor(R.color.accent_light));
+            tvAccLock.setTextColor(getResources().getColor(R.color.accent_light));
             btnAccLock.setVisibility(View.GONE);
         }
         boolean direct = prefs.isDirect();
@@ -2617,10 +2617,10 @@ public class MainActivity extends Activity {
             tv.setSelected(sel);
             if (sel) {
                 tv.setBackgroundResource(R.drawable.bg_cat_selected);
-                tv.setTextColor(getColor(R.color.accent));
+                tv.setTextColor(getResources().getColor(R.color.accent));
             } else {
                 tv.setBackgroundColor(0x00000000);
-                tv.setTextColor(getColor(R.color.text_soft));
+                tv.setTextColor(getResources().getColor(R.color.text_soft));
             }
             return v;
         }
@@ -2651,10 +2651,10 @@ public class MainActivity extends Activity {
             v.setSelected(sel);
             if (sel) {
                 v.setBackgroundResource(R.drawable.bg_cat_selected);
-                name.setTextColor(getColor(R.color.accent));
+                name.setTextColor(getResources().getColor(R.color.accent));
             } else {
                 v.setBackgroundColor(0x00000000);
-                name.setTextColor(getColor(R.color.text));
+                name.setTextColor(getResources().getColor(R.color.text));
             }
             return v;
         }

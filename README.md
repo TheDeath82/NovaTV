@@ -1,4 +1,4 @@
-# NovaTV 2.2 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
+# NovaTV 2.2.1 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
 
 Repository: <https://github.com/TheDeath82/NovaTV>
 
@@ -12,6 +12,11 @@ geplante und HLS-Aufnahmen, Kindersicherung im direkten Zugang, Guide-Suche, „
 Erinnerungsliste, Sicherung/Wiederherstellung (Export/Import), Update-Adresse für In-App-Updates ohne
 eigenen Server sowie „In anderem Player öffnen“ bei Wiedergabefehlern.
 
+**Neu in 2.2.1:** Die APK läuft auch auf Android 5.0–6.0 und damit auf älteren Android-TV-/Fire-TV-Geräten
+mit 32 Bit (ARMv7). Die App enthält keine nativen Bibliotheken; eine APK gilt für 32- und 64-Bit-Geräte.
+Die 2.2.0 verlangte Android 7.0 und ließ sich auf Android 5.1/6.0 nicht installieren
+(„Beim Parsen des Pakets ist ein Problem aufgetreten.“).
+
 **Seit 2.1:** Beim ersten Start gibt man Adresse, Benutzername und Passwort seines IPTV-Anbieters
 einmal ein. Die Daten bleiben nur auf dem Gerät gespeichert – kein Server und kein Hoster nötig.
 Der bisherige Wartungsserver mit Geräte-Freigabe bleibt als zweite Option erhalten.
@@ -20,7 +25,8 @@ Der bisherige Wartungsserver mit Geräte-Freigabe bleibt als zweite Option erhal
 
 | Pfad | Inhalt |
 |---|---|
-| `dist/NovaTV-2.2.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 7.0) |
+| `dist/NovaTV-2.2.1.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
+| `dist/NovaTV-2.2.1-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.2.1.apk` (die App enthält keine nativen Bibliotheken) |
 | `backup/beste-version-2.1.0/` | unveränderte Sicherung der Vorversion 2.1.0 (APK, `version.json`, README; der Quellcode-Tar mit dem Signaturschlüssel ist nicht im Repository) |
 | `screenshots/` | 14 Bildschirmfotos aus dem Handy-Emulator-Test (Aktivierung, Live, Guide, Player, Suche, Filme/Weiterschauen, Serien, Aufnahmen, Kindersicherung, Konto) |
 | `screenshots/tv/` | 19 Bildschirmfotos aus dem Android-TV-Emulator-Test mit Fernbedienung (D-Pad): Start, Aktivierung, Kategorien, Suche, Live-OSD, Aufnahme, Guide, Film, PIN, Konto, TV-Launcher |
@@ -176,8 +182,8 @@ APK-Download und die neueste Versionsinfo.
 
 ## App installieren und verbinden
 
-1. `dist/NovaTV-2.2.0.apk` auf das Gerät bringen (USB, Download-Link des Servers) und installieren
-   („Unbekannte Quellen“ bzw. „Dieser Quelle vertrauen“ erlauben).
+1. `dist/NovaTV-2.2.1.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
+   („Unbekannte Quellen“ bzw. „Dieser Quelle vertrauen“ erlauben). Voraussetzung: Android 5.0 oder neuer.
 2. App starten. Beim ersten Start erscheint **IPTV-Zugang (Xtream Codes)**: Anbieter-Adresse (z. B. `http://anbieter.de:8080`),
    Benutzername und Passwort eingeben und „Anmelden & speichern“ drücken. Mit der Fernbedienung: Nach der Eingabe mit
    **Zurück** die Bildschirmtastatur schließen, mit **Runter** zum nächsten Feld, am Ende **OK** auf „Anmelden & speichern“.
@@ -208,6 +214,9 @@ APK-Download und die neueste Versionsinfo.
   `version.json`, die APK `novatv.apk` liegt im selben Ordner).
   „Nach Update suchen“ lädt dann von dort; die Adresse lässt sich leer lassen (aus) oder jederzeit ändern.
   Alternativ die neue APK einfach über die alte installieren (gleicher Schlüssel, Daten bleiben erhalten).
+- **Für 32-Bit-Geräte (ARMv7):** Die App hat keine nativen Bibliotheken; dieselbe APK läuft auf 32- und 64-Bit-Geräten.
+  Auf dem GitHub-Release liegt sie zusätzlich als `novatv-armv7.apk` (Inhalt identisch mit `novatv.apk`).
+  Entscheidend für ältere Fernseher ist Android 5.0 oder neuer (die 2.2.0 verlangte Android 7.0).
 
 ## Hoster für den Webteil – geht auch GitHub?
 
@@ -262,7 +271,37 @@ eigenen Server (Stream-Weiterleitung, EPG-Abruf) weniger zuverlässig.
 Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`, `blocked`, `expired`, `xtream_not_configured`,
 `xtream_unreachable`, `bad_upstream`, `bad_action`, `bad_request`; bei zu vielen Versuchen HTTP 429 `rate_limited`.
 
-## Geprüft / nicht geprüft (Version 2.2.0)
+## Geprüft / nicht geprüft (Version 2.2.1)
+
+- **Ursache des Parse-Fehlers:** Die 2.2.0 hatte `minSdkVersion 24` (Android 7.0) und nur v2/v3-Signatur. Auf Android 5.x/6.x
+  (z. B. Fire OS 5 = Android 5.1, 32-Bit ARMv7) verweigert Android die Installation mit „Beim Parsen des Pakets ist ein Problem
+  aufgetreten.“; `adb install` meldete `INSTALL_FAILED_OLDER_SDK`. Die App enthält keine `.so`-Dateien und ist damit nicht auf
+  64 Bit beschränkt – ein eigener ARMv7-Build wäre bytegleich. Deshalb wurde die eine APK für alle ABIs angepasst.
+- **Gebaut (2.2.1)**: APK erfolgreich kompiliert, verlinkt, mit v1/v2/v3 und demselben Zertifikat wie 2.1.0/2.2.0 signiert
+  (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 12,
+  versionName 2.2.1, `sdkVersion 21`, `targetSdkVersion 34`, Label NovaTV. `dist/NovaTV-2.2.1.apk` (1.846.963 Bytes, sha256
+  `d68776287b401aaf41dbc53392f67170487a406b427cc520907c447849e3adca`) ist identisch mit `server/download/novatv.apk` und
+  `server/download/version.json` (code 12, name 2.2.1, apk `novatv.apk`).
+- **Anpassungen für Android 5.0/5.1:** `minSdkVersion 21` und v1-Signatur (JAR-Signierung) im Build-Skript;
+  `Context.getColor` → `getResources().getColor`; `List.sort` → `Collections.sort`; `getContentLengthLong` → Auslesen des
+  `Content-Length`-Headers; `stopForeground(int)` nur ab Android 7.0, sonst `stopForeground(true)`; der Akzentbalken der
+  gewählten Kategorie liegt als `drawable-v23` vor (Android 5.0/5.1 nutzen den einfachen Hintergrund).
+- **Android-TV-Test 2.2.1** (AOSP-TV-Emulator **Android 5.1.1 / API 22, 32-Bit x86**, 1920×1080, Mock-Xtream-Anbieter):
+  Die 2.2.0 ließ sich nicht installieren (`INSTALL_FAILED_OLDER_SDK` – dasselbe wie „Beim Parsen ist ein Fehler aufgetreten.“),
+  die 2.2.1 wurde installiert und startete. Anmeldung mit Anbieter-Adresse/Benutzer/Passwort erfolgreich; Live-Liste mit
+  „Jetzt: Nachrichten & Wetter“ und „Jetzt: Ersatz-Programm“ (XMLTV/Kurz-EPG); gewählte Kategorie „Nachrichten“ lesbar;
+  Live-Wiedergabe von `/live/…/101.ts` mit Testbild, OSD „Tagesschau 24“, „Sender 1 / 2“, Badge „LIVE“; Kanalwechsel per
+  „Nächster Sender“; Aufnahme über den Aufnahmedienst gestartet/gestoppt (Datei 6,9 MB, kein Absturz, Benachrichtigung mit
+  Stopp-Knopf); Aufnahmen-Liste zeigt beide Aufnahmen, neueste zuerst; Update-Prüfung mit Test-`version.json` (code 99) zeigte
+  „Update verfügbar – Version 2.2.2-test …“, lud die APK herunter und öffnete den Android-Installer (nicht installiert).
+  Kein Absturz der App im `logcat`.
+- **Kurztest 2.2.1 auf Android 11 / API 30** (AOSP-TV-Emulator, 32-Bit x86): Installation, Anmeldung, Live-Liste mit
+  Akzentbalken der Kategorie und Live-Wiedergabe mit OSD funktionieren; kein Absturz.
+- **Nicht geprüft (2.2.1):** echtes Android-TV-/Fire-TV-Gerät des Nutzers und Fire OS selbst; Android 6.0 (API 23) wurde nicht
+  separat im Emulator getestet; die vollständige 2.2.0-Testliste wurde nicht erneut durchgespielt; die In-App-Installation
+  wurde nur bis zum System-Installationsdialog geprüft; Wartungsserver und Server-Test (148 Prüfungen) sind unverändert.
+
+**Bisherige Fassung 2.2.0 (durch 2.2.1 ersetzt):**
 
 - **Gebaut (2.2.0)**: APK erfolgreich kompiliert, verlinkt, mit v2/v3 und demselben Zertifikat wie 2.1.0 signiert
   (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 11,

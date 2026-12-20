@@ -15,6 +15,7 @@ fi
 
 VERSION="$(grep -oP 'VERSION_NAME = "\K[^"]+' "$ROOT/app/src/app/novatv/iptv/Config.java")"
 VERSION_CODE="$(grep -oP 'android:versionCode="\K[0-9]+' "$ROOT/app/AndroidManifest.xml")"
+MIN_SDK=21
 OUT="$ROOT/build"
 DIST="$ROOT/dist"
 APK_NAME="NovaTV-${VERSION}.apk"
@@ -32,7 +33,7 @@ echo "==> 2/7 aapt2 link"
     -R "$OUT/res.zip" \
     --java "$OUT/gen" \
     --auto-add-overlay \
-    --min-sdk-version 24 --target-sdk-version 34 \
+    --min-sdk-version "$MIN_SDK" --target-sdk-version 34 \
     --version-code "$VERSION_CODE" --version-name "$VERSION"
 
 echo "==> 3/7 javac"
@@ -42,7 +43,7 @@ javac -source 8 -target 8 -Xlint:-options -classpath "$AJAR:$LIBS" -encoding UTF
 
 echo "==> 4/7 d8"
 CLASSES=$(find "$OUT/classes" -name '*.class')
-"$BT/d8" --release --lib "$AJAR" --min-api 24 --output "$OUT/dex" $CLASSES "$ROOT"/app/libs/*.jar
+"$BT/d8" --release --lib "$AJAR" --min-api "$MIN_SDK" --output "$OUT/dex" $CLASSES "$ROOT"/app/libs/*.jar
 ls -la "$OUT/dex"
 (cd "$OUT/dex" && zip -q -j "$OUT/unsigned.apk" classes*.dex)
 
@@ -67,6 +68,7 @@ PASS="$(sed -n 's/^storePassword=//p' "$PROP")"
 ALIAS="$(sed -n 's/^keyAlias=//p' "$PROP")"
 KPASS="$(sed -n 's/^keyPassword=//p' "$PROP")"
 "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$ALIAS" --ks-pass "pass:$PASS" --key-pass "pass:$KPASS" \
+    --min-sdk-version "$MIN_SDK" --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
     --out "$DIST/$APK_NAME" "$OUT/aligned.apk"
 
 echo "==> 7/7 verify and publish"

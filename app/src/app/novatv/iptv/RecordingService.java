@@ -84,7 +84,7 @@ public class RecordingService extends Service {
         if (ACTION_STOP.equals(action)) {
             stopRecording();
             if (!active) {
-                stopForeground(STOP_FOREGROUND_REMOVE);
+                stopForegroundCompat();
                 stopSelf();
             }
             return START_NOT_STICKY;
@@ -359,7 +359,7 @@ public class RecordingService extends Service {
             if (wake != null && wake.isHeld()) wake.release();
         } catch (Throwable ignored) { }
         wake = null;
-        try { stopForeground(STOP_FOREGROUND_REMOVE); } catch (Throwable ignored) { }
+        try { stopForegroundCompat(); } catch (Throwable ignored) { }
         stopSelf();
     }
 
@@ -369,6 +369,12 @@ public class RecordingService extends Service {
         if (c != null) {
             try { c.disconnect(); } catch (Throwable ignored) { }
         }
+    }
+
+    /** Service.stopForeground(int) exists only since Android 7.0 (API 24). */
+    private void stopForegroundCompat() {
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE);
+        else stopForeground(true);
     }
 
     private Notification buildNotification(String title) {

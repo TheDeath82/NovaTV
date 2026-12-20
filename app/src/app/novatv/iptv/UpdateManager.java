@@ -83,7 +83,12 @@ public final class UpdateManager {
                 c.setRequestProperty("User-Agent", Config.APP_NAME + "/" + Config.VERSION_NAME);
                 int code = c.getResponseCode();
                 if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
-                long total = c.getContentLengthLong();
+                // URLConnection.getContentLengthLong() needs Android 7.0, so read the header directly.
+                long total = -1;
+                String len = c.getHeaderField("Content-Length");
+                if (len != null) {
+                    try { total = Long.parseLong(len.trim()); } catch (NumberFormatException ignored) { }
+                }
                 MessageDigest md = MessageDigest.getInstance("SHA-256");
 
                 PackageInstaller pi = app.getPackageManager().getPackageInstaller();

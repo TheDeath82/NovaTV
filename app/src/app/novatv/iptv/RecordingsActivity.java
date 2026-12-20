@@ -17,6 +17,7 @@ import org.json.JSONObject;
 import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -117,7 +118,7 @@ public class RecordingsActivity extends Activity {
                     if (f.length() > 0 || f.equals(current)) files.add(f);
                 }
                 // Finished recordings: newest first (planned recordings stay on top).
-                files.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+                Collections.sort(files, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
                 items.addAll(files);
             }
         }
