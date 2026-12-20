@@ -1,10 +1,17 @@
-# NovaTV 2.2.2 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
+# NovaTV 2.3.0 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
 
 Repository: <https://github.com/TheDeath82/NovaTV>
 
 NovaTV ist eine eigenständige Android-IPTV-App (APK, kein PWA) auf Basis der Xtream-Codes-API.
 Sie übernimmt den direkten Zugang mit einmaliger Eingabe der Zugangsdaten von **TiviMate** und die
 Geräte-Bindung per MAC-Adresse von **Smart IPTV** – ohne Code oder Grafiken dieser Apps zu kopieren.
+
+**Neu in 2.3.0:** Kanäle, Filme und Serien sowie der TV-Guide werden wie bei TiviMate lokal auf dem Gerät gespeichert
+(SQLite-Datenbank `files/catalog.db` für Live/Filme/Serien getrennt, TV-Guide als Dateien pro Sender). Die Listen werden
+streamend heruntergeladen (maximal 2 GB pro Liste, also mehr als die gewünschte 1 GB) und direkt in die Datenbank geschrieben,
+ohne die ganze Liste in den Arbeitsspeicher zu laden. Danach startet die App sofort aus dem lokalen Speicher; auch die Suche
+läuft lokal. Listen und TV-Guide werden automatisch alle 12 Stunden im Hintergrund aktualisiert, zusätzlich sofort über
+**Konto → Liste & TV-Guide → „Liste & TV-Guide aktualisieren“**. Schlägt ein Abruf fehl, bleiben die alten Daten erhalten.
 
 **Neu in 2.2:** Live-Sender als Liste mit der aktuellen Sendung unter jedem Sender, Zappen per Ziffern
 (0 = letzter Sender) und optional nur durch Favoriten, Live-Pause (Timeshift über das Anbieter-Archiv),
@@ -32,8 +39,8 @@ Der bisherige Wartungsserver mit Geräte-Freigabe bleibt als zweite Option erhal
 
 | Pfad | Inhalt |
 |---|---|
-| `dist/NovaTV-2.2.2.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
-| `dist/NovaTV-2.2.2-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.2.2.apk` (die App enthält keine nativen Bibliotheken) |
+| `dist/NovaTV-2.3.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
+| `dist/NovaTV-2.3.0-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.3.0.apk` (die App enthält keine nativen Bibliotheken) |
 | `backup/beste-version-2.1.0/` | unveränderte Sicherung der Vorversion 2.1.0 (APK, `version.json`, README; der Quellcode-Tar mit dem Signaturschlüssel ist nicht im Repository) |
 | `screenshots/` | 14 Bildschirmfotos aus dem Handy-Emulator-Test (Aktivierung, Live, Guide, Player, Suche, Filme/Weiterschauen, Serien, Aufnahmen, Kindersicherung, Konto) |
 | `screenshots/tv/` | 19 Bildschirmfotos aus dem Android-TV-Emulator-Test mit Fernbedienung (D-Pad): Start, Aktivierung, Kategorien, Suche, Live-OSD, Aufnahme, Guide, Film, PIN, Konto, TV-Launcher |
@@ -67,9 +74,12 @@ Der Server- und App-Code ist neu geschrieben.
   wie bei TiviMate im Klartext – ein Geräte-Passwort schützt nicht davor). App deinstallieren löscht die Daten.
 - Alle Abrufe gehen direkt an den Anbieter: Kategorien/Sender/Filme/Serien (`player_api.php`), Streams
   (`/live/…`, `/movie/…`, `/series/…`, Timeshift `/timeshift/…`) und der TV-Guide.
-- TV-Guide: Die App lädt die XMLTV-Liste des Anbieters (`xmltv.php`) selbst herunter, liest sie auf dem Gerät
-  und speichert sie pro Sender zwischen (4 Stunden gültig). Sender ohne XMLTV-Daten nutzen `get_simple_data_table`.
-  Nach einem Fehlschlag wird 15 Minuten gewartet. Listen und Guide bleiben bei kurzen Netzproblemen aus dem Cache nutzbar.
+- Lokaler Speicher: Die App lädt Kategorien und Listen für Live, Filme und Serien getrennt (streamend, maximal 2 GB pro Liste)
+  und speichert sie in einer SQLite-Datenbank auf dem Gerät. Der TV-Guide (`xmltv.php`) wird ebenfalls gestreamt und pro Sender
+  als lokale Datei gespeichert (12 Stunden gültig; Sender ohne XMLTV-Daten nutzen `get_simple_data_table` als Ersatz).
+  Kategorien, Listen, Suche, Guide und die „Jetzt/Danach“-Anzeige im Player lesen aus diesem lokalen Speicher.
+  Automatisch alle 12 Stunden (und per Knopf in Konto) werden Listen und Guide neu geladen; nach einem Fehlschlag bleiben die
+  alten Daten erhalten, der nächste Versuch startet nach 15 Minuten. So bleiben Listen und Guide auch bei kurzen Netzproblemen nutzbar.
 - Konto: Status, Benutzer, Ablaufdatum und „Zugang ändern“ (fragt die Daten erneut ab); lokale Kindersicherung
   (PIN, Kategorien ausblenden), Update-Adresse für In-App-Updates ohne Server, Sicherung/Wiederherstellung.
   Die Kindersicherung per Admin gibt es nur über den Server.
@@ -115,7 +125,7 @@ Der Server- und App-Code ist neu geschrieben.
   Freigabe-Prüfung; Setup-Links `novatv://setup?server=https://…` aus dem Admin-Panel werden direkt übernommen.
 - **Live TV**: Kategorien, Favoriten (auf Sender lange OK drücken), Senderwechsel mit Hoch/Runter.
   Sender erscheinen als Liste mit Logo, Name und darunter der aktuellen Sendung („Jetzt: Titel · HH:MM–HH:MM“,
-  aus dem Guide bzw. Kurz-EPG; Suchtreffer bleiben Kacheln).
+  aus dem lokalen Guide bzw. Ersatz-EPG; Suchtreffer bleiben Kacheln).
 - **Zappen**: Senderwechsel mit Hoch/Runter, per Zifferntasten (1–4 Ziffern, nach 1,2 s wird umgeschaltet),
   **0** allein springt zum letzten Sender. Einstellung „Zappen nur durch Favoriten“ (Konto): Ist der aktuelle
   Sender ein Favorit, wird nur noch zwischen den Favoriten gezappt.
@@ -154,7 +164,8 @@ Der Server- und App-Code ist neu geschrieben.
 - **Konto**: Status, Ablaufdatum, Kindersicherung, Anbieter-/Server-Adresse ändern, Status aktualisieren,
   „Zappen nur durch Favoriten“ (An/Aus), Erinnerungen verwalten, **Daten sichern (Export)** und
   **Daten wiederherstellen (Import)**, im direkten Zugang zusätzlich **Update-Adresse ändern** und
-  **Nach Update suchen**.
+  **Nach Update suchen**. Im direkten Zugang zeigt die Karte **Liste & TV-Guide** den Zeitpunkt der letzten lokalen
+  Speicherung und bietet **„Liste & TV-Guide aktualisieren“** (lädt Live, Filme, Serien und den Guide sofort neu).
 - **Sicherung (Export/Import)**: Favoriten, Merkliste, Fortschritt, Erinnerungen und lokal ausgeblendete
   Kategorien als JSON-Datei (die PIN nicht). Auf Geräten mit Dateidialog über „Speichern unter“/Dateiauswahl;
   auf Android-TV-Geräten ohne Dateidialog legt der Export die Datei `novatv-backup.json` im App-Ordner
@@ -189,7 +200,7 @@ APK-Download und die neueste Versionsinfo.
 
 ## App installieren und verbinden
 
-1. `dist/NovaTV-2.2.2.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
+1. `dist/NovaTV-2.3.0.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
    („Unbekannte Quellen“ bzw. „Dieser Quelle vertrauen“ erlauben). Voraussetzung: Android 5.0 oder neuer.
 2. App starten. Beim ersten Start erscheint **IPTV-Zugang (Xtream Codes)**: Anbieter-Adresse (z. B. `http://anbieter.de:8080`),
    Benutzername und Passwort eingeben und „Anmelden & speichern“ drücken. Mit der Fernbedienung: Nach der Eingabe mit
@@ -278,7 +289,67 @@ eigenen Server (Stream-Weiterleitung, EPG-Abruf) weniger zuverlässig.
 Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`, `blocked`, `expired`, `xtream_not_configured`,
 `xtream_unreachable`, `bad_upstream`, `bad_action`, `bad_request`; bei zu vielen Versuchen HTTP 429 `rate_limited`.
 
-## Geprüft / nicht geprüft (Version 2.2.2)
+## Geprüft / nicht geprüft (Version 2.3.0)
+
+- **Gebaut (2.3.0)**: APK erfolgreich kompiliert, verlinkt, mit v1/v2/v3 und demselben Zertifikat wie 2.1.0/2.2.0/2.2.1/2.2.2
+  signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 14,
+  versionName 2.3.0, `sdkVersion 21`, `targetSdkVersion 34`, Label NovaTV. `dist/NovaTV-2.3.0.apk` (1.855.155 Bytes, sha256
+  `a47750f9f0f26e2ab2be3d9cc067f71ea1c2569f42523bd79f003e94e8b9c2e9`) ist identisch mit `dist/NovaTV-2.3.0-armv7.apk`,
+  `server/download/novatv.apk` und `server/download/version.json` (code 14, name 2.3.0, apk `novatv.apk`).
+- **Änderungen 2.3.0:**
+  - Neuer lokaler Katalog `Catalog.java` (SQLite `files/catalog.db`, Tabellen `meta`, `categories`, `items`): Live, Filme und Serien
+    werden getrennt gespeichert und bei Bedarf pro Typ geladen; die App hält nicht mehr alle Listen komplett im Arbeitsspeicher.
+  - Listen-Download streamt in eine temporäre Datei und wird mit `JsonReader` direkt in SQLite geschrieben. Hartes Limit:
+    `MAX_DOWNLOAD_BYTES = 2 GiB` pro Liste (gefordert waren mindestens 1 GB); ist der `Content-Length` größer, bricht der Download
+    mit Hinweis ab und die alte Liste bleibt erhalten.
+  - Suche über SQL (`LIKE`, Tokens, ausgeblendete Kategorien, getrennte Grenzen für Live/Filme/Serien) statt über drei große
+    In-Memory-Listen; Favoriten/Zappen und Archivtage im Player lesen aus dem Katalog.
+  - TV-Guide im direkten Zugang: XMLTV wird gestreamt und pro Sender als TSV-Datei (`ch_<md5>.tsv`) gespeichert (nur passende Sender,
+    −2 bis +8 Tage, max. 2000 Sendungen pro Sender); alte JSON-Cache-Dateien werden beim Aktualisieren entfernt. Sender ohne XMLTV
+    nutzen weiter `get_simple_data_table`; die lokale Guide-Datei gilt 12 Stunden, Fehlversuche warten 15 Minuten.
+  - Spieler-OSD zeigt „Jetzt/Danach“ im direkten Zugang zuerst aus dem lokalen Guide (ohne `get_short_epg`-Abruf); Ersatz-EPG wird
+    10 Minuten lokal zwischengespeichert.
+  - Automatische Aktualisierung: Listen und Guide werden 12 Stunden nach der letzten Speicherung im Hintergrund neu geladen
+    (`Catalog.REFRESH_MS = 12h`, Prüfung beim Start/`onResume` und spätestens alle 15 Minuten); Fehlversuche werden nach 15 Minuten
+    wiederholt. Ist nur der Guide veraltet, wird nur der Guide neu geladen.
+  - Konto-Karte **„Liste & TV-Guide“** mit Zeitpunkt der letzten Speicherung, Hinweis auf die 12-Stunden-Aktualisierung und Knopf
+    **„Liste & TV-Guide aktualisieren“** (erzwingt Live, Filme, Serien und Guide; Ergebnis als Toast, bei Fehler mit Hinweis).
+  - Version auf 2.3.0 / versionCode 14 erhöht; Server-PHP unverändert (Server-Guide-TTL bleibt 4 Stunden).
+- **Android-TV-Test 2.3.0** (AOSP-TV-Emulator **Android 5.1.1 / API 22, 32-Bit x86**, 1920×1080, Mock-Xtream-Anbieter mit
+  63 Live-Sendern, 40 Filmen, 20 Serien und XMLTV für 2 Sender):
+  - Erstladung: getrennte Abrufe `get_live_categories`/`get_live_streams`, `get_vod_categories`/`get_vod_streams`,
+    `get_series_categories`/`get_series` (jeweils ohne `category_id`, je 1×) sowie `xmltv.php`; Datenbank: 3/2/1 Kategorien und
+    63/40/20 Einträge je Typ, TSV-Dateien für 2 Sender, `simple_`-Datei für Sender 102. Live-Liste zeigt „Jetzt: Testprogramm ch1 …“,
+    „Jetzt: Ersatzprogramm 1 …“ und „Jetzt: Testprogramm ch3 …“; Filme-/Serien-Tab getrennt; Guide lädt Sender und Sendungsliste
+    („Testprogramm ch1 17:30“ usw.) ohne Serveranfrage aus den lokalen Dateien.
+  - Neustart bei frischen Daten: nur `player_api.php` (Konto-Status), keine Listen- oder XMLTV-Abrufe; Live, Guide, Filme, Serien
+    sofort da. Lokale Suche „test“ → „Testfilm“ und „Testserie“ (0 Serveranfragen); „sport“ → Live-Sport-Sender.
+  - Offline (Mock-Server gestoppt, App neu gestartet): Live-Liste, „Jetzt“-EPG, Guide-Senderliste und lokale Suche funktionieren
+    weiter, kein Absturz.
+  - Größengrenze: `Content-Length: 3000000000` für `get_vod_streams` → Download sofort abgebrochen; die 40 alten Filme blieben
+    erhalten, Live/Serien/Guide wurden aktualisiert, `lists_at` wurde nicht fälschlich erneuert.
+  - 12-Stunden-Reload: alle Zeitstempel künstlich 13 Stunden alt gesetzt → App zeigte nach 2 s die lokalen Daten und lud nach ~1,5 s
+    im Hintergrund Live/Filme/Serien + XMLTV neu (Zeitstempel danach frisch). Nur der Guide 13 Stunden alt → nur `xmltv.php` neu
+    geladen, keine Listen-Abrufe.
+  - Konto per Fernbedienung (D-Pad): Fokus auf **„Liste & TV-Guide aktualisieren“**, OK → alle 3 Typen (Kategorien + Listen) und
+    `xmltv.php` neu geladen, DB-Zeitstempel und Konto-Anzeige „Lokal gespeichert: …“ aktualisiert, Fokus bleibt auf dem Knopf.
+  - Datenmengen-Test: Mock mit zusätzlich 3.000 Live-Sendern, 12.000 Filmen und 2.000 Serien (17.123 Einträge gesamt) →
+    Listen-Aktualisierung inkl. Download, Parsen und SQLite-Speichern auf dem API-22-Emulator in ~3,3 s; App-Neustart mit lokaler
+    Anzeige nach 2 s und nur `player_api.php`-Abruf; lokale Suche „11999“ → „Stress Film 11999“ ohne Serveranfrage; Dalvik Heap
+    ~2–4 MB, kein `OutOfMemoryError`.
+  - Kindersicherung mit lokalem Katalog: PIN 1234, „Kategorien ausblenden“ zeigt alle 6 Kategorien aus der lokalen DB; „[Live] Sport“
+    ausgeblendet → Sport-Kategorie verschwindet, Suche „sport“ findet nur noch „Sport Eins“ (Kategorie 1).
+  - Player: Live 101 startet (`/live/…/101.ts`), D-Pad runter zappt 102 → 103, OSD zeigt „Jetzt: Testprogramm ch1 … · Danach:
+    Testprogramm ch1 …“ bzw. „Ersatzprogramm 1/2“; im direkten Zugang kein `get_short_epg`-Abruf mehr, Sender 102 nutzt den lokalen
+    Ersatz-EPG. Film „Testfilm“ startet (`/movie/…/501.mp4`), Serie „Testserie“ zeigt Staffel/Folgen (`get_series_info`), Favorit
+    im alten Format (ohne Archivtage) wird korrekt geladen. Kein `FATAL EXCEPTION`/`VerifyError`/`OutOfMemoryError` im `logcat`.
+- **Nicht geprüft (2.3.0):** echtes Fire-TV- und Android-11-TV-Gerät des Nutzers; der dort gemeldete Absturz ist weiterhin nicht per
+  Log belegt (die Datenmenge könnte eine Rolle spielen, ist aber nicht bewiesen – bitte bei Absturz `adb logcat -d > novatv-log.txt`
+  bzw. das Fire-TV-Fehlerprotokoll liefern). Ein echter Anbieter mit Listen nahe 1–2 GB wurde nicht geladen (Limit über
+  `Content-Length` getestet; der Streaming-Parser wurde mit 17.123 Einträgen getestet). Android 6.0+ wurde in diesem Durchgang nicht
+  separat getestet; Wartungsserver-Modus/PHP sind unverändert (Tests aus 2.2.x).
+
+**Bisherige Fassung 2.2.2 (durch 2.3.0 ersetzt):**
 
 - **Gebaut (2.2.2)**: APK erfolgreich kompiliert, verlinkt, mit v1/v2/v3 und demselben Zertifikat wie 2.1.0/2.2.0/2.2.1
   signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 13,

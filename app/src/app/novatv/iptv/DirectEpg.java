@@ -8,12 +8,15 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import org.xmlpull.v1.XmlPullParser;
 
-import java.io.ByteArrayOutputStream;
+import java.io.BufferedOutputStream;
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
@@ -23,10 +26,11 @@ import java.util.Calendar;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -37,15 +41,15 @@ import java.util.zip.GZIPInputStream;
 
 /**
  * EPG for the direct mode (no maintenance server): loads the provider's XMLTV
- * list (xmltv.php) straight from the provider, parses it on the device and
- * caches it per EPG channel id. Channels without XMLTV data fall back to
- * player_api.php?action=get_simple_data_table, cached per stream.
+ * list (xmltv.php) straight from the provider, parses it as a stream directly
+ * into compact local per-channel files and caches it for 12 hours. Channels
+ * without XMLTV data fall back to player_api.php?action=get_simple_data_table.
  *
  * The request/response format is identical to epg.php of the maintenance
  * server: {"ok":true,"channels":{"<stream_id>":[{"s":..,"e":..,"t":..,"d":..,"c":..}]}}.
  */
 final class DirectEpg {
-    private static final long XMLTV_TTL_MS = 4L * 3600 * 1000;
+    private static final long XMLTV_TTL_MS = Catalog.REFRESH_MS;
     private static final long FAIL_BACKOFF_MS = 15L * 60 * 1000;
     private static final long SIMPLE_TTL_MS = 10L * 60 * 1000;
     private static final int MAX_PER_CHANNEL = 2000;
@@ -55,6 +59,8 @@ final class DirectEpg {
     private static final int MAX_TITLE_CHARS = 200;
     private static final int MAX_DESC_CHARS = 600;
     private static final int MAX_CAT_CHARS = 80;
+    private static final int META_FORMAT = 2;
+    private static final Object XML_LOCK = new Object();
     private static final Pattern XMLTV_TIME = Pattern.compile(
             "^(\\d{4})(\\d{2})(\\d{2})(\\d{2})(\\d{2})(\\d{2})?(?:\\s*([+-])(\\d{2})(\\d{2}))?$");
     private DirectEpg() { }
@@ -95,17 +101,9 @@ final class DirectEpg {
         File dir = epgDir(ctx);
         if (!dir.exists()) dir.mkdirs();
 
-        Map<String, String> epgIds;
-        try {
-            epgIds = loadStreamMap(ctx, api);
-        } catch (IOException io) {
-            if (io instanceof Api.ApiException && Api.isSessionError(((Api.ApiException) io).code)) throw io;
-            epgIds = new HashMap<>();
-        } catch (JSONException je) {
-            epgIds = new HashMap<>();
-        }
+        Map<String, String> epgIds = loadStreamMap(ctx, api);
 
-        boolean xmlOk = ensureXmltv(ctx, dir);
+        boolean xmlOk = ensureXmltv(ctx, dir, epgIds);
         Map<String, List<Item>> resolved = new HashMap<>();
         List<String> needSimple = new ArrayList<>();
         for (String id : ids) {
@@ -113,7 +111,7 @@ final class DirectEpg {
             if (xmlOk) {
                 String epgId = epgIds.get(id);
                 if (epgId != null && !epgId.isEmpty()) {
-                    xmlItems = readItems(new File(dir, "ch_" + md5(epgId) + ".json"));
+                    xmlItems = readItems(new File(dir, "ch_" + md5(epgId) + ".tsv"));
                 }
             }
             if (xmlItems != null) resolved.put(id, xmlItems);
@@ -148,10 +146,95 @@ final class DirectEpg {
         return new JSONObject().put("ok", true).put("channels", channelsOut);
     }
 
-    // ------------------------------------------------------------ cache files
+    // ------------------------------------------------------------ cache state / refresh
 
     private static File epgDir(Context ctx) {
         return new File(new File(ctx.getFilesDir(), "epg"), "xmltv");
+    }
+
+    static boolean isFresh(Context ctx) {
+        JSONObject meta = readJson(new File(epgDir(ctx), "meta.json"));
+        if (meta == null || meta.optInt("format", 0) != META_FORMAT) return false;
+        long fetched = meta.optLong("fetched_at", 0);
+        return fetched > 0 && "xmltv".equals(meta.optString("source", ""))
+                && (System.currentTimeMillis() - fetched * 1000L) < XMLTV_TTL_MS;
+    }
+
+    /** Time until the TV guide is due for a refresh (or until the next retry after a failure). */
+    static long millisUntilRefresh(Context ctx) {
+        File dir = epgDir(ctx);
+        long now = System.currentTimeMillis();
+        if (isFresh(ctx)) {
+            JSONObject meta = readJson(new File(dir, "meta.json"));
+            long fetched = meta == null ? 0 : meta.optLong("fetched_at", 0);
+            return Math.max(0L, fetched * 1000L + XMLTV_TTL_MS - now);
+        }
+        JSONObject fail = readJson(new File(dir, "fail.json"));
+        if (fail != null) {
+            long retry = fail.optLong("retry_at", 0) * 1000L;
+            if (retry > now) return retry - now;
+        }
+        return 0L;
+    }
+
+    private static boolean hasXmltv(File dir) {
+        JSONObject meta = readJson(new File(dir, "meta.json"));
+        return meta != null && meta.optInt("format", 0) == META_FORMAT
+                && meta.optLong("fetched_at", 0) > 0 && "xmltv".equals(meta.optString("source", ""));
+    }
+
+    /**
+     * Refreshes the XMLTV cache when it is stale (force=true always).
+     * Returns null when nothing had to be done, otherwise true/false for success.
+     * The old cache stays in place when the download or parsing fails.
+     */
+    static Boolean refreshIfNeeded(Context ctx, boolean force) {
+        File dir = epgDir(ctx);
+        if (!dir.exists()) dir.mkdirs();
+        long nowMs = System.currentTimeMillis();
+        if (!force) {
+            if (isFresh(ctx)) return null;
+            JSONObject fail = readJson(new File(dir, "fail.json"));
+            if (fail != null && fail.optLong("retry_at", 0) > nowMs / 1000L) return null;
+        }
+        Map<String, String> epgIds;
+        try {
+            epgIds = Catalog.epgMap(ctx);
+        } catch (Throwable t) {
+            epgIds = new HashMap<>();
+        }
+        synchronized (XML_LOCK) {
+            if (!force && isFresh(ctx)) return null;
+            if (refreshXmltv(ctx, dir, epgIds)) {
+                new File(dir, "fail.json").delete();
+                Api.clearEpgCache(ctx);
+                return Boolean.TRUE;
+            }
+            try {
+                writeJson(new File(dir, "fail.json"), new JSONObject().put("retry_at", nowMs / 1000L + FAIL_BACKOFF_MS / 1000L));
+            } catch (Exception ignored) { }
+            return Boolean.FALSE;
+        }
+    }
+
+    /** One XMLTV download at a time: guide and overview start in parallel on the first visit. */
+    private static boolean ensureXmltv(Context ctx, File dir, Map<String, String> epgIds) {
+        synchronized (XML_LOCK) {
+            if (isFresh(ctx)) return true;
+            boolean hasXml = hasXmltv(dir);
+            long nowSec = System.currentTimeMillis() / 1000L;
+            JSONObject fail = readJson(new File(dir, "fail.json"));
+            if (fail != null && fail.optLong("retry_at", 0) > nowSec) return hasXml;
+            if (refreshXmltv(ctx, dir, epgIds)) {
+                new File(dir, "fail.json").delete();
+                Api.clearEpgCache(ctx);
+                return true;
+            }
+            try {
+                writeJson(new File(dir, "fail.json"), new JSONObject().put("retry_at", nowSec + FAIL_BACKOFF_MS / 1000L));
+            } catch (Exception ignored) { }
+            return hasXml;
+        }
     }
 
     private static String md5(String s) {
@@ -167,12 +250,18 @@ final class DirectEpg {
 
     private static JSONObject readJson(File f) {
         if (f == null || !f.exists()) return null;
+        FileInputStream in = null;
         try {
-            FileInputStream in = new FileInputStream(f);
-            String s = new String(readAll(in), "UTF-8");
-            return new JSONObject(s);
+            in = new FileInputStream(f);
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return new JSONObject(new String(bos.toByteArray(), "UTF-8"));
         } catch (Exception e) {
             return null;
+        } finally {
+            if (in != null) try { in.close(); } catch (Exception ignored) { }
         }
     }
 
@@ -193,97 +282,162 @@ final class DirectEpg {
         } catch (Exception ignored) { }
     }
 
-    private static byte[] readAll(InputStream is) throws IOException {
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        int n;
-        while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
-        is.close();
-        return bos.toByteArray();
-    }
+    // ------------------------------------------------------------ local per-channel files (TSV)
 
+    /** Reads one locally stored channel file; null when the channel has no XMLTV data. */
     private static List<Item> readItems(File f) {
-        JSONObject o = readJson(f);
-        JSONArray arr = o == null ? null : o.optJSONArray("items");
-        return arr == null ? null : itemsFrom(arr);
-    }
-
-    private static List<Item> itemsFromCache(JSONObject cache) {
-        JSONArray arr = cache == null ? null : cache.optJSONArray("items");
-        return arr == null ? new ArrayList<>() : itemsFrom(arr);
-    }
-
-    private static List<Item> itemsFrom(JSONArray arr) {
+        if (f == null || !f.exists()) return null;
         List<Item> out = new ArrayList<>();
-        for (int i = 0; i < arr.length(); i++) {
-            JSONArray a = arr.optJSONArray(i);
-            if (a == null || a.length() < 3) continue;
-            long s = a.optLong(0, 0);
-            long e = a.optLong(1, 0);
-            if (s <= 0) continue;
-            if (e <= s) e = s + 60;
-            out.add(new Item(s, e, a.optString(2, ""), a.optString(3, ""), a.optString(4, "")));
+        BufferedReader br = null;
+        try {
+            br = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"));
+            String line;
+            while ((line = br.readLine()) != null) {
+                int t1 = line.indexOf('\t');
+                if (t1 <= 0) continue;
+                int t2 = line.indexOf('\t', t1 + 1);
+                if (t2 < 0) continue;
+                long s = parseLong(line.substring(0, t1));
+                long e = parseLong(line.substring(t1 + 1, t2));
+                if (s <= 0) continue;
+                if (e <= s) e = s + 60;
+                int t3 = line.indexOf('\t', t2 + 1);
+                String title;
+                String desc;
+                String cat;
+                if (t3 < 0) {
+                    title = line.substring(t2 + 1);
+                    desc = "";
+                    cat = "";
+                } else {
+                    title = line.substring(t2 + 1, t3);
+                    int t4 = line.indexOf('\t', t3 + 1);
+                    if (t4 < 0) {
+                        desc = line.substring(t3 + 1);
+                        cat = "";
+                    } else {
+                        desc = line.substring(t3 + 1, t4);
+                        cat = line.substring(t4 + 1);
+                    }
+                }
+                out.add(new Item(s, e, title, desc, cat));
+            }
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (br != null) try { br.close(); } catch (Exception ignored) { }
         }
         Collections.sort(out, (x, y) -> Long.compare(x.s, y.s));
         return out;
     }
 
-    private static JSONArray toJsonArray(List<Item> items) {
-        JSONArray arr = new JSONArray();
-        for (Item it : items) {
-            JSONArray a = new JSONArray();
-            a.put(it.s);
-            a.put(it.e);
-            a.put(it.t);
-            a.put(it.d);
-            a.put(it.c);
-            arr.put(a);
+    private static long parseLong(String s) {
+        try { return Long.parseLong(s.trim()); } catch (Exception e) { return -1; }
+    }
+
+    private static String clean(String s) {
+        if (s == null) return "";
+        if (s.indexOf('\t') < 0 && s.indexOf('\r') < 0 && s.indexOf('\n') < 0) return s;
+        return s.replace('\t', ' ').replace('\r', ' ').replace('\n', ' ');
+    }
+
+    /** Keeps at most one output file open; XMLTV is normally grouped by channel. */
+    private static final class ChannelWriter {
+        private final File dir;
+        private String curHash = "";
+        private OutputStream out;
+
+        ChannelWriter(File dir) { this.dir = dir; }
+
+        void write(String hash, Item it) throws IOException {
+            if (!hash.equals(curHash)) {
+                close();
+                curHash = hash;
+                out = new BufferedOutputStream(new FileOutputStream(new File(dir, "ch_" + hash + ".tsv.new"), true), 16384);
+            }
+            String line = it.s + "\t" + it.e + "\t" + it.t + "\t" + it.d + "\t" + it.c + "\n";
+            out.write(line.getBytes("UTF-8"));
         }
-        return arr;
+
+        void close() {
+            if (out != null) {
+                try { out.close(); } catch (Exception ignored) { }
+                out = null;
+            }
+            curHash = "";
+        }
+    }
+
+    private static final class CountingInputStream extends InputStream {
+        private final InputStream in;
+        private final long max;
+        private long count;
+
+        CountingInputStream(InputStream in, long max) {
+            this.in = in;
+            this.max = max;
+        }
+
+        @Override
+        public int read() throws IOException {
+            int b = in.read();
+            if (b >= 0) {
+                count++;
+                if (count > max) throw new IOException("XMLTV ist zu groß");
+            }
+            return b;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            int n = in.read(b, off, len);
+            if (n > 0) {
+                count += n;
+                if (count > max) throw new IOException("XMLTV ist zu groß");
+            }
+            return n;
+        }
+
+        @Override
+        public void close() throws IOException {
+            in.close();
+        }
     }
 
     // ------------------------------------------------------------ stream -> EPG channel map
 
-    /** Maps stream ids to epg_channel_id using the cached live list (or one live request). */
+    /** Maps stream ids to epg_channel_id using the local live list (or downloads the live list once). */
     private static Map<String, String> loadStreamMap(Context ctx, Api api) throws IOException, JSONException {
-        Map<String, String> map = new HashMap<>();
-        JSONObject cached = readJson(new File(new File(ctx.getFilesDir(), "cache"), "xt_live__all.json"));
-        JSONArray arr = cached == null ? null : Api.asArray(cached);
-        if (arr == null) {
-            JSONObject r = api.xtream("", "", "get_live_streams", null);
-            arr = Api.asArray(r);
+        Map<String, String> map;
+        try {
+            map = Catalog.epgMap(ctx);
+        } catch (Throwable t) {
+            map = new HashMap<>();
         }
-        if (arr == null) return map;
-        for (Models.Tile t : Models.parseLive(arr, "")) {
-            if (t.live != null && t.live.epgId != null && !t.live.epgId.isEmpty()) map.put(t.id, t.live.epgId);
+        if (map.isEmpty()) {
+            try {
+                Catalog.ensureType(ctx, api, Catalog.TYPE_LIVE);
+                map = Catalog.epgMap(ctx);
+            } catch (Api.ApiException ae) {
+                if (Api.isSessionError(ae.code)) throw ae;
+            } catch (IOException io) {
+                if (io instanceof Api.ApiException && Api.isSessionError(((Api.ApiException) io).code)) throw io;
+            } catch (JSONException ignored) { }
         }
         return map;
     }
 
-    // ------------------------------------------------------------ XMLTV
+    // ------------------------------------------------------------ XMLTV download / parse
 
-    /** One XMLTV download at a time: guide and overview start in parallel on the first visit. */
-    private static synchronized boolean ensureXmltv(Context ctx, File dir) {
-        JSONObject meta = readJson(new File(dir, "meta.json"));
-        long now = System.currentTimeMillis() / 1000L;
-        long fetched = meta == null ? 0 : meta.optLong("fetched_at", 0);
-        boolean hasXml = meta != null && fetched > 0 && "xmltv".equals(meta.optString("source", ""));
-        if (hasXml && (System.currentTimeMillis() - fetched * 1000L) < XMLTV_TTL_MS) return true;
-        JSONObject fail = readJson(new File(dir, "fail.json"));
-        if (fail != null && fail.optLong("retry_at", 0) > now) return hasXml;
-        if (refreshXmltv(ctx, dir)) {
-            new File(dir, "fail.json").delete();
-            return true;
-        }
-        try {
-            writeJson(new File(dir, "fail.json"), new JSONObject().put("retry_at", now + FAIL_BACKOFF_MS / 1000));
-        } catch (Exception ignored) { }
-        return hasXml;
+    private static String parseContentLength(String v) {
+        if (v == null) return null;
+        return v.trim();
     }
 
-    private static boolean refreshXmltv(Context ctx, File dir) {
+    private static boolean refreshXmltv(Context ctx, File dir, Map<String, String> streamMap) {
         Prefs prefs = new Prefs(ctx);
         HttpURLConnection c = null;
+        InputStream in = null;
         try {
             String url = prefs.getDirectHost() + "/xmltv.php?username=" + Api.enc(prefs.getDirectUser())
                     + "&password=" + Api.enc(prefs.getDirectPass());
@@ -295,48 +449,68 @@ final class DirectEpg {
             c.setRequestProperty("User-Agent", Config.APP_NAME + "/" + Config.VERSION_NAME);
             int code = c.getResponseCode();
             if (code < 200 || code >= 300) return false;
-            InputStream in = c.getInputStream();
+            String len = parseContentLength(c.getHeaderField("Content-Length"));
+            if (len != null && !len.isEmpty()) {
+                try {
+                    if (Long.parseLong(len) > Catalog.MAX_DOWNLOAD_BYTES) return false;
+                } catch (Exception ignored) { }
+            }
+            in = c.getInputStream();
             String enc = c.getContentEncoding();
             if (enc != null && enc.toLowerCase(Locale.US).contains("gzip")) in = new GZIPInputStream(in);
+            CountingInputStream counting = new CountingInputStream(in, Catalog.MAX_DOWNLOAD_BYTES);
             long nowSec = System.currentTimeMillis() / 1000L;
-            Map<String, List<Item>> channels = parseXmltv(in, nowSec - MIN_START_SKEW_S, nowSec + MAX_START_AHEAD_S);
-            try { in.close(); } catch (Throwable ignored) { }
-            if (channels.isEmpty()) return false;
-
-            Map<String, Boolean> keep = new HashMap<>();
-            for (Map.Entry<String, List<Item>> e : channels.entrySet()) {
-                String name = "ch_" + md5(e.getKey()) + ".json";
-                keep.put(name, true);
-                JSONObject o = new JSONObject();
-                o.put("items", toJsonArray(e.getValue()));
-                writeJson(new File(dir, name), o);
-            }
-            File[] old = dir.listFiles();
-            if (old != null) {
-                for (File f : old) {
-                    String n = f.getName();
-                    if (n.startsWith("ch_") && n.endsWith(".json") && !keep.containsKey(n)) f.delete();
+            Set<String> wanted = new HashSet<>();
+            if (streamMap != null) {
+                for (String epgId : streamMap.values()) {
+                    if (epgId != null && !epgId.isEmpty()) wanted.add(epgId);
                 }
             }
+            boolean ok = parseXmltvToFiles(counting, dir, wanted, nowSec - MIN_START_SKEW_S, nowSec + MAX_START_AHEAD_S);
+            try { counting.close(); } catch (Throwable ignored) { }
+            in = null;
+            if (!ok) return false;
+
             JSONObject meta = new JSONObject();
-            meta.put("fetched_at", System.currentTimeMillis() / 1000L);
+            meta.put("fetched_at", nowSec);
             meta.put("source", "xmltv");
+            meta.put("format", META_FORMAT);
             writeJson(new File(dir, "meta.json"), meta);
+
+            // Fallback listings (get_simple_data_table) are refreshed on the next request as well.
+            File[] olds = dir.listFiles();
+            if (olds != null) {
+                for (File f : olds) {
+                    String n = f.getName();
+                    if (n.startsWith("simple_") && n.endsWith(".json")) f.delete();
+                }
+            }
             return true;
         } catch (Throwable t) {
             return false;
         } finally {
+            if (in != null) try { in.close(); } catch (Throwable ignored) { }
             if (c != null) c.disconnect();
         }
     }
 
-    /** Streams the XMLTV document and returns the programmes per channel id (sorted). */
-    static Map<String, List<Item>> parseXmltv(InputStream in, long minStart) {
-        return parseXmltv(in, minStart, Long.MAX_VALUE);
-    }
-
-    static Map<String, List<Item>> parseXmltv(InputStream in, long minStart, long maxStart) {
-        Map<String, List<Item>> channels = new LinkedHashMap<>();
+    /**
+     * Streams the XMLTV document and writes only the wanted channels and the
+     * relevant time window to temporary per-channel files. Memory use stays
+     * small even for very large XMLTV lists. Files are swapped in only when
+     * at least one programme was parsed.
+     */
+    private static boolean parseXmltvToFiles(InputStream in, File dir, Set<String> wanted, long minStart, long maxStart) {
+        if (wanted == null || wanted.isEmpty()) return false;
+        File[] before = dir.listFiles();
+        if (before != null) {
+            for (File f : before) {
+                if (f.getName().endsWith(".new")) f.delete();
+            }
+        }
+        Map<String, Integer> counts = new HashMap<>();
+        Set<String> written = new HashSet<>();
+        ChannelWriter writer = new ChannelWriter(dir);
         try {
             XmlPullParser p = Xml.newPullParser();
             p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false);
@@ -347,6 +521,7 @@ final class DirectEpg {
                     String startRaw = attr(p, "start");
                     String stopRaw = attr(p, "stop");
                     String chan = attr(p, "channel").trim();
+                    boolean want = !chan.isEmpty() && wanted.contains(chan);
                     int depth = p.getDepth();
                     String title = "";
                     String desc = "";
@@ -364,43 +539,85 @@ final class DirectEpg {
                                 } catch (Exception ex) {
                                     val = "";
                                 }
-                                if (val == null) val = "";
-                                val = val.trim();
-                                if (!val.isEmpty()) {
-                                    if ("title".equals(name) && title.isEmpty()) title = limit(val, MAX_TITLE_CHARS);
-                                    else if ("desc".equals(name) && desc.isEmpty()) desc = limit(val, MAX_DESC_CHARS);
-                                    else if ("category".equals(name) && cat.isEmpty()) cat = limit(val, MAX_CAT_CHARS);
+                                if (want && val != null) {
+                                    val = val.trim();
+                                    if (!val.isEmpty()) {
+                                        if ("title".equals(name) && title.isEmpty()) title = limit(val, MAX_TITLE_CHARS);
+                                        else if ("desc".equals(name) && desc.isEmpty()) desc = limit(val, MAX_DESC_CHARS);
+                                        else if ("category".equals(name) && cat.isEmpty()) cat = limit(val, MAX_CAT_CHARS);
+                                    }
                                 }
                             }
                         }
                     }
-                    if (!chan.isEmpty() && !startRaw.isEmpty()) {
+                    if (want && !startRaw.isEmpty()) {
                         long s = parseXmltvTime(startRaw);
                         if (s > 0) {
                             long e = stopRaw.isEmpty() ? -1 : parseXmltvTime(stopRaw);
                             if (e <= s) e = s + 60;
                             if (s >= minStart && s <= maxStart) {
-                                if (title.isEmpty()) title = "Ohne Titel";
-                                List<Item> list = channels.get(chan);
-                                if (list == null) {
-                                    list = new ArrayList<>();
-                                    channels.put(chan, list);
+                                Integer old = counts.get(chan);
+                                int n = old == null ? 0 : old;
+                                if (n < MAX_PER_CHANNEL) {
+                                    if (title.isEmpty()) title = "Ohne Titel";
+                                    Item it = new Item(s, e, clean(title), clean(desc), clean(cat));
+                                    String hash = md5(chan);
+                                    writer.write(hash, it);
+                                    written.add(hash);
+                                    counts.put(chan, n + 1);
                                 }
-                                if (list.size() < MAX_PER_CHANNEL) list.add(new Item(s, e, title, desc, cat));
                             }
                         }
                     }
-                    // event is now the END_TAG of the programme (or END_DOCUMENT handled by the loop condition)
                 }
                 event = p.next();
             }
         } catch (Throwable ignored) {
-            // return what was parsed so far
+            // Keep what was parsed so far; if nothing was parsed the old cache stays.
+        } finally {
+            writer.close();
         }
-        for (List<Item> list : channels.values()) {
-            Collections.sort(list, (x, y) -> Long.compare(x.s, y.s));
+        if (written.isEmpty()) {
+            File[] after = dir.listFiles();
+            if (after != null) {
+                for (File f : after) {
+                    if (f.getName().endsWith(".new")) f.delete();
+                }
+            }
+            return false;
         }
-        return channels;
+        // Swap the new channel files into place and drop old/removed channels.
+        for (String hash : written) {
+            File src = new File(dir, "ch_" + hash + ".tsv.new");
+            File dst = new File(dir, "ch_" + hash + ".tsv");
+            if (dst.exists()) dst.delete();
+            if (!src.renameTo(dst)) {
+                try {
+                    FileInputStream fis = new FileInputStream(src);
+                    FileOutputStream fos = new FileOutputStream(dst);
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
+                    fis.close();
+                    fos.close();
+                    src.delete();
+                } catch (Exception ignored) { }
+            }
+        }
+        File[] after = dir.listFiles();
+        if (after != null) {
+            for (File f : after) {
+                String n = f.getName();
+                if (n.endsWith(".new")) {
+                    f.delete();
+                } else if (n.startsWith("ch_") && (n.endsWith(".tsv") || n.endsWith(".json"))) {
+                    int dot = n.lastIndexOf('.');
+                    String hash = dot > 3 ? n.substring(3, dot) : "";
+                    if (!written.contains(hash)) f.delete();
+                }
+            }
+        }
+        return true;
     }
 
     private static String limit(String s, int max) {
@@ -491,6 +708,40 @@ final class DirectEpg {
         } catch (Exception e) {
             return cache != null ? itemsFromCache(cache) : Collections.emptyList();
         }
+    }
+
+    private static List<Item> itemsFromCache(JSONObject cache) {
+        JSONArray arr = cache == null ? null : cache.optJSONArray("items");
+        return arr == null ? new ArrayList<>() : itemsFrom(arr);
+    }
+
+    private static List<Item> itemsFrom(JSONArray arr) {
+        List<Item> out = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONArray a = arr.optJSONArray(i);
+            if (a == null || a.length() < 3) continue;
+            long s = a.optLong(0, 0);
+            long e = a.optLong(1, 0);
+            if (s <= 0) continue;
+            if (e <= s) e = s + 60;
+            out.add(new Item(s, e, a.optString(2, ""), a.optString(3, ""), a.optString(4, "")));
+        }
+        Collections.sort(out, (x, y) -> Long.compare(x.s, y.s));
+        return out;
+    }
+
+    private static JSONArray toJsonArray(List<Item> items) {
+        JSONArray arr = new JSONArray();
+        for (Item it : items) {
+            JSONArray a = new JSONArray();
+            a.put(it.s);
+            a.put(it.e);
+            a.put(it.t);
+            a.put(it.d);
+            a.put(it.c);
+            arr.put(a);
+        }
+        return arr;
     }
 
     private static List<Item> parseSimple(JSONObject r) {

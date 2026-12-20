@@ -389,12 +389,8 @@ public class PlayerActivity extends Activity {
                 list = favoritesForPlayback(hidden);
             } else {
                 try {
-                    Map<String, String> params = new HashMap<>();
                     boolean all = CAT_ALL.equals(wantedCat);
-                    String cacheKey = all ? "live__all" : "live_" + wantedCat;
-                    if (!all) params.put("category_id", wantedCat);
-                    JSONObject r = api.xtreamCached(prefs.getServer(), prefs.getToken(), "get_live_streams", params, cacheKey);
-                    List<Models.Tile> parsed = Models.parseLive(Api.asArray(r), all ? "" : wantedCat);
+                    List<Models.Tile> parsed = Catalog.loadLiveTiles(PlayerActivity.this, all ? null : wantedCat);
                     list = new ArrayList<>();
                     for (Models.Tile t : parsed) {
                         if (t.live != null && !hiddenForPlayback(hidden, t.live.catId)) list.add(t.live);
@@ -454,13 +450,12 @@ public class PlayerActivity extends Activity {
 
     /** Favourites saved by older versions have no archive days: look them up once in the live list. */
     private void fillArchiveDays(ArrayList<Models.LiveChannel> favs) {
-        Map<String, Integer> archive = new HashMap<>();
+        Map<String, Integer> archive;
         try {
-            JSONObject r = api.xtreamCached(prefs.getServer(), prefs.getToken(), "get_live_streams", new HashMap<>(), "live__all");
-            for (Models.Tile t : Models.parseLive(Api.asArray(r), "")) {
-                if (t.live != null) archive.put(t.id, t.live.archiveDays);
-            }
-        } catch (Exception ignored) { }
+            archive = Catalog.liveArchiveDays(PlayerActivity.this);
+        } catch (Exception ignored) {
+            archive = new HashMap<>();
+        }
         for (Models.LiveChannel ch : favs) {
             if (ch.archiveDays < 0) {
                 Integer days = archive.get(ch.id);
@@ -907,6 +902,15 @@ public class PlayerActivity extends Activity {
 
     private String loadEpgText(String streamId) {
         try {
+            if (prefs.isDirect()) {
+                long nowSec = System.currentTimeMillis() / 1000L;
+                JSONObject r = DirectEpg.window(PlayerActivity.this, api,
+                        nowSec - 6L * 3600L, nowSec + 36L * 3600L, streamId);
+                JSONObject chs = r.optJSONObject("channels");
+                JSONArray arr = chs == null ? null : chs.optJSONArray(streamId);
+                String local = nowNextText(arr, nowSec);
+                if (!local.isEmpty()) return local;
+            }
             Map<String, String> params = new HashMap<>();
             params.put("stream_id", streamId);
             params.put("limit", "2");
@@ -929,6 +933,40 @@ public class PlayerActivity extends Activity {
         } catch (Exception e) {
             return "";
         }
+    }
+
+    /** Formats current and next programme from the local Xtream/XMLTV window. */
+    private static String nowNextText(JSONArray arr, long nowSec) {
+        if (arr == null || arr.length() == 0) return "";
+        long curStart = Long.MIN_VALUE;
+        String curTitle = "";
+        long nextStart = Long.MAX_VALUE;
+        String nextTitle = "";
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            long s = o.optLong("s", 0);
+            long e = o.optLong("e", 0);
+            String t = o.optString("t", "");
+            if (t.isEmpty()) continue;
+            if (s <= nowSec && (e <= 0 || nowSec < e)) {
+                if (s > curStart) {
+                    curStart = s;
+                    curTitle = t;
+                }
+            } else if (s > nowSec && s < nextStart) {
+                nextStart = s;
+                nextTitle = t;
+            }
+        }
+        if (!curTitle.isEmpty() && !nextTitle.isEmpty() && nextStart < curStart) nextTitle = "";
+        StringBuilder sb = new StringBuilder();
+        if (!curTitle.isEmpty()) sb.append("Jetzt: ").append(curTitle);
+        if (!nextTitle.isEmpty()) {
+            if (sb.length() > 0) sb.append("   ·   ");
+            sb.append("Danach: ").append(nextTitle);
+        }
+        return sb.toString();
     }
 
     // ------------------------------------------------------------- OSD/keys

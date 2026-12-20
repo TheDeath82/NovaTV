@@ -41,10 +41,6 @@ public class Api {
         }
     }
 
-    private interface Fetcher {
-        JSONObject fetch() throws IOException, JSONException;
-    }
-
     private final Context ctx;
     private final Prefs prefs;
 
@@ -94,6 +90,23 @@ public class Api {
             File base = ctx.getApplicationContext().getFilesDir();
             deleteTree(new File(base, "cache"));
             deleteTree(new File(base, "epg"));
+            new File(base, "catalog.db").delete();
+            new File(base, "catalog.db-journal").delete();
+            new File(base, "catalog.db-wal").delete();
+            new File(base, "catalog.db-shm").delete();
+        } catch (Throwable ignored) { }
+    }
+
+    /** Removes only the locally cached EPG windows; lists stay untouched. */
+    public static void clearEpgCache(Context ctx) {
+        try {
+            File dir = new File(ctx.getApplicationContext().getFilesDir(), "cache");
+            File[] files = dir.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    if (f.isFile() && f.getName().startsWith("epg_")) f.delete();
+                }
+            }
         } catch (Throwable ignored) { }
     }
 
@@ -182,7 +195,12 @@ public class Api {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         byte[] buf = new byte[8192];
         int n;
-        while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+        long total = 0;
+        while ((n = is.read(buf)) > 0) {
+            total += n;
+            if (total > Catalog.MAX_DOWNLOAD_BYTES) throw new IOException("Antwort ist zu groß");
+            bos.write(buf, 0, n);
+        }
         is.close();
         return new String(bos.toByteArray(), "UTF-8");
     }
@@ -221,20 +239,34 @@ public class Api {
         return o;
     }
 
-    /** One player_api.php call with the stored direct credentials. Empty action = account info. */
-    JSONObject directCall(String action, Map<String, String> params, int readTimeoutMs) throws IOException, JSONException {
-        String host = prefs.getDirectHost();
-        if (host.isEmpty()) throw new ApiException("unauthorized", "Kein IPTV-Zugang gespeichert.");
-        StringBuilder sb = new StringBuilder(host).append("/player_api.php?username=").append(enc(prefs.getDirectUser()))
-                .append("&password=").append(enc(prefs.getDirectPass()));
-        if (action != null && !action.isEmpty()) sb.append("&action=").append(enc(action));
+    /** Xtream API URL for one action (provider direct or own server), with URL-encoded parameters. */
+    public String xtreamUrl(String action, Map<String, String> params) {
+        StringBuilder sb;
+        if (prefs.isDirect()) {
+            String host = prefs.getDirectHost();
+            if (host.isEmpty()) return "";
+            sb = new StringBuilder(host).append("/player_api.php?username=").append(enc(prefs.getDirectUser()))
+                    .append("&password=").append(enc(prefs.getDirectPass()));
+            if (action != null && !action.isEmpty()) sb.append("&action=").append(enc(action));
+        } else {
+            sb = new StringBuilder(prefs.getServer()).append("/xtream.php?token=").append(enc(prefs.getToken()))
+                    .append("&action=").append(enc(action));
+        }
         if (params != null) {
             for (Map.Entry<String, String> e : params.entrySet()) {
                 if (e.getValue() == null) continue;
                 sb.append('&').append(enc(e.getKey())).append('=').append(enc(e.getValue()));
             }
         }
-        JSONObject o = request(sb.toString(), null, readTimeoutMs);
+        return sb.toString();
+    }
+
+    /** One player_api.php call with the stored direct credentials. Empty action = account info. */
+    JSONObject directCall(String action, Map<String, String> params, int readTimeoutMs) throws IOException, JSONException {
+        String host = prefs.getDirectHost();
+        if (host.isEmpty()) throw new ApiException("unauthorized", "Kein IPTV-Zugang gespeichert.");
+        String url = xtreamUrl(action, params);
+        JSONObject o = request(url, null, readTimeoutMs);
         ApiException err = directUserError(o.optJSONObject("user_info"));
         if (err != null) throw err;
         if (o.has("error") && o.length() == 1) {
@@ -303,16 +335,6 @@ public class Api {
         return o;
     }
 
-    /**
-     * Xtream request with offline cache. Successful answers are stored in the app's
-     * files directory. If the network or the provider fails, the last answer is used.
-     * Session errors (blocked, expired, unauthorised) are never hidden by the cache.
-     */
-    public JSONObject xtreamCached(String base, String token, String action, Map<String, String> params, String cacheKey)
-            throws IOException, JSONException {
-        return cached(cacheFile("xt_" + cacheKey), () -> xtream(base, token, action, params));
-    }
-
     /** EPG window request: programmes for the given stream ids between from and to (unix seconds). */
     public JSONObject epgWindow(String base, String token, long from, long to, String channelsCsv) throws IOException, JSONException {
         if (prefs.isDirect()) return DirectEpg.window(ctx, this, from, to, channelsCsv);
@@ -325,37 +347,51 @@ public class Api {
         return o;
     }
 
-    /** EPG request with offline cache (per channel/day). */
+    private static final long EPG_CACHE_TTL_MS = Catalog.REFRESH_MS;
+
+    /**
+     * EPG request with a local cache (per channel/day). Fresh local data is
+     * used directly without a network request; after 12 hours (or after a
+     * manual refresh cleared the files) it is fetched again. On network errors
+     * the last local data is used.
+     */
     public JSONObject epgCached(String base, String token, long from, long to, String channelsCsv, String cacheKey)
             throws IOException, JSONException {
-        return cached(cacheFile("epg_" + cacheKey), () -> epgWindow(base, token, from, to, channelsCsv));
-    }
-
-    private JSONObject cached(File f, Fetcher fetcher) throws IOException, JSONException {
+        final File f = cacheFile("epg_" + cacheKey);
+        JSONObject cached = readCache(f);
+        if (cached != null && System.currentTimeMillis() - f.lastModified() < EPG_CACHE_TTL_MS) return cached;
         try {
-            JSONObject o = fetcher.fetch();
-            try {
-                File dir = f.getParentFile();
-                if (dir != null) dir.mkdirs();
-                FileOutputStream fos = new FileOutputStream(f);
-                fos.write(o.toString().getBytes("UTF-8"));
-                fos.close();
-            } catch (Exception ignored) { }
+            JSONObject o = epgWindow(base, token, from, to, channelsCsv);
+            writeCache(f, o);
             return o;
         } catch (ApiException ae) {
             if (isSessionError(ae.code)) throw ae;
-            JSONObject cached = readCache(f);
             if (cached != null) return cached;
             throw ae;
         } catch (IOException io) {
-            JSONObject cached = readCache(f);
             if (cached != null) return cached;
             throw io;
         } catch (JSONException je) {
-            JSONObject cached = readCache(f);
             if (cached != null) return cached;
             throw je;
         }
+    }
+
+    private void writeCache(File f, JSONObject o) {
+        try {
+            File dir = f.getParentFile();
+            if (dir != null) dir.mkdirs();
+            File tmp = new File(f.getAbsolutePath() + ".tmp");
+            FileOutputStream fos = new FileOutputStream(tmp);
+            fos.write(o.toString().getBytes("UTF-8"));
+            fos.close();
+            if (!tmp.renameTo(f)) {
+                FileOutputStream direct = new FileOutputStream(f);
+                direct.write(o.toString().getBytes("UTF-8"));
+                direct.close();
+                tmp.delete();
+            }
+        } catch (Exception ignored) { }
     }
 
     public static boolean isSessionError(String code) {

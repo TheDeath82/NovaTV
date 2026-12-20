@@ -35,6 +35,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -74,6 +75,8 @@ public class MainActivity extends Activity {
     private static final int REQ_EXPORT = 9101;
     private static final int REQ_IMPORT = 9102;
     private static final int MAX_BACKUP_BYTES = 4 * 1024 * 1024;
+    /** Automatic reload of the local lists and EPG every 12 hours; retry after a failure after 15 minutes. */
+    private static final long AUTO_RETRY_MS = 15L * 60L * 1000L;
 
     private static final int TAB_LIVE = 0;
     private static final int TAB_VOD = 1;
@@ -85,7 +88,6 @@ public class MainActivity extends Activity {
     private static final String[] TAB_PREFIX = {"live", "vod", "series"};
     private static final String[] TAB_KIND = {"live", "movie", "series"};
     private static final String[] TAB_CATEGORY_ACTION = {"get_live_categories", "get_vod_categories", "get_series_categories"};
-    private static final String[] TAB_LIST_ACTION = {"get_live_streams", "get_vod_streams", "get_series"};
 
     private Prefs prefs;
     private Api api;
@@ -152,6 +154,8 @@ public class MainActivity extends Activity {
     private Button btnAccReminders;
     private Button btnAccExport;
     private Button btnAccImport;
+    private Button btnAccCatalog;
+    private TextView tvAccCatalogInfo;
 
     private final ArrayList<Models.Category> cats = new ArrayList<>();
     private final ArrayList<Models.Tile> tiles = new ArrayList<>();
@@ -171,9 +175,6 @@ public class MainActivity extends Activity {
     private boolean suppressSearch = false;
     private String searchQuery = "";
     private int searchGen = 0;
-    private ArrayList<Models.Tile> liveAll = null;
-    private ArrayList<Models.Tile> vodAll = null;
-    private ArrayList<Models.Tile> seriesAll = null;
     private final Runnable searchTask = new Runnable() {
         @Override
         public void run() {
@@ -191,6 +192,18 @@ public class MainActivity extends Activity {
     private boolean updateBusy = false;
     private boolean initialFocusDone = false;
     private String pendingExport = null;
+
+    // local catalog refresh
+    private boolean catalogRefreshing = false;
+    private long lastAutoRefreshTry = 0;
+    private final Runnable autoRefreshTask = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed) return;
+            maybeAutoRefresh();
+            scheduleAutoRefresh();
+        }
+    };
 
     // live channel list: EPG for the visible channels
     private int liveEpgGen = 0;
@@ -295,6 +308,8 @@ public class MainActivity extends Activity {
         btnAccReminders = findViewById(R.id.btnAccReminders);
         btnAccExport = findViewById(R.id.btnAccExport);
         btnAccImport = findViewById(R.id.btnAccImport);
+        btnAccCatalog = findViewById(R.id.btnAccCatalog);
+        tvAccCatalogInfo = findViewById(R.id.tvAccCatalogInfo);
 
         catAdapter = new CategoryAdapter();
         tileAdapter = new TileAdapter();
@@ -364,6 +379,7 @@ public class MainActivity extends Activity {
         btnAccReminders.setOnClickListener(v -> openRemindersDialog());
         btnAccExport.setOnClickListener(v -> exportData());
         btnAccImport.setOnClickListener(v -> confirmImportDialog());
+        btnAccCatalog.setOnClickListener(v -> startCatalogRefresh(true));
         btnAccLock.setOnClickListener(v -> {
             unlocked = false;
             resetGuide();
@@ -545,6 +561,7 @@ public class MainActivity extends Activity {
         ready = true;
         switchTab(startTab);
         refreshPing(false);
+        scheduleAutoRefresh();
         ui.postDelayed(() -> {
             if (!destroyed) checkForUpdate(false);
         }, 1500);
@@ -723,21 +740,27 @@ public class MainActivity extends Activity {
     private void loadCategories(final int t) {
         final int req = gen;
         showLoading(true);
-        String action = TAB_CATEGORY_ACTION[t];
         exec.execute(() -> {
             try {
-                JSONObject r = api.xtreamCached(prefs.getServer(), prefs.getToken(), action, null, "cats_" + t);
-                final List<Models.Category> parsed = Models.parseCategories(Api.asArray(r));
+                List<Models.Category> parsed = Catalog.loadCategories(MainActivity.this, t);
+                if (!Catalog.hasType(MainActivity.this, t)) {
+                    // First use of this type on this device: download its list once.
+                    Catalog.refreshType(MainActivity.this, api, t);
+                    parsed = Catalog.loadCategories(MainActivity.this, t);
+                }
+                final List<Models.Category> fparsed = parsed;
                 ui.post(() -> {
                     if (destroyed || tab != t || req != gen) return;
-                    if (parsed.isEmpty()) {
+                    if (fparsed.isEmpty()) {
                         cats.clear();
                         catAdapter.notifyDataSetChanged();
                         showState("Keine Kategorien gefunden.");
+                        scheduleAutoRefresh();
                         return;
                     }
-                    catsMem.put(t, new ArrayList<>(parsed));
-                    showCategories(t, parsed);
+                    catsMem.put(t, new ArrayList<>(fparsed));
+                    showCategories(t, fparsed);
+                    scheduleAutoRefresh();
                 });
             } catch (final Exception e) {
                 ui.post(() -> {
@@ -865,21 +888,9 @@ public class MainActivity extends Activity {
         }
 
         showLoading(true);
-        String action = TAB_LIST_ACTION[t];
-        Map<String, String> params = new HashMap<>();
-        params.put("category_id", c.id);
-        final String cacheKey = TAB_PREFIX[t] + "_" + c.id;
         exec.execute(() -> {
             try {
-                JSONObject r = api.xtreamCached(prefs.getServer(), prefs.getToken(), action, params, cacheKey);
-                final org.json.JSONArray arr = Api.asArray(r);
-                final List<Models.Tile> parsed = t == TAB_LIVE ? Models.parseLive(arr, c.id)
-                        : (t == TAB_VOD ? Models.parseVod(arr, c.id) : Models.parseSeries(arr, c.id));
-                // Some providers omit category_id in stream lists: fall back to the category being loaded.
-                for (Models.Tile tile : parsed) {
-                    if (tile.cat == null || tile.cat.isEmpty()) tile.cat = c.id;
-                    if (tile.live != null && (tile.live.catId == null || tile.live.catId.isEmpty())) tile.live.catId = c.id;
-                }
+                final List<Models.Tile> parsed = Catalog.loadItems(MainActivity.this, t, c.id);
                 ui.post(() -> {
                     if (destroyed || req != gen) return;
                     if (parsed.isEmpty()) showState("Keine Einträge in dieser Kategorie.");
@@ -888,7 +899,7 @@ public class MainActivity extends Activity {
             } catch (final Exception e) {
                 ui.post(() -> {
                     if (destroyed || req != gen) return;
-                    if (handleSessionError(e)) return;
+                    loading.setVisibility(View.GONE);
                     showState(errorText(e));
                 });
             }
@@ -1235,24 +1246,23 @@ public class MainActivity extends Activity {
         stateBox.setVisibility(View.GONE);
         grid.setVisibility(View.INVISIBLE);
         guidePane.setVisibility(View.GONE);
-        final String base = prefs.getServer();
-        final String token = prefs.getToken();
+        final String[] tokens = q.toLowerCase(Locale.GERMANY).split("\\s+");
+        final boolean locked = vodSeriesLocked();
+        final boolean hide = hiddenLocked();
+        final ArrayList<String> hiddenSnapshot = new ArrayList<>(hiddenCats);
         exec.execute(() -> {
+            final ArrayList<Models.Tile> out = new ArrayList<>();
+            final Exception[] firstError = new Exception[1];
             try {
-                if (liveAll == null) {
-                    JSONObject r = api.xtreamCached(base, token, "get_live_streams", new HashMap<>(), "live__all");
-                    liveAll = new ArrayList<>(Models.parseLive(Api.asArray(r), ""));
+                ensureTypeForSearch(Catalog.TYPE_LIVE, firstError);
+                out.addAll(Catalog.search(MainActivity.this, Catalog.TYPE_LIVE, tokens, 30, hiddenSnapshot, hide));
+                if (!locked) {
+                    ensureTypeForSearch(Catalog.TYPE_VOD, firstError);
+                    out.addAll(Catalog.search(MainActivity.this, Catalog.TYPE_VOD, tokens, 40, hiddenSnapshot, hide));
+                    ensureTypeForSearch(Catalog.TYPE_SERIES, firstError);
+                    out.addAll(Catalog.search(MainActivity.this, Catalog.TYPE_SERIES, tokens, 30, hiddenSnapshot, hide));
                 }
-                if (!vodSeriesLocked()) {
-                    if (vodAll == null) {
-                        JSONObject r = api.xtreamCached(base, token, "get_vod_streams", new HashMap<>(), "vod__all");
-                        vodAll = new ArrayList<>(Models.parseVod(Api.asArray(r), ""));
-                    }
-                    if (seriesAll == null) {
-                        JSONObject r = api.xtreamCached(base, token, "get_series", new HashMap<>(), "series__all");
-                        seriesAll = new ArrayList<>(Models.parseSeries(Api.asArray(r), ""));
-                    }
-                }
+                if (out.isEmpty() && firstError[0] != null) throw firstError[0];
             } catch (final Exception e) {
                 ui.post(() -> {
                     if (destroyed || req != searchGen || !searchMode) return;
@@ -1262,17 +1272,11 @@ public class MainActivity extends Activity {
                 });
                 return;
             }
-            final String[] tokens = q.toLowerCase(Locale.GERMANY).split("\\s+");
-            final ArrayList<Models.Tile> out = new ArrayList<>();
-            addMatches(out, liveAll, tokens, 30, "live");
-            if (!vodSeriesLocked()) {
-                addMatches(out, vodAll, tokens, 40, "vod");
-                addMatches(out, seriesAll, tokens, 30, "series");
-            }
+            final ArrayList<Models.Tile> fout = out;
             ui.post(() -> {
                 if (destroyed || req != searchGen || !searchMode) return;
                 loading.setVisibility(View.GONE);
-                if (out.isEmpty()) {
+                if (fout.isEmpty()) {
                     showState("Keine Treffer für „" + q + "“.", false);
                     return;
                 }
@@ -1281,12 +1285,27 @@ public class MainActivity extends Activity {
                 liveList.setVisibility(View.GONE);
                 grid.setVisibility(View.VISIBLE);
                 tiles.clear();
-                tiles.addAll(out);
+                tiles.addAll(fout);
                 notifyTileAdapters();
                 updateColumns();
                 grid.post(() -> grid.setSelection(0));
             });
         });
+    }
+
+    /** Downloads a missing list for the search, but keeps searching local data when it fails. */
+    private void ensureTypeForSearch(int type, Exception[] firstError) throws IOException, JSONException {
+        try {
+            Catalog.ensureType(this, api, type);
+        } catch (Api.ApiException ae) {
+            if (Api.isSessionError(ae.code)) throw ae;
+            if (firstError[0] == null) firstError[0] = ae;
+        } catch (IOException io) {
+            if (io instanceof Api.ApiException && Api.isSessionError(((Api.ApiException) io).code)) throw io;
+            if (firstError[0] == null) firstError[0] = io;
+        } catch (JSONException je) {
+            if (firstError[0] == null) firstError[0] = je;
+        }
     }
 
     /** Searches today's programme titles of all guide channels and shows the hits as tiles. */
@@ -1310,8 +1329,8 @@ public class MainActivity extends Activity {
             try {
                 List<Models.Tile> chans = chansCopy;
                 if (chans.isEmpty()) {
-                    JSONObject lr = api.xtreamCached(base, token, "get_live_streams", new HashMap<>(), "live__all");
-                    chans = Models.parseLive(Api.asArray(lr), "");
+                    Catalog.ensureType(MainActivity.this, api, Catalog.TYPE_LIVE);
+                    chans = Catalog.loadLiveTiles(MainActivity.this, null);
                 }
                 if (chans.size() > 200) chans = new ArrayList<>(chans.subList(0, 200));
                 final ArrayList<GuideHit> hits = new ArrayList<>();
@@ -1383,24 +1402,6 @@ public class MainActivity extends Activity {
                 });
             }
         });
-    }
-
-    private void addMatches(List<Models.Tile> out, List<Models.Tile> src, String[] tokens, int limit, String prefix) {
-        if (src == null) return;
-        int added = 0;
-        for (Models.Tile t : src) {
-            if (isHidden(prefix, t.cat)) continue;
-            String n = t.name == null ? "" : t.name.toLowerCase(Locale.GERMANY);
-            boolean ok = true;
-            for (String tok : tokens) {
-                if (!n.contains(tok)) { ok = false; break; }
-            }
-            if (ok) {
-                out.add(t);
-                added++;
-                if (added >= limit) break;
-            }
-        }
     }
 
     // ---------------------------------------------------------------- TV guide
@@ -1475,23 +1476,26 @@ public class MainActivity extends Activity {
 
     private void loadGuideChannels() {
         final int req = gen;
-        final String base = prefs.getServer();
-        final String token = prefs.getToken();
         exec.execute(() -> {
             try {
-                JSONObject r = api.xtreamCached(base, token, "get_live_streams", new HashMap<>(), "live__all");
-                final List<Models.Tile> parsed = Models.parseLive(Api.asArray(r), "");
+                List<Models.Tile> parsed = Catalog.loadLiveTiles(MainActivity.this, null);
+                if (!Catalog.hasType(MainActivity.this, Catalog.TYPE_LIVE)) {
+                    Catalog.refreshType(MainActivity.this, api, Catalog.TYPE_LIVE);
+                    parsed = Catalog.loadLiveTiles(MainActivity.this, null);
+                }
+                final List<Models.Tile> fparsed = parsed;
                 ui.post(() -> {
                     if (destroyed) return;
-                    for (int i = parsed.size() - 1; i >= 0; i--) {
-                        if (isHidden("live", parsed.get(i).cat)) parsed.remove(i);
+                    for (int i = fparsed.size() - 1; i >= 0; i--) {
+                        if (isHidden("live", fparsed.get(i).cat)) fparsed.remove(i);
                     }
-                    if (parsed.isEmpty()) {
+                    if (fparsed.isEmpty()) {
                         if (tab == TAB_GUIDE && req == gen) showState("Keine Sender gefunden.", true);
                         return;
                     }
                     guideChannels.clear();
-                    guideChannels.addAll(parsed);
+                    guideChannels.addAll(fparsed);
+                    scheduleAutoRefresh();
                     String want = prefs.getGuideChannel();
                     guideSelected = 0;
                     if (!want.isEmpty()) {
@@ -1932,7 +1936,104 @@ public class MainActivity extends Activity {
         btnAccUpdateUrl.setVisibility(direct ? View.VISIBLE : View.GONE);
         updateComfortLabels();
         applyAccountLabels();
+        updateCatalogLabel();
         refreshPing(false);
+    }
+
+    private void updateCatalogLabel() {
+        if (tvAccCatalogInfo == null || destroyed) return;
+        long at = Catalog.lastUpdated(this);
+        String text;
+        if (at <= 0) {
+            text = "Noch keine lokalen Daten. Die Listen werden beim Öffnen geladen.";
+        } else {
+            text = "Lokal gespeichert: "
+                    + new SimpleDateFormat("dd.MM.yyyy, HH:mm", Locale.GERMANY).format(new Date(at)) + " Uhr";
+        }
+        text += "\nAutomatische Aktualisierung alle 12 Stunden.";
+        if (catalogRefreshing) text += "\nAktualisierung läuft …";
+        tvAccCatalogInfo.setText(text);
+        if (btnAccCatalog != null) {
+            btnAccCatalog.setText(catalogRefreshing ? "Aktualisierung läuft …" : "Liste & TV-Guide aktualisieren");
+        }
+    }
+
+    // ---------------------------------------------------------------- local catalog refresh
+
+    private void scheduleAutoRefresh() {
+        if (destroyed || !ready) return;
+        ui.removeCallbacks(autoRefreshTask);
+        long delay;
+        if (!Catalog.hasAnyData(this)) {
+            delay = 5L * 60L * 1000L;
+        } else if (Catalog.needsRefresh(this)) {
+            long sinceTry = System.currentTimeMillis() - lastAutoRefreshTry;
+            if (lastAutoRefreshTry > 0 && sinceTry < AUTO_RETRY_MS) delay = AUTO_RETRY_MS - sinceTry;
+            else delay = 1500L;
+        } else {
+            delay = Catalog.millisUntilRefresh(this);
+            if (delay < 15000L) delay = 15000L;
+            if (delay > AUTO_RETRY_MS) delay = AUTO_RETRY_MS;
+        }
+        ui.postDelayed(autoRefreshTask, delay);
+    }
+
+    private void maybeAutoRefresh() {
+        if (destroyed || catalogRefreshing || prefs == null || !prefs.isLoggedIn()) return;
+        if (!Catalog.hasAnyData(this) || !Catalog.needsRefresh(this)) return;
+        long now = System.currentTimeMillis();
+        if (lastAutoRefreshTry > 0 && now - lastAutoRefreshTry < AUTO_RETRY_MS) return;
+        startCatalogRefresh(false);
+    }
+
+    private void startCatalogRefresh(final boolean manual) {
+        if (catalogRefreshing) {
+            if (manual) Toast.makeText(this, "Aktualisierung läuft bereits …", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (prefs == null || !prefs.isLoggedIn()) return;
+        if (!manual && !Catalog.hasAnyData(this)) return;
+        catalogRefreshing = true;
+        lastAutoRefreshTry = System.currentTimeMillis();
+        updateCatalogLabel();
+        if (manual) Toast.makeText(this, "Liste und TV-Guide werden aktualisiert …", Toast.LENGTH_SHORT).show();
+        exec.execute(() -> {
+            final Catalog.RefreshResult res = Catalog.refreshAll(MainActivity.this, api, manual);
+            ui.post(() -> {
+                if (destroyed) return;
+                catalogRefreshing = false;
+                if (res.sessionError != null) {
+                    sessionLost(res.sessionError.getMessage());
+                    return;
+                }
+                if (res.listsChanged || res.epgChanged) {
+                    clearCatalogMemory();
+                    if (!searchMode) {
+                        if (tab == TAB_GUIDE) {
+                            enterGuide();
+                        } else if (tab <= TAB_SERIES) {
+                            switchTab(tab);
+                        }
+                    }
+                }
+                updateCatalogLabel();
+                if (manual) {
+                    if (!res.error.isEmpty()) {
+                        Toast.makeText(MainActivity.this, "Aktualisiert, mit Hinweis: " + res.error, Toast.LENGTH_LONG).show();
+                    } else {
+                        Toast.makeText(MainActivity.this, "Liste und TV-Guide aktualisiert.", Toast.LENGTH_SHORT).show();
+                    }
+                }
+                scheduleAutoRefresh();
+            });
+        });
+    }
+
+    private void clearCatalogMemory() {
+        catsMem.clear();
+        epgCache.clear();
+        liveEpgGen++;
+        resetGuide();
     }
 
     private void updateComfortLabels() {
@@ -2237,8 +2338,12 @@ public class MainActivity extends Activity {
             String[] prefixes = {"live", "vod", "series"};
             for (int t = 0; t < 3; t++) {
                 try {
-                    JSONObject r = api.xtreamCached(base, token, TAB_CATEGORY_ACTION[t], null, "cats_" + t);
-                    for (Models.Category c : Models.parseCategories(Api.asArray(r))) {
+                    List<Models.Category> catList = Catalog.loadCategories(MainActivity.this, t);
+                    if (catList.isEmpty()) {
+                        JSONObject r = api.xtream(base, token, TAB_CATEGORY_ACTION[t], null);
+                        catList = Models.parseCategories(Api.asArray(r));
+                    }
+                    for (Models.Category c : catList) {
                         values.add(prefixes[t] + ":" + c.id);
                         labels.add("[" + names[t] + "] " + c.name);
                     }
@@ -2598,6 +2703,11 @@ public class MainActivity extends Activity {
             }
         } else if (tab == TAB_ACCOUNT) {
             applyAccountLabels();
+            updateCatalogLabel();
+        }
+        if (!catalogRefreshing) {
+            maybeAutoRefresh();
+            scheduleAutoRefresh();
         }
     }
 
