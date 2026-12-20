@@ -127,6 +127,13 @@ public class PlayerActivity extends Activity {
 
     private final ArrayList<Models.LiveChannel> channels = new ArrayList<>();
     private int index = -1;
+    /** Large live categories are zapped directly from SQLite; only the current channel is in memory. */
+    private boolean zapDb = false;
+    private String zapCatId = null;
+    private List<String> zapHiddenCats = Collections.emptyList();
+    private int zapTotal = 0;
+    private int zapOrd = 0;
+    private Models.LiveChannel currentCh = null;
     private int liveAlt = 0;
     private int liveRetries = 0;
     private boolean prepared = false;
@@ -385,49 +392,86 @@ public class PlayerActivity extends Activity {
         final List<String> hidden = lockHidden ? prefs.getHiddenCats() : Collections.emptyList();
         exec.execute(() -> {
             ArrayList<Models.LiveChannel> list = null;
-            if (FAV_ID.equals(wantedCat)) {
+            boolean useFav = FAV_ID.equals(wantedCat);
+            // Optional comfort setting: zap only through the favourites when the current channel is one.
+            if (!useFav && prefs.isZapFavorites()) {
+                for (Models.LiveChannel ch : prefs.getFavorites()) {
+                    if (ch.id.equals(wantedId) && !hiddenForPlayback(hidden, ch.catId)) { useFav = true; break; }
+                }
+            }
+            boolean useDb = false;
+            String dbCat = null;
+            int dbTotal = 0;
+            int dbIndex = 0;
+            int dbOrd = 0;
+            Models.LiveChannel dbFirst = null;
+            if (useFav) {
                 list = favoritesForPlayback(hidden);
             } else {
                 try {
-                    boolean all = CAT_ALL.equals(wantedCat);
-                    List<Models.Tile> parsed = Catalog.loadLiveTiles(PlayerActivity.this, all ? null : wantedCat);
-                    list = new ArrayList<>();
-                    for (Models.Tile t : parsed) {
-                        if (t.live != null && !hiddenForPlayback(hidden, t.live.catId)) list.add(t.live);
+                    dbCat = (CAT_ALL.equals(wantedCat) || wantedCat == null || wantedCat.isEmpty()) ? null : wantedCat;
+                    int total = Catalog.countItems(PlayerActivity.this, Catalog.TYPE_LIVE, dbCat, hidden);
+                    int[] loc = Catalog.locateLive(PlayerActivity.this, dbCat, hidden, wantedId);
+                    Models.LiveChannel lc = loc == null ? null : Catalog.liveById(PlayerActivity.this, wantedId);
+                    if (total > 0 && loc != null && lc != null) {
+                        useDb = true;
+                        dbTotal = total;
+                        dbIndex = loc[0];
+                        dbOrd = loc[1];
+                        dbFirst = lc;
                     }
                 } catch (Exception ignored) { }
             }
-            // Optional comfort setting: zap only through the favourites when the current channel is one.
-            if (list != null && !FAV_ID.equals(wantedCat) && prefs.isZapFavorites()) {
-                boolean inFavs = false;
-                for (Models.LiveChannel ch : prefs.getFavorites()) {
-                    if (ch.id.equals(wantedId) && !hiddenForPlayback(hidden, ch.catId)) { inFavs = true; break; }
-                }
-                if (inFavs) list = favoritesForPlayback(hidden);
-            }
             final ArrayList<Models.LiveChannel> fl = list;
+            final boolean fUseDb = useDb;
+            final String fDbCat = dbCat;
+            final int fDbTotal = dbTotal;
+            final int fDbIndex = dbIndex;
+            final int fDbOrd = dbOrd;
+            final Models.LiveChannel fDbFirst = dbFirst;
             ui.post(() -> {
                 if (destroyed) return;
                 channels.clear();
-                if (fl != null) channels.addAll(fl);
+                zapDb = fUseDb;
+                zapCatId = fDbCat;
+                zapHiddenCats = hidden;
+                zapTotal = fDbTotal;
+                zapOrd = fDbOrd;
+                currentCh = fDbFirst;
                 index = -1;
-                for (int i = 0; i < channels.size(); i++) {
-                    if (channels.get(i).id.equals(wantedId)) {
-                        index = i;
-                        break;
+                if (fUseDb) {
+                    index = fDbIndex;
+                } else {
+                    if (fl != null) channels.addAll(fl);
+                    for (int i = 0; i < channels.size(); i++) {
+                        if (channels.get(i).id.equals(wantedId)) {
+                            index = i;
+                            break;
+                        }
                     }
-                }
-                if (index < 0) {
-                    Models.LiveChannel lc = new Models.LiveChannel();
-                    lc.id = wantedId;
-                    lc.name = wantedTitle.isEmpty() ? "Sender" : wantedTitle;
-                    channels.clear();
-                    channels.add(lc);
-                    index = 0;
+                    if (index < 0) {
+                        Models.LiveChannel lc = new Models.LiveChannel();
+                        lc.id = wantedId;
+                        lc.name = wantedTitle.isEmpty() ? "Sender" : wantedTitle;
+                        channels.clear();
+                        channels.add(lc);
+                        index = 0;
+                        zapDb = false;
+                        currentCh = lc;
+                    }
                 }
                 playCurrent();
             });
         });
+    }
+
+    private int channelCount() {
+        return zapDb ? zapTotal : channels.size();
+    }
+
+    private Models.LiveChannel currentChannel() {
+        if (zapDb) return currentCh;
+        return index >= 0 && index < channels.size() ? channels.get(index) : null;
     }
 
     /** True when this live category is hidden by the parental lock (no zapping into it). */
@@ -448,11 +492,16 @@ public class PlayerActivity extends Activity {
         return favs;
     }
 
-    /** Favourites saved by older versions have no archive days: look them up once in the live list. */
+    /** Favourites saved by older versions have no archive days: look them up once in the local catalog. */
     private void fillArchiveDays(ArrayList<Models.LiveChannel> favs) {
+        List<String> missing = new ArrayList<>();
+        for (Models.LiveChannel ch : favs) {
+            if (ch.archiveDays < 0) missing.add(ch.id);
+        }
+        if (missing.isEmpty()) return;
         Map<String, Integer> archive;
         try {
-            archive = Catalog.liveArchiveDays(PlayerActivity.this);
+            archive = Catalog.liveArchiveDaysFor(PlayerActivity.this, missing);
         } catch (Exception ignored) {
             archive = new HashMap<>();
         }
@@ -465,8 +514,8 @@ public class PlayerActivity extends Activity {
     }
 
     private void playCurrent() {
-        if (destroyed || index < 0 || index >= channels.size()) return;
-        Models.LiveChannel ch = channels.get(index);
+        Models.LiveChannel ch = currentChannel();
+        if (destroyed || index < 0 || ch == null) return;
         curId = ch.id;
         timeshift = false;
         tsPending = false;
@@ -475,7 +524,7 @@ public class PlayerActivity extends Activity {
         btnGoLive.setVisibility(View.GONE);
         osdHint.setText(LIVE_HINT);
         osdTitle.setText(ch.name);
-        final String baseSub = "Sender " + (index + 1) + " / " + channels.size();
+        final String baseSub = "Sender " + (index + 1) + " / " + channelCount();
         osdSub.setText(baseSub + (RecordingService.isRecording() ? "   ·   ● Aufnahme läuft" : ""));
         boolean hls = "m3u8".equalsIgnoreCase(LIVE_EXTS[liveAlt]);
         String url = api.streamUrl("live", ch.id, LIVE_EXTS[liveAlt]);
@@ -655,15 +704,64 @@ public class PlayerActivity extends Activity {
     }
 
     private void zap(int delta) {
-        if (channels.size() < 2) {
+        int total = channelCount();
+        if (total < 2) {
             showOsd(true);
             return;
         }
-        switchChannel((index + delta + channels.size()) % channels.size());
+        if (zapDb) {
+            int step = delta >= 0 ? 1 : -1;
+            int newIndex = index + step;
+            if (newIndex < 0) newIndex = total - 1;
+            if (newIndex >= total) newIndex = 0;
+            Models.LiveChannel ch;
+            if (newIndex == 0) {
+                ch = Catalog.liveEdge(this, zapCatId, zapHiddenCats, false);
+            } else if (newIndex == total - 1) {
+                ch = Catalog.liveEdge(this, zapCatId, zapHiddenCats, true);
+            } else {
+                // Fast keyset lookup: next/previous channel by order number (no full list in memory).
+                ch = Catalog.liveNeighbor(this, zapCatId, zapHiddenCats, zapOrd, step);
+            }
+            if (ch == null) ch = Catalog.liveAt(this, zapCatId, zapHiddenCats, newIndex);
+            if (ch == null) return;
+            switchToDbChannel(newIndex, ch);
+            return;
+        }
+        switchChannel((index + delta + total) % total);
+    }
+
+    private void switchToDbChannel(int newIndex, Models.LiveChannel ch) {
+        if (index >= 0 && index != newIndex) lastChannelIndex = index;
+        index = newIndex;
+        currentCh = ch;
+        zapOrd = ch.ord;
+        liveAlt = 0;
+        liveRetries = 0;
+        timeshift = false;
+        playCurrent();
     }
 
     private void switchChannel(int newIndex) {
-        if (newIndex < 0 || newIndex >= channels.size()) return;
+        int total = channelCount();
+        if (newIndex < 0 || newIndex >= total) return;
+        if (zapDb) {
+            if (newIndex == index && !timeshift) {
+                showOsd(true);
+                return;
+            }
+            Models.LiveChannel ch;
+            if (newIndex == 0) {
+                ch = Catalog.liveEdge(this, zapCatId, zapHiddenCats, false);
+            } else if (newIndex == total - 1) {
+                ch = Catalog.liveEdge(this, zapCatId, zapHiddenCats, true);
+            } else {
+                ch = Catalog.liveAt(this, zapCatId, zapHiddenCats, newIndex);
+            }
+            if (ch == null) return;
+            switchToDbChannel(newIndex, ch);
+            return;
+        }
         if (newIndex == index && !timeshift) {
             showOsd(true);
             return;
@@ -695,7 +793,7 @@ public class PlayerActivity extends Activity {
     /** Remote number keys: type a channel number, or 0 alone for the previous channel. */
     private void handleDigit(int d) {
         if (!"live".equals(kind)) return;
-        if (numBuf.length() >= 4) numBuf.setLength(0);
+        if (numBuf.length() >= 6) numBuf.setLength(0);
         numBuf.append(d);
         ui.removeCallbacks(numTask);
         showOsd(false);
@@ -713,21 +811,22 @@ public class PlayerActivity extends Activity {
         } catch (Exception e) {
             n = -1;
         }
+        int total = channelCount();
         if (n == 0) {
-            if (lastChannelIndex >= 0 && lastChannelIndex < channels.size() && lastChannelIndex != index) {
+            if (lastChannelIndex >= 0 && lastChannelIndex < total && lastChannelIndex != index) {
                 switchChannel(lastChannelIndex);
             } else {
                 Toast.makeText(this, "Kein vorheriger Sender.", Toast.LENGTH_SHORT).show();
-                osdSub.setText("Sender " + (index + 1) + " / " + channels.size());
+                osdSub.setText("Sender " + (index + 1) + " / " + total);
                 scheduleHideOsd(3000);
             }
             return;
         }
-        if (n >= 1 && n <= channels.size()) {
+        if (n >= 1 && n <= total) {
             switchChannel(n - 1);
         } else {
             Toast.makeText(this, "Sender " + n + " gibt es nicht.", Toast.LENGTH_SHORT).show();
-            osdSub.setText("Sender " + (index + 1) + " / " + channels.size());
+            osdSub.setText("Sender " + (index + 1) + " / " + total);
             scheduleHideOsd(3000);
         }
     }
@@ -737,8 +836,9 @@ public class PlayerActivity extends Activity {
      * archive (same position as live), so pause and 10-second jumps work. Needs catch-up (tv_archive).
      */
     private void startTimeshift() {
-        if (!"live".equals(kind) || timeshift || tsPending || destroyed || index < 0 || index >= channels.size()) return;
-        final Models.LiveChannel ch = channels.get(index);
+        if (!"live".equals(kind) || timeshift || tsPending || destroyed || index < 0) return;
+        final Models.LiveChannel ch = currentChannel();
+        if (ch == null) return;
         if (ch.archiveDays <= 0) {
             Toast.makeText(this, "Live-Pause wird von diesem Sender nicht unterstützt.", Toast.LENGTH_LONG).show();
             return;
@@ -776,7 +876,8 @@ public class PlayerActivity extends Activity {
                 ui.post(() -> {
                     if (gen != tsGen) return;
                     tsPending = false;
-                    if (destroyed || index < 0 || index >= channels.size() || !channels.get(index).id.equals(cid)) return;
+                    Models.LiveChannel nowCh = currentChannel();
+                    if (destroyed || nowCh == null || !nowCh.id.equals(cid)) return;
                     if (fps <= 0 || fpe <= fps) {
                         Toast.makeText(PlayerActivity.this, "Live-Pause nicht verfügbar: Keine Programmdaten für diesen Sender.", Toast.LENGTH_LONG).show();
                         return;
@@ -790,7 +891,7 @@ public class PlayerActivity extends Activity {
                     btnGoLive.setVisibility(View.VISIBLE);
                     String url = api.catchUpUrl(cid, tsStart, tsDur);
                     playUrl(url, pos, false);
-                    fetchEpg(cid, "Live-Pause · Sender " + (index + 1) + " / " + channels.size());
+                    fetchEpg(cid, "Live-Pause · Sender " + (index + 1) + " / " + channelCount());
                     showOsd(true);
                 });
             } catch (final Exception e) {
@@ -870,8 +971,9 @@ public class PlayerActivity extends Activity {
         if (RecordingService.isRecording()) {
             startService(new Intent(this, RecordingService.class).setAction(RecordingService.ACTION_STOP));
             Toast.makeText(this, "Aufnahme beendet.", Toast.LENGTH_SHORT).show();
-        } else if (index >= 0 && index < channels.size()) {
-            Models.LiveChannel ch = channels.get(index);
+        } else {
+            Models.LiveChannel ch = currentChannel();
+            if (ch == null) return;
             try {
                 RecordingService.start(this, api.streamUrl("live", ch.id, "ts"), api.streamUrl("live", ch.id, "m3u8"),
                         ch.name, 0);
@@ -893,7 +995,8 @@ public class PlayerActivity extends Activity {
             if (epg.isEmpty()) return;
             ui.post(() -> {
                 if (destroyed || !"live".equals(kind)) return;
-                if (index >= 0 && index < channels.size() && channels.get(index).id.equals(streamId)) {
+                Models.LiveChannel ch = currentChannel();
+                if (ch != null && ch.id.equals(streamId)) {
                     osdSub.setText(baseSub + "   ·   " + epg);
                 }
             });

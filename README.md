@@ -1,10 +1,12 @@
-# NovaTV 2.3.0 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
+# NovaTV 2.4.0 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
 
 Repository: <https://github.com/TheDeath82/NovaTV>
 
 NovaTV ist eine eigenständige Android-IPTV-App (APK, kein PWA) auf Basis der Xtream-Codes-API.
 Sie übernimmt den direkten Zugang mit einmaliger Eingabe der Zugangsdaten von **TiviMate** und die
 Geräte-Bindung per MAC-Adresse von **Smart IPTV** – ohne Code oder Grafiken dieser Apps zu kopieren.
+
+**Neu in 2.4.0:** Große Listen mit ca. 800.000 Kanälen werden vollständig heruntergeladen und eingelesen – mit sichtbarem Fortschrittsbalken und Angabe der Datenmenge (MB/GB und Prozent). Der Fortschritt erscheint beim ersten Start auf dem Hauptbildschirm und bei jeder Aktualisierung in der Konto-Karte **„Liste & TV-Guide“** (Download, Einlesen und TV-Guide). Die App zeigt nur noch die sichtbaren 80 Einträge einer Rubrik (SQLite-Paging), lädt EPG nur für die sichtbaren Sender und zappt in großen Rubriken direkt über die Datenbank statt eine ganze Kategorie in den Arbeitsspeicher zu laden. Dadurch verschwindet das endlose Laden („Kreiseln“) bei 800.000 Kanälen. Jede Rubrik wird pro Tab gemerkt (Live TV, Filme, Serien) und nach einem Neustart wieder geöffnet, wie bei TiviMate. Die TiviMate-APK 5.1.5 diente auch hier als Vorbild (Kategorien, letzte Rubrik, Fortschrittsanzeige, lokaler Speicher); Code oder Grafiken wurden nicht übernommen.
 
 **Neu in 2.3.0:** Kanäle, Filme und Serien sowie der TV-Guide werden wie bei TiviMate lokal auf dem Gerät gespeichert
 (SQLite-Datenbank `files/catalog.db` für Live/Filme/Serien getrennt, TV-Guide als Dateien pro Sender). Die Listen werden
@@ -39,8 +41,9 @@ Der bisherige Wartungsserver mit Geräte-Freigabe bleibt als zweite Option erhal
 
 | Pfad | Inhalt |
 |---|---|
-| `dist/NovaTV-2.3.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
-| `dist/NovaTV-2.3.0-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.3.0.apk` (die App enthält keine nativen Bibliotheken) |
+| `dist/NovaTV-2.4.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
+| `dist/NovaTV-2.4.0-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.4.0.apk` (die App enthält keine nativen Bibliotheken) |
+| `screenshots/2.4.0/` | 8 Bildschirmfotos aus dem Android-11-TV-Test mit 800.000 Kanälen: Fortschrittsbalken mit Datenmenge (Download, Einlesen, Konto), große Liste, gemerkte Rubrik, Sender 100.000, Zappen mit Sprung zum ersten Sender, TV-Guide |
 | `backup/beste-version-2.1.0/` | unveränderte Sicherung der Vorversion 2.1.0 (APK, `version.json`, README; der Quellcode-Tar mit dem Signaturschlüssel ist nicht im Repository) |
 | `screenshots/` | 14 Bildschirmfotos aus dem Handy-Emulator-Test (Aktivierung, Live, Guide, Player, Suche, Filme/Weiterschauen, Serien, Aufnahmen, Kindersicherung, Konto) |
 | `screenshots/tv/` | 19 Bildschirmfotos aus dem Android-TV-Emulator-Test mit Fernbedienung (D-Pad): Start, Aktivierung, Kategorien, Suche, Live-OSD, Aufnahme, Guide, Film, PIN, Konto, TV-Launcher |
@@ -200,7 +203,7 @@ APK-Download und die neueste Versionsinfo.
 
 ## App installieren und verbinden
 
-1. `dist/NovaTV-2.3.0.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
+1. `dist/NovaTV-2.4.0.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
    („Unbekannte Quellen“ bzw. „Dieser Quelle vertrauen“ erlauben). Voraussetzung: Android 5.0 oder neuer.
 2. App starten. Beim ersten Start erscheint **IPTV-Zugang (Xtream Codes)**: Anbieter-Adresse (z. B. `http://anbieter.de:8080`),
    Benutzername und Passwort eingeben und „Anmelden & speichern“ drücken. Mit der Fernbedienung: Nach der Eingabe mit
@@ -289,7 +292,57 @@ eigenen Server (Stream-Weiterleitung, EPG-Abruf) weniger zuverlässig.
 Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`, `blocked`, `expired`, `xtream_not_configured`,
 `xtream_unreachable`, `bad_upstream`, `bad_action`, `bad_request`; bei zu vielen Versuchen HTTP 429 `rate_limited`.
 
-## Geprüft / nicht geprüft (Version 2.3.0)
+## Geprüft / nicht geprüft (Version 2.4.0)
+
+- **Gebaut (2.4.0)**: APK erfolgreich kompiliert, verlinkt, mit v1/v2/v3 und demselben Zertifikat wie 2.1.0/2.2.0/2.2.1/2.2.2/2.3.0
+  signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 15,
+  versionName 2.4.0, `sdkVersion 21`, `targetSdkVersion 34`, Label NovaTV. `dist/NovaTV-2.4.0.apk` (1.867.443 Bytes, sha256
+  `451a39b0124e9263bbf3b0667e49dfd53ea4d1ec011a448f7ad79d573df84029`) ist identisch mit `dist/NovaTV-2.4.0-armv7.apk`,
+  `server/download/novatv.apk` und `server/download/version.json` (code 15, name 2.4.0, apk `novatv.apk`).
+- **Änderungen 2.4.0:**
+  - Fortschrittsbalken mit Datenmenge: `Catalog.Progress` meldet Phase (Vorbereiten, Download, Einlesen, TV-Guide), Bytes, Gesamtgröße
+    und Anzahl Einträge; die Oberfläche fragt alle 200 ms ab. Anzeige z. B. `Liste 1/3 · Live-Liste: 58,3 MB von 116,6 MB (50 %)`
+    und `Liste 1/3 · Live wird eingelesen: 79,3 MB von 116,6 MB (67 %) · 543.232 Einträge`. Der Balken erscheint auf dem
+    Hauptbildschirm beim ersten Laden (statt Endlos-Kreisel) und in der Konto-Karte „Liste & TV-Guide“ bei jeder Aktualisierung.
+  - Ganze Liste herunterladen und einlesen: Beim ersten Start werden Live, Filme und Serien sowie der TV-Guide komplett geladen
+    (weiterhin streamend, eine Transaktion pro Liste, maximal 2 GB pro Liste). Schlägt ein Abruf fehl, bleiben alte Daten erhalten.
+  - 800.000-Kanäle-Problem: Katalogseiten laden nur noch 80 Einträge (`Catalog.PAGE_SIZE = 80`, Keyset-Abfrage über `ord`),
+    kleine Listen (≤ 320 Einträge) bleiben wie bisher im Speicher. Die Live-EPG-Abfrage holt nur den sichtbaren 80er-Block
+    (Wiederholung erst nach 60 s). Der direkte XMLTV-Guide nutzt eine EPG-ID-Tabelle (`epg_ids`) mit kleinem Zwischenspeicher statt
+    einer 800.000er-Map bei jedem Aufruf. Der Player zappt in großen Rubriken per Datenbank (nächster/vorheriger Sender, Sprung per
+    Ziffern, 0 = letzter Sender, Umlauf am Listenende) und hält nur den aktuellen Sender im Speicher.
+  - Rubrik merken: Die zuletzt gewählte Rubrik wird pro Tab in den App-Einstellungen gespeichert (`sel_cat_0/1/2`) und beim
+    Start wiederhergestellt; fehlt sie (z. B. nach Anbieterwechsel), öffnet die erste echte Rubrik. Einträge ohne Kategorie
+    erscheinen als Rubrik „Ohne Kategorie“.
+  - TV-Guide und Suche lesen ebenfalls seitenweise aus SQLite (Guide-Suche höchstens 200 Treffer); die Speicher-Datenbank nutzt
+    WAL (gleichzeitiges Lesen während des Imports) und baut die Indizes nach dem Import neu auf.
+  - Version auf 2.4.0 / versionCode 15 erhöht; Server-PHP unverändert.
+- **Android-TV-Test 2.4.0** (AOSP-TV-Emulator **Android 11 / API 30, 64-Bit x86**, 1920×1080, 2 GB RAM, Mock-Xtream-Anbieter):
+  - Kleine Liste (6 Live-Sender in 3 Rubriken, 2 Filme, 2 Serien, XMLTV): Erstladung, Live-Liste mit „Jetzt“-EPG, Filme- und
+    Serien-Tab, Guide (6 Sender mit Sendungen), lokale Suche; D-Pad-Zappen in „Sport“: Sender 1/3 → 2/3 → 3/3 → 1/3 mit wechselndem
+    EPG; Rubrik „Sport“ nach App-Neustart wieder geöffnet (Liste zeigt Fußball Live/Tennis HD), Rubrik „Komödie“ im Filme-Tab nach
+    Neustart wieder geöffnet (Lachfilm).
+  - Große Liste: **800.000 Live-Sender** in 8 Rubriken (100.000 pro Rubrik), 116,6 MB JSON, Download auf ~4 MB/s begrenzt, dazu
+    2 Filme, 2 Serien und XMLTV. Erstladung: Fortschrittsbalken auf dem Hauptbildschirm mit Datenmenge – Download
+    `5,8 MB von 116,6 MB (4 %)`, Einlesen `79,3 MB von 116,6 MB (67 %) · 543.232 Einträge`; gesamte Erstladung inkl. Einlesen
+    der 800.000 Sender in etwa 35–40 s, danach sofort die Live-Liste (Sender 1-000001 …) mit EPG. Gesamter App-Speicher (PSS)
+    während/nach dem Import 36–97 MB, kein `OutOfMemoryError`, kein `FATAL EXCEPTION`, kein ANR.
+  - Große Liste bedienen: 85× D-Pad runter scrollte bis Sender 1-000086 über die erste Seite (80) hinaus; OK öffnet Sender 86/100000,
+    D-Pad runter zappt auf 87/100000. Zifferneingabe 555 → Sender 555/100000; 100000 → Sender 100000/100000; danach D-Pad runter
+    springt am Listenende auf Sender 1/100000 mit „Jetzt: Nachrichten & Wetter · Danach: Sportschau“. Kein Nachladen der ganzen
+    Rubrik, PSS dabei ~36 MB.
+  - TV-Guide mit 800.000 Sendern: öffnet sofort mit Sender 1-000001 … und „Jetzt“-EPG (PSS ~33 MB). Lokale Suche „000777“ fand
+    „Sender 1-000777“ bis „Sender 8-000777“ in ~2 s.
+  - Konto-Aktualisierung per D-Pad/Tipp auf **„Liste & TV-Guide aktualisieren“** bei 800.000 Sendern: Fortschrittsbalken in der
+    Konto-Karte mit `Liste 1/3 · Live-Liste: 13,5 MB von 116,6 MB (11 %)` und `85,8 MB von 116,6 MB (73 %)`; nach ~45 s fertig,
+    Konto-Anzeige „Lokal gespeichert: 20.12.2026, 20:24 Uhr“, Balken ausgeblendet, kein Absturz (PSS ~91 MB).
+  - Emulator-Neustart mit gespeicherter 800.000er-Datenbank: App öffnet sofort mit der lokalen Liste, kein erneuter Download.
+  - Bildschirmfotos: `screenshots/2.4.0/` (01–08); kein `FATAL EXCEPTION`/`OutOfMemoryError` im `logcat`.
+- **Nicht geprüft (2.4.0):** echtes Fire-TV- und Android-11-TV-Gerät des Nutzers sowie ein echter IPTV-Anbieter mit 800.000 Kanälen;
+  getestet wurde ein lokaler Mock-Anbieter mit 800.000 Sendern und 116,6 MB Download. Der Server-Modus/PHP ist unverändert; der
+  Server-End-to-End-Test (`tools/test_server.py`, 148 Prüfungen) wurde in diesem Durchgang nicht erneut ausgeführt.
+
+**Bisherige Fassung 2.3.0 (durch 2.4.0 ersetzt):**
 
 - **Gebaut (2.3.0)**: APK erfolgreich kompiliert, verlinkt, mit v1/v2/v3 und demselben Zertifikat wie 2.1.0/2.2.0/2.2.1/2.2.2
   signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 14,
@@ -349,7 +402,7 @@ Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`,
   `Content-Length` getestet; der Streaming-Parser wurde mit 17.123 Einträgen getestet). Android 6.0+ wurde in diesem Durchgang nicht
   separat getestet; Wartungsserver-Modus/PHP sind unverändert (Tests aus 2.2.x).
 
-**Bisherige Fassung 2.2.2 (durch 2.3.0 ersetzt):**
+**Bisherige Fassung 2.2.2 (durch 2.4.0 ersetzt):**
 
 - **Gebaut (2.2.2)**: APK erfolgreich kompiliert, verlinkt, mit v1/v2/v3 und demselben Zertifikat wie 2.1.0/2.2.0/2.2.1
   signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 13,

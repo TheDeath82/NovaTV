@@ -492,6 +492,15 @@ public class Prefs {
     public String getGuideChannel() { return sp.getString("guide_ch", ""); }
     public void setGuideChannel(String id) { sp.edit().putString("guide_ch", id == null ? "" : id).apply(); }
 
+    /** Last selected category of a tab (0 = Live, 1 = Filme, 2 = Serien), remembered across restarts. */
+    public String getSelectedCategory(int tab) {
+        return sp.getString("sel_cat_" + tab, "");
+    }
+
+    public void setSelectedCategory(int tab, String catId) {
+        sp.edit().putString("sel_cat_" + tab, catId == null ? "" : catId).apply();
+    }
+
     /** When true, zapping in the player uses the favourites list whenever the current channel is a favourite. */
     public boolean isZapFavorites() { return sp.getBoolean("zap_fav", false); }
     public void setZapFavorites(boolean v) { sp.edit().putBoolean("zap_fav", v).apply(); }

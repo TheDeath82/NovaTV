@@ -3,6 +3,7 @@ package app.novatv.iptv;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -54,6 +55,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -121,6 +123,8 @@ public class MainActivity extends Activity {
     private LinearLayout stateBox;
     private ProgressBar loading;
     private TextView tvState;
+    private ProgressBar catalogProgress;
+    private TextView tvCatalogProgress;
     private Button btnRetry;
     private ScrollView accountView;
     private TextView tabLive;
@@ -156,6 +160,8 @@ public class MainActivity extends Activity {
     private Button btnAccImport;
     private Button btnAccCatalog;
     private TextView tvAccCatalogInfo;
+    private ProgressBar accCatalogProgress;
+    private TextView tvAccCatalogProgress;
 
     private final ArrayList<Models.Category> cats = new ArrayList<>();
     private final ArrayList<Models.Tile> tiles = new ArrayList<>();
@@ -169,6 +175,10 @@ public class MainActivity extends Activity {
     private int tab = 0;
     private String currentCatId = null;
     private int gen = 0;
+    // Large categories and the guide are read in small pages from SQLite instead of all at once.
+    private boolean pagedMode = false;
+    private PagedTiles pagedTiles = null;
+    private boolean showingCatalogProgress = false;
 
     // search
     private boolean searchMode = false;
@@ -204,9 +214,19 @@ public class MainActivity extends Activity {
             scheduleAutoRefresh();
         }
     };
+    private final Runnable catalogProgressTask = new Runnable() {
+        @Override
+        public void run() {
+            if (destroyed) return;
+            updateCatalogProgressViews();
+            if (catalogRefreshing) ui.postDelayed(this, 200);
+        }
+    };
 
-    // live channel list: EPG for the visible channels
+    // live channel list: EPG only for the visible range of channels
     private int liveEpgGen = 0;
+    private final HashSet<String> liveEpgPending = new HashSet<>();
+    private final HashMap<String, Long> liveEpgRetryAt = new HashMap<>();
 
     // guide search results (kind = "epg" tiles)
     private final HashMap<String, Models.Programme> guideSearchProgs = new HashMap<>();
@@ -222,7 +242,8 @@ public class MainActivity extends Activity {
     }
 
     // guide
-    private final ArrayList<Models.Tile> guideChannels = new ArrayList<>();
+    private PagedTiles guideStore = null;
+    private boolean guideLoaded = false;
     private GuideAdapter guideAdapter;
     private int guideSelected = -1;
     private int guideDayOffset = 0;
@@ -275,6 +296,8 @@ public class MainActivity extends Activity {
         stateBox = findViewById(R.id.stateBox);
         loading = findViewById(R.id.loading);
         tvState = findViewById(R.id.tvState);
+        catalogProgress = findViewById(R.id.catalogProgress);
+        tvCatalogProgress = findViewById(R.id.tvCatalogProgress);
         btnRetry = findViewById(R.id.btnRetry);
         accountView = findViewById(R.id.accountView);
         tabLive = findViewById(R.id.tabLive);
@@ -310,6 +333,8 @@ public class MainActivity extends Activity {
         btnAccImport = findViewById(R.id.btnAccImport);
         btnAccCatalog = findViewById(R.id.btnAccCatalog);
         tvAccCatalogInfo = findViewById(R.id.tvAccCatalogInfo);
+        accCatalogProgress = findViewById(R.id.accCatalogProgress);
+        tvAccCatalogProgress = findViewById(R.id.tvAccCatalogProgress);
 
         catAdapter = new CategoryAdapter();
         tileAdapter = new TileAdapter();
@@ -431,11 +456,11 @@ public class MainActivity extends Activity {
             if (!hasFocus || destroyed) return;
             if (tab == TAB_GUIDE) {
                 final int want = guideSelected;
-                if (want < 0 || want >= guideChannels.size()) return;
+                if (want < 0 || want >= guideCount()) return;
                 guideAdapter.selectedPos = want;
                 guideAdapter.notifyDataSetChanged();
                 catList.post(() -> {
-                    if (!destroyed && tab == TAB_GUIDE && catList.isFocused() && want < guideChannels.size()) catList.setSelection(want);
+                    if (!destroyed && tab == TAB_GUIDE && catList.isFocused() && want < guideCount()) catList.setSelection(want);
                 });
             } else if (tab <= TAB_SERIES) {
                 int want = -1;
@@ -454,8 +479,9 @@ public class MainActivity extends Activity {
 
         guideList.setOnItemClickListener((parent, view, position, id) -> {
             if (position < 0 || position >= guideProgrammes.size()) return;
-            if (guideSelected < 0 || guideSelected >= guideChannels.size()) return;
-            openProgrammeDialog(guideChannels.get(guideSelected), guideProgrammes.get(position));
+            Models.Tile ch = guideChannelAt(guideSelected);
+            if (ch == null) return;
+            openProgrammeDialog(ch, guideProgrammes.get(position));
         });
 
         // TV: a programme list without a selection jumps to its first (oldest) row when it gets focus.
@@ -472,15 +498,21 @@ public class MainActivity extends Activity {
         });
 
         grid.setOnItemClickListener((parent, view, position, id) -> {
-            if (position >= 0 && position < tiles.size()) onTileClick(tiles.get(position));
+            Models.Tile t = getTileAt(position);
+            if (t != null) onTileClick(t);
         });
-        grid.setOnItemLongClickListener((parent, view, position, id) ->
-                position >= 0 && position < tiles.size() && onTileLongClick(tiles.get(position)));
+        grid.setOnItemLongClickListener((parent, view, position, id) -> {
+            Models.Tile t = getTileAt(position);
+            return t != null && onTileLongClick(t);
+        });
         liveList.setOnItemClickListener((parent, view, position, id) -> {
-            if (position >= 0 && position < tiles.size()) onTileClick(tiles.get(position));
+            Models.Tile t = getTileAt(position);
+            if (t != null) onTileClick(t);
         });
-        liveList.setOnItemLongClickListener((parent, view, position, id) ->
-                position >= 0 && position < tiles.size() && onTileLongClick(tiles.get(position)));
+        liveList.setOnItemLongClickListener((parent, view, position, id) -> {
+            Models.Tile t = getTileAt(position);
+            return t != null && onTileLongClick(t);
+        });
 
         grid.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if ((r - l) != (or - ol)) updateColumns();
@@ -557,11 +589,18 @@ public class MainActivity extends Activity {
             selectedCat[1] = savedInstanceState.getString("sel1");
             selectedCat[2] = savedInstanceState.getString("sel2");
             guideDayOffset = savedInstanceState.getInt("guideday", 0);
+        } else {
+            // TiviMate-style: remember the last category of Live, Filme and Serien across app restarts.
+            for (int i = 0; i < 3; i++) {
+                String saved = prefs.getSelectedCategory(i);
+                if (saved != null && !saved.isEmpty()) selectedCat[i] = saved;
+            }
         }
         ready = true;
         switchTab(startTab);
         refreshPing(false);
         scheduleAutoRefresh();
+        if (!Catalog.hasAnyData(this)) startCatalogRefresh(false);
         ui.postDelayed(() -> {
             if (!destroyed) checkForUpdate(false);
         }, 1500);
@@ -694,6 +733,11 @@ public class MainActivity extends Activity {
         if (catList.getAdapter() != catAdapter) catList.setAdapter(catAdapter);
         gen++;
         currentCatId = null;
+        pagedMode = false;
+        pagedTiles = null;
+        showingCatalogProgress = false;
+        catalogProgress.setVisibility(View.GONE);
+        tvCatalogProgress.setVisibility(View.GONE);
         tiles.clear();
         notifyTileAdapters();
         loading.setVisibility(View.GONE);
@@ -742,11 +786,26 @@ public class MainActivity extends Activity {
         showLoading(true);
         exec.execute(() -> {
             try {
-                List<Models.Category> parsed = Catalog.loadCategories(MainActivity.this, t);
                 if (!Catalog.hasType(MainActivity.this, t)) {
-                    // First use of this type on this device: download its list once.
-                    Catalog.refreshType(MainActivity.this, api, t);
-                    parsed = Catalog.loadCategories(MainActivity.this, t);
+                    // Full list download + import runs once with a progress bar (also for large lists).
+                    ui.post(() -> {
+                        if (destroyed || tab != t || req != gen) return;
+                        cats.clear();
+                        catAdapter.notifyDataSetChanged();
+                        if (catalogRefreshing) {
+                            showCatalogProgressState();
+                        } else if (autoRefreshAllowed()) {
+                            showCatalogProgressState();
+                            startCatalogRefresh(false);
+                        } else {
+                            showState("Die Listen konnten noch nicht geladen werden.\nBitte erneut versuchen.", true);
+                        }
+                    });
+                    return;
+                }
+                List<Models.Category> parsed = Catalog.loadCategories(MainActivity.this, t);
+                if (Catalog.countUncategorized(MainActivity.this, t) > 0) {
+                    parsed.add(new Models.Category(Catalog.CAT_NOCAT, "Ohne Kategorie"));
                 }
                 final List<Models.Category> fparsed = parsed;
                 ui.post(() -> {
@@ -794,13 +853,15 @@ public class MainActivity extends Activity {
             return;
         }
         String want = selectedCat[t];
-        int idx = 0;
+        int idx = -1;
         if (want != null) {
             for (int i = 0; i < cats.size(); i++) {
                 if (cats.get(i).id.equals(want)) { idx = i; break; }
             }
-        } else {
-            // First visit: prefer a real category over the "Favourites" pseudo entry.
+        }
+        if (idx < 0) {
+            // First visit or the remembered category is gone: prefer a real category over "Favourites".
+            idx = 0;
             for (int i = 0; i < cats.size(); i++) {
                 if (!cats.get(i).id.startsWith("__")) { idx = i; break; }
             }
@@ -831,6 +892,7 @@ public class MainActivity extends Activity {
         }
         currentCatId = c.id;
         selectedCat[t] = c.id;
+        prefs.setSelectedCategory(t, c.id);
         final int req = ++gen;
 
         if (t == TAB_LIVE && FAV_ID.equals(c.id)) {
@@ -890,12 +952,31 @@ public class MainActivity extends Activity {
         showLoading(true);
         exec.execute(() -> {
             try {
-                final List<Models.Tile> parsed = Catalog.loadItems(MainActivity.this, t, c.id);
-                ui.post(() -> {
-                    if (destroyed || req != gen) return;
-                    if (parsed.isEmpty()) showState("Keine Einträge in dieser Kategorie.");
-                    else applyTiles(parsed);
-                });
+                final int total = Catalog.countItems(MainActivity.this, t, c.id, null);
+                if (total <= 0) {
+                    ui.post(() -> {
+                        if (destroyed || req != gen) return;
+                        showState("Keine Einträge in dieser Kategorie.");
+                    });
+                    return;
+                }
+                if (total <= 320) {
+                    final List<Models.Tile> parsed = Catalog.loadItems(MainActivity.this, t, c.id);
+                    ui.post(() -> {
+                        if (destroyed || req != gen) return;
+                        if (parsed.isEmpty()) showState("Keine Einträge in dieser Kategorie.");
+                        else applyTiles(parsed);
+                    });
+                } else {
+                    // Large category: only the visible page is loaded; never all 800,000 rows at once.
+                    final PagedTiles pt = new PagedTiles(MainActivity.this, t, c.id, null);
+                    pt.get(0);
+                    ui.post(() -> {
+                        if (destroyed || req != gen) return;
+                        if (pt.size() <= 0) showState("Keine Einträge in dieser Kategorie.");
+                        else applyPagedTiles(pt);
+                    });
+                }
             } catch (final Exception e) {
                 ui.post(() -> {
                     if (destroyed || req != gen) return;
@@ -933,12 +1014,17 @@ public class MainActivity extends Activity {
     private void retryCurrent() {
         if (tab == TAB_ACCOUNT) return;
         if (tab == TAB_GUIDE) {
-            if (guideChannels.isEmpty()) {
+            if (!guideLoaded || guideStore == null) {
                 gen++;
                 enterGuide();
             } else {
                 showGuideForSelection();
             }
+            return;
+        }
+        if (!Catalog.hasType(this, tab)) {
+            showCatalogProgressState();
+            if (!catalogRefreshing) startCatalogRefresh(false);
             return;
         }
         Models.Category current = findCat(currentCatId);
@@ -953,6 +1039,9 @@ public class MainActivity extends Activity {
     private void showLoading(boolean show) {
         loading.setVisibility(show ? View.VISIBLE : View.GONE);
         if (show) {
+            showingCatalogProgress = false;
+            catalogProgress.setVisibility(View.GONE);
+            tvCatalogProgress.setVisibility(View.GONE);
             grid.setVisibility(View.INVISIBLE);
             liveList.setVisibility(View.GONE);
             guidePane.setVisibility(View.GONE);
@@ -966,6 +1055,8 @@ public class MainActivity extends Activity {
 
     private void showState(String msg, boolean showRetry) {
         loading.setVisibility(View.GONE);
+        pagedMode = false;
+        pagedTiles = null;
         tiles.clear();
         notifyTileAdapters();
         grid.setVisibility(View.INVISIBLE);
@@ -974,6 +1065,9 @@ public class MainActivity extends Activity {
         stateBox.setVisibility(View.VISIBLE);
         tvState.setText(msg);
         btnRetry.setVisibility(showRetry ? View.VISIBLE : View.GONE);
+        showingCatalogProgress = false;
+        catalogProgress.setVisibility(View.GONE);
+        tvCatalogProgress.setVisibility(View.GONE);
     }
 
     /** Both adapters share the tile list; keep them in sync so hidden views never hold stale data. */
@@ -983,6 +1077,11 @@ public class MainActivity extends Activity {
     }
 
     private void applyTiles(List<Models.Tile> list) {
+        pagedMode = false;
+        pagedTiles = null;
+        showingCatalogProgress = false;
+        catalogProgress.setVisibility(View.GONE);
+        tvCatalogProgress.setVisibility(View.GONE);
         tiles.clear();
         tiles.addAll(list);
         notifyTileAdapters();
@@ -995,13 +1094,44 @@ public class MainActivity extends Activity {
             grid.setVisibility(View.GONE);
             liveList.setVisibility(View.VISIBLE);
             liveList.post(() -> liveList.setSelection(0));
-            ensureLiveEpg(new ArrayList<>(tiles));
+            ensureLiveEpgRange(0, Math.min(tiles.size(), 100));
         } else {
             liveList.setVisibility(View.GONE);
             grid.setVisibility(View.VISIBLE);
             updateColumns();
             grid.post(() -> grid.setSelection(0));
         }
+        initialContentFocus(liveMode);
+    }
+
+    /** Shows a large category from SQLite pages; only the visible rows are in memory. */
+    private void applyPagedTiles(PagedTiles pt) {
+        pagedMode = true;
+        pagedTiles = pt;
+        showingCatalogProgress = false;
+        catalogProgress.setVisibility(View.GONE);
+        tvCatalogProgress.setVisibility(View.GONE);
+        tiles.clear();
+        notifyTileAdapters();
+        stateBox.setVisibility(View.GONE);
+        loading.setVisibility(View.GONE);
+        guidePane.setVisibility(View.GONE);
+        boolean liveMode = tab == TAB_LIVE && !searchMode && pt.type == Catalog.TYPE_LIVE;
+        if (liveMode) {
+            grid.setVisibility(View.GONE);
+            liveList.setVisibility(View.VISIBLE);
+            liveList.post(() -> liveList.setSelection(0));
+            ensureLiveEpgRange(0, Math.min(pt.size(), 100));
+        } else {
+            liveList.setVisibility(View.GONE);
+            grid.setVisibility(View.VISIBLE);
+            updateColumns();
+            grid.post(() -> grid.setSelection(0));
+        }
+        initialContentFocus(liveMode);
+    }
+
+    private void initialContentFocus(boolean liveMode) {
         if (!initialFocusDone && !searchMode) {
             // TV: start in the content so the remote can pick a channel or film right away.
             initialFocusDone = true;
@@ -1012,14 +1142,74 @@ public class MainActivity extends Activity {
         }
     }
 
+    private Models.Tile getTileAt(int position) {
+        if (pagedMode) return pagedTiles == null ? null : pagedTiles.get(position);
+        return position >= 0 && position < tiles.size() ? tiles.get(position) : null;
+    }
+
+    private Models.Tile tileAtForEpg(int position) {
+        if (pagedMode) return pagedTiles == null ? null : pagedTiles.get(position);
+        return position >= 0 && position < tiles.size() ? tiles.get(position) : null;
+    }
+
+    /** SQLite page cache: a small window of rows instead of the whole (possibly huge) category. */
+    private final class PagedTiles {
+        final int type;
+        final String catId;
+        final ArrayList<String> hidden;
+        final int total;
+        final LinkedHashMap<Integer, ArrayList<Models.Tile>> pages =
+                new LinkedHashMap<Integer, ArrayList<Models.Tile>>(16, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(Map.Entry<Integer, ArrayList<Models.Tile>> eldest) {
+                        return size() > 8;
+                    }
+                };
+
+        PagedTiles(Context ctx, int type, String catId, List<String> hiddenCats) {
+            this.type = type;
+            this.catId = catId;
+            this.hidden = hiddenCats == null ? null : new ArrayList<>(hiddenCats);
+            this.total = Catalog.countItems(ctx, type, catId, this.hidden);
+        }
+
+        int size() { return total; }
+
+        synchronized Models.Tile get(int position) {
+            if (position < 0 || position >= total) return null;
+            int p = position / Catalog.PAGE_SIZE;
+            ArrayList<Models.Tile> page = page(p);
+            int idx = position - p * Catalog.PAGE_SIZE;
+            return idx >= 0 && idx < page.size() ? page.get(idx) : null;
+        }
+
+        private ArrayList<Models.Tile> page(int p) {
+            ArrayList<Models.Tile> cached = pages.get(p);
+            if (cached != null) return cached;
+            List<Models.Tile> loaded = null;
+            if (p > 0) {
+                ArrayList<Models.Tile> prev = pages.get(p - 1);
+                if (prev != null && !prev.isEmpty()) {
+                    int lastOrd = prev.get(prev.size() - 1).ord;
+                    loaded = Catalog.loadItemsAfter(MainActivity.this, type, catId, hidden, lastOrd, Catalog.PAGE_SIZE);
+                }
+            }
+            if (loaded == null) {
+                loaded = Catalog.loadItemsAt(MainActivity.this, type, catId, hidden, p * Catalog.PAGE_SIZE, Catalog.PAGE_SIZE);
+            }
+            ArrayList<Models.Tile> al = new ArrayList<>(loaded);
+            pages.put(p, al);
+            return al;
+        }
+    }
+
     private void onTileClick(Models.Tile t) {
         if ("epg".equals(t.kind)) {
             Models.Programme p = guideSearchProgs.get(t.id + "|" + t.progStart);
             Models.Tile ch = guideSearchChannels.get(t.id);
             if (ch == null) {
-                for (Models.Tile g : guideChannels) {
-                    if (g.id.equals(t.id)) { ch = g; break; }
-                }
+                Models.LiveChannel lc = Catalog.liveById(this, t.id);
+                if (lc != null) ch = liveTile(lc);
             }
             if (ch != null && p != null) openProgrammeDialog(ch, p);
             return;
@@ -1060,39 +1250,61 @@ public class MainActivity extends Activity {
         return false;
     }
 
-    /** Loads today's programmes for the live channel list so each row can show what is running now. */
-    private void ensureLiveEpg(final List<Models.Tile> list) {
+    /** Loads today's programmes only for the visible block of live channels (not all 800,000). */
+    private void ensureLiveEpgPosition(int position) {
+        int total = pagedMode ? (pagedTiles == null ? 0 : pagedTiles.size()) : tiles.size();
+        if (total <= 0) return;
+        int start = Math.max(0, (position / 80) * 80);
+        ensureLiveEpgRange(start, Math.min(total - start, 80));
+    }
+
+    private void ensureLiveEpgRange(int start, int count) {
+        if (destroyed || tab != TAB_LIVE || searchMode) return;
         final long today = dayStart(0);
+        int total = pagedMode ? (pagedTiles == null ? 0 : pagedTiles.size()) : tiles.size();
+        if (total <= 0) return;
         final List<String> ids = new ArrayList<>();
-        for (Models.Tile t : list) {
-            if (t.live == null) continue;
-            if (epgCache.get(t.id + "|" + today) == null && !ids.contains(t.id)) ids.add(t.id);
+        HashSet<String> seen = new HashSet<>();
+        long now = System.currentTimeMillis();
+        int end = Math.min(total, start + Math.max(0, count));
+        for (int i = Math.max(0, start); i < end; i++) {
+            Models.Tile t = tileAtForEpg(i);
+            if (t == null || t.live == null) continue;
+            String key = t.id + "|" + today;
+            if (epgCache.containsKey(key) || liveEpgPending.contains(key)) continue;
+            Long retry = liveEpgRetryAt.get(key);
+            if (retry != null && retry > now) continue;
+            if (seen.add(t.id)) ids.add(t.id);
         }
         if (ids.isEmpty()) return;
-        final int req = ++liveEpgGen;
+        final ArrayList<String> fc = new ArrayList<>(ids);
+        for (String cid : fc) liveEpgPending.add(cid + "|" + today);
+        final int req = liveEpgGen;
         final String base = prefs.getServer();
         final String token = prefs.getToken();
         final long fromSec = today / 1000L;
         final long toSec = (today + DAY_MS) / 1000L;
         exec.execute(() -> {
-            for (int i = 0; i < ids.size(); i += 100) {
+            for (int i = 0; i < fc.size(); i += 100) {
                 if (destroyed || req != liveEpgGen) return;
-                final List<String> chunk = ids.subList(i, Math.min(ids.size(), i + 100));
+                final List<String> chunk = fc.subList(i, Math.min(fc.size(), i + 100));
                 StringBuilder csv = new StringBuilder();
                 for (String cid : chunk) {
                     if (csv.length() > 0) csv.append(',');
                     csv.append(cid);
                 }
-                final ArrayList<String> fc = new ArrayList<>(chunk);
                 try {
                     JSONObject r = api.epgCached(base, token, fromSec, toSec, csv.toString(), "lv_" + csv.toString().hashCode() + "_" + fromSec);
                     final JSONObject fr = r;
+                    final ArrayList<String> fchunk = new ArrayList<>(chunk);
                     ui.post(() -> {
-                        if (destroyed) return;
+                        if (destroyed || req != liveEpgGen) return;
                         mergeEpg(fr, today);
                         JSONObject chs = fr.optJSONObject("channels");
-                        for (String cid : fc) {
-                            if (chs == null || !chs.has(cid)) epgCache.put(cid + "|" + today, new ArrayList<>());
+                        for (String cid : fchunk) {
+                            String key = cid + "|" + today;
+                            liveEpgPending.remove(key);
+                            if (chs == null || !chs.has(cid)) epgCache.put(key, new ArrayList<>());
                         }
                         if (tab == TAB_LIVE && liveList.getVisibility() == View.VISIBLE) liveAdapter.notifyDataSetChanged();
                     });
@@ -1102,9 +1314,16 @@ public class MainActivity extends Activity {
                         ui.post(() -> { if (!destroyed) sessionLost(msg); });
                         return;
                     }
+                    final long retryAt = System.currentTimeMillis() + 60000L;
+                    final ArrayList<String> fchunk = new ArrayList<>(chunk);
                     ui.post(() -> {
                         if (destroyed) return;
-                        // On failure keep the cache empty so the next visit retries instead of showing "Kein Programm".
+                        // Do not hammer the server: retry this block after a minute.
+                        for (String cid : fchunk) {
+                            String key = cid + "|" + today;
+                            liveEpgPending.remove(key);
+                            liveEpgRetryAt.put(key, retryAt);
+                        }
                         if (tab == TAB_LIVE && liveList.getVisibility() == View.VISIBLE) liveAdapter.notifyDataSetChanged();
                     });
                 }
@@ -1204,7 +1423,7 @@ public class MainActivity extends Activity {
         guideSearchChannels.clear();
         if (reload && tab == TAB_GUIDE) {
             grid.setVisibility(View.GONE);
-            if (guideChannels.isEmpty()) {
+            if (guideCount() <= 0) {
                 enterGuide();
                 btnSearch.requestFocus();
                 return;
@@ -1322,16 +1541,16 @@ public class MainActivity extends Activity {
         final long fromSec = today / 1000L;
         final long toSec = (today + DAY_MS) / 1000L;
         final String[] tokens = q.toLowerCase(Locale.GERMANY).split("\\s+");
-        final ArrayList<Models.Tile> chansCopy = new ArrayList<>(guideChannels);
         final List<String> hidden = new ArrayList<>(hiddenCats);
         final boolean hideCats = hiddenLocked();
+        final List<String> hiddenSql = hideCats ? new ArrayList<>(hiddenCats) : null;
         exec.execute(() -> {
             try {
-                List<Models.Tile> chans = chansCopy;
-                if (chans.isEmpty()) {
+                if (!Catalog.hasType(MainActivity.this, Catalog.TYPE_LIVE)) {
                     Catalog.ensureType(MainActivity.this, api, Catalog.TYPE_LIVE);
-                    chans = Catalog.loadLiveTiles(MainActivity.this, null);
                 }
+                // Search only the first 200 channels for guide programmes; no full list in memory.
+                List<Models.Tile> chans = Catalog.loadItemsAt(MainActivity.this, Catalog.TYPE_LIVE, null, hiddenSql, 0, 200);
                 if (chans.size() > 200) chans = new ArrayList<>(chans.subList(0, 200));
                 final ArrayList<GuideHit> hits = new ArrayList<>();
                 for (int i = 0; i < chans.size(); i += 100) {
@@ -1429,9 +1648,18 @@ public class MainActivity extends Activity {
         tvGuideDay.setText(prefix.isEmpty() ? date : prefix + ", " + date);
     }
 
+    private int guideCount() {
+        return guideStore == null ? 0 : guideStore.size();
+    }
+
+    private Models.Tile guideChannelAt(int position) {
+        return guideStore == null ? null : guideStore.get(position);
+    }
+
     /** Drops cached guide channels so the next Guide visit applies the current lock state. */
     private void resetGuide() {
-        guideChannels.clear();
+        guideStore = null;
+        guideLoaded = false;
         guideSelected = -1;
         guideShownChannelId = "";
         guideWantedKey = "";
@@ -1449,6 +1677,11 @@ public class MainActivity extends Activity {
         leftPane.setVisibility(View.VISIBLE);
         leftDivider.setVisibility(View.VISIBLE);
         tvLeftTitle.setText("Sender");
+        pagedMode = false;
+        pagedTiles = null;
+        showingCatalogProgress = false;
+        catalogProgress.setVisibility(View.GONE);
+        tvCatalogProgress.setVisibility(View.GONE);
         tiles.clear();
         notifyTileAdapters();
         grid.setVisibility(View.GONE);
@@ -1456,18 +1689,18 @@ public class MainActivity extends Activity {
         loading.setVisibility(View.GONE);
         if (catList.getAdapter() != guideAdapter) catList.setAdapter(guideAdapter);
         updateDayLabel();
-        if (guideChannels.isEmpty()) {
+        if (!guideLoaded || guideStore == null) {
             guidePane.setVisibility(View.GONE);
             guideAdapter.notifyDataSetChanged();
             showState("TV-Guide wird geladen …", false);
             loadGuideChannels();
         } else {
-            if (guideSelected < 0 || guideSelected >= guideChannels.size()) guideSelected = 0;
+            if (guideSelected < 0 || guideSelected >= guideCount()) guideSelected = 0;
             guideAdapter.selectedPos = guideSelected;
             guideAdapter.notifyDataSetChanged();
             final int sel = guideSelected;
             catList.post(() -> {
-                if (!destroyed && tab == TAB_GUIDE && sel < guideChannels.size()) catList.setSelection(sel);
+                if (!destroyed && tab == TAB_GUIDE && sel < guideCount()) catList.setSelection(sel);
             });
             showGuideForSelection();
             if (overviewDayFor != dayStart(0) && !overviewLoading) loadTodayOverview();
@@ -1476,41 +1709,51 @@ public class MainActivity extends Activity {
 
     private void loadGuideChannels() {
         final int req = gen;
+        final List<String> hiddenSnapshot = hiddenLocked() ? new ArrayList<>(hiddenCats) : null;
         exec.execute(() -> {
             try {
-                List<Models.Tile> parsed = Catalog.loadLiveTiles(MainActivity.this, null);
                 if (!Catalog.hasType(MainActivity.this, Catalog.TYPE_LIVE)) {
-                    Catalog.refreshType(MainActivity.this, api, Catalog.TYPE_LIVE);
-                    parsed = Catalog.loadLiveTiles(MainActivity.this, null);
+                    ui.post(() -> {
+                        if (destroyed || req != gen) return;
+                        if (catalogRefreshing) {
+                            showState("TV-Guide wird geladen …", false);
+                        } else if (autoRefreshAllowed()) {
+                            showCatalogProgressState();
+                            startCatalogRefresh(false);
+                        } else {
+                            showState("Die Senderliste konnte noch nicht geladen werden.\nBitte erneut versuchen.", true);
+                        }
+                    });
+                    return;
                 }
-                final List<Models.Tile> fparsed = parsed;
+                // Paged guide channel list: only the visible rows are loaded from SQLite.
+                final PagedTiles store = new PagedTiles(MainActivity.this, Catalog.TYPE_LIVE, null, hiddenSnapshot);
+                if (store.size() > 0) store.get(0);
+                final int total = store.size();
+                String want = prefs.getGuideChannel();
+                int sel = 0;
+                if (!want.isEmpty()) {
+                    int idx = Catalog.liveIndexForId(MainActivity.this, want, hiddenSnapshot);
+                    if (idx >= 0 && idx < total) sel = idx;
+                }
+                final int fsel = sel;
                 ui.post(() -> {
                     if (destroyed) return;
-                    for (int i = fparsed.size() - 1; i >= 0; i--) {
-                        if (isHidden("live", fparsed.get(i).cat)) fparsed.remove(i);
-                    }
-                    if (fparsed.isEmpty()) {
+                    if (total <= 0) {
                         if (tab == TAB_GUIDE && req == gen) showState("Keine Sender gefunden.", true);
                         return;
                     }
-                    guideChannels.clear();
-                    guideChannels.addAll(fparsed);
+                    guideStore = store;
+                    guideLoaded = true;
                     scheduleAutoRefresh();
-                    String want = prefs.getGuideChannel();
-                    guideSelected = 0;
-                    if (!want.isEmpty()) {
-                        for (int i = 0; i < guideChannels.size(); i++) {
-                            if (guideChannels.get(i).id.equals(want)) { guideSelected = i; break; }
-                        }
-                    }
+                    guideSelected = fsel;
                     guideShownChannelId = "";
                     guideWantedKey = "";
                     guideAdapter.selectedPos = guideSelected;
                     guideAdapter.notifyDataSetChanged();
                     if (tab != TAB_GUIDE || req != gen) return;
-                    final int sel = guideSelected;
                     catList.post(() -> {
-                        if (!destroyed && tab == TAB_GUIDE && sel < guideChannels.size()) catList.setSelection(sel);
+                        if (!destroyed && tab == TAB_GUIDE && fsel < guideCount()) catList.setSelection(fsel);
                     });
                     showGuideForSelection();
                     if (overviewDayFor != dayStart(0) && !overviewLoading) loadTodayOverview();
@@ -1527,8 +1770,9 @@ public class MainActivity extends Activity {
 
     private void selectGuideAt(int position) {
         if (tab != TAB_GUIDE || destroyed) return;
-        if (position < 0 || position >= guideChannels.size()) return;
-        Models.Tile ch = guideChannels.get(position);
+        if (position < 0 || position >= guideCount()) return;
+        Models.Tile ch = guideChannelAt(position);
+        if (ch == null) return;
         if (position == guideSelected && ch.id.equals(guideShownChannelId)) return;
         guideSelected = position;
         prefs.setGuideChannel(ch.id);
@@ -1540,9 +1784,10 @@ public class MainActivity extends Activity {
     }
 
     private void showGuideForSelection() {
-        if (guideChannels.isEmpty()) return;
-        if (guideSelected < 0 || guideSelected >= guideChannels.size()) guideSelected = 0;
-        final Models.Tile ch = guideChannels.get(guideSelected);
+        if (guideCount() <= 0) return;
+        if (guideSelected < 0 || guideSelected >= guideCount()) guideSelected = 0;
+        final Models.Tile ch = guideChannelAt(guideSelected);
+        if (ch == null) return;
         final long dayStart = dayStart(guideDayOffset);
         updateDayLabel();
         guideShownChannelId = ch.id;
@@ -1646,7 +1891,10 @@ public class MainActivity extends Activity {
         if (overviewLoading || overviewDayFor == today) return;
         StringBuilder ids = new StringBuilder();
         int count = 0;
-        for (Models.Tile t : guideChannels) {
+        int totalChannels = guideCount();
+        for (int gi = 0; gi < totalChannels && gi < 200; gi++) {
+            Models.Tile t = guideChannelAt(gi);
+            if (t == null) continue;
             if (t.live != null && t.live.epgId != null && !t.live.epgId.isEmpty()) {
                 if (count > 0) ids.append(',');
                 ids.append(t.id);
@@ -1956,16 +2204,110 @@ public class MainActivity extends Activity {
         if (btnAccCatalog != null) {
             btnAccCatalog.setText(catalogRefreshing ? "Aktualisierung läuft …" : "Liste & TV-Guide aktualisieren");
         }
+        updateCatalogProgressViews();
+    }
+
+    // ---------------------------------------------------------------- catalog progress UI
+
+    private static String fmtData(long bytes) {
+        if (bytes < 0) bytes = 0;
+        if (bytes >= 1073741824L) return String.format(Locale.GERMANY, "%.2f GB", bytes / 1073741824.0);
+        if (bytes >= 1048576L) return String.format(Locale.GERMANY, "%.1f MB", bytes / 1048576.0);
+        return Math.max(0, bytes / 1024L) + " KB";
+    }
+
+    /** Text with the data amount for the list download / import progress bar. */
+    private String catalogProgressText(Catalog.Progress p) {
+        if (p == null || !p.active) return "Aktualisierung läuft …";
+        if (p.phase == Catalog.PHASE_EPG) return "TV-Guide wird geladen …";
+        String name = p.type >= 0 && p.type < 3 ? new String[]{"Live", "Filme", "Serien"}[p.type] : "Liste";
+        String step = "Liste " + (p.type + 1) + "/3";
+        if (p.phase == Catalog.PHASE_DOWNLOAD) {
+            if (p.total > 0) {
+                int pct = (int) Math.min(100L, Math.max(0L, p.bytes * 100L / p.total));
+                return step + " · " + name + "-Liste: " + fmtData(p.bytes) + " von " + fmtData(p.total) + " (" + pct + " %)";
+            }
+            return step + " · " + name + "-Liste: " + fmtData(p.bytes) + " geladen";
+        }
+        if (p.phase == Catalog.PHASE_PARSE) {
+            String items = String.format(Locale.GERMANY, "%,d", p.items) + " Einträge";
+            if (p.total > 0) {
+                int pct = (int) Math.min(100L, Math.max(0L, p.bytes * 100L / p.total));
+                return step + " · " + name + " wird eingelesen: " + fmtData(p.bytes) + " von " + fmtData(p.total) + " (" + pct + " %) · " + items;
+            }
+            return step + " · " + name + " wird eingelesen: " + fmtData(p.bytes) + " · " + items;
+        }
+        return step + " · " + name + ": Kategorien werden geladen …";
+    }
+
+    private void applyCatalogProgress(ProgressBar bar, Catalog.Progress p) {
+        if (bar == null) return;
+        boolean indeterminate = p == null || !p.active || p.total <= 0
+                || p.phase == Catalog.PHASE_PREPARE || p.phase == Catalog.PHASE_EPG;
+        if (indeterminate) {
+            if (bar.isIndeterminate()) return;
+            bar.setIndeterminate(true);
+        } else {
+            bar.setIndeterminate(false);
+            int prog = (int) Math.min(1000L, Math.max(0L, p.bytes * 1000L / p.total));
+            bar.setProgress(prog);
+        }
+    }
+
+    private void updateCatalogProgressViews() {
+        if (destroyed) return;
+        Catalog.Progress p = Catalog.progress();
+        boolean active = catalogRefreshing;
+        if (accCatalogProgress != null) {
+            accCatalogProgress.setVisibility(active ? View.VISIBLE : View.GONE);
+            tvAccCatalogProgress.setVisibility(active ? View.VISIBLE : View.GONE);
+            if (active) {
+                applyCatalogProgress(accCatalogProgress, p);
+                tvAccCatalogProgress.setText(catalogProgressText(p));
+            }
+        }
+        if (catalogProgress != null) {
+            boolean showMain = active && showingCatalogProgress && stateBox.getVisibility() == View.VISIBLE;
+            catalogProgress.setVisibility(showMain ? View.VISIBLE : View.GONE);
+            tvCatalogProgress.setVisibility(showMain ? View.VISIBLE : View.GONE);
+            if (showMain) {
+                applyCatalogProgress(catalogProgress, p);
+                tvCatalogProgress.setText(catalogProgressText(p));
+            }
+        }
+    }
+
+    /** Replaces the spinner on the main screen while the local lists are downloaded and imported. */
+    private void showCatalogProgressState() {
+        showingCatalogProgress = true;
+        pagedMode = false;
+        pagedTiles = null;
+        tiles.clear();
+        notifyTileAdapters();
+        loading.setVisibility(View.GONE);
+        grid.setVisibility(View.INVISIBLE);
+        liveList.setVisibility(View.GONE);
+        guidePane.setVisibility(View.GONE);
+        stateBox.setVisibility(View.VISIBLE);
+        tvState.setText("Lokale Listen werden geladen …");
+        btnRetry.setVisibility(View.GONE);
+        updateCatalogProgressViews();
     }
 
     // ---------------------------------------------------------------- local catalog refresh
+
+    private boolean autoRefreshAllowed() {
+        return lastAutoRefreshTry == 0 || System.currentTimeMillis() - lastAutoRefreshTry >= AUTO_RETRY_MS;
+    }
 
     private void scheduleAutoRefresh() {
         if (destroyed || !ready) return;
         ui.removeCallbacks(autoRefreshTask);
         long delay;
         if (!Catalog.hasAnyData(this)) {
-            delay = 5L * 60L * 1000L;
+            long sinceTry = System.currentTimeMillis() - lastAutoRefreshTry;
+            if (lastAutoRefreshTry > 0 && sinceTry < AUTO_RETRY_MS) delay = AUTO_RETRY_MS - sinceTry;
+            else delay = 1500L;
         } else if (Catalog.needsRefresh(this)) {
             long sinceTry = System.currentTimeMillis() - lastAutoRefreshTry;
             if (lastAutoRefreshTry > 0 && sinceTry < AUTO_RETRY_MS) delay = AUTO_RETRY_MS - sinceTry;
@@ -1980,9 +2322,8 @@ public class MainActivity extends Activity {
 
     private void maybeAutoRefresh() {
         if (destroyed || catalogRefreshing || prefs == null || !prefs.isLoggedIn()) return;
-        if (!Catalog.hasAnyData(this) || !Catalog.needsRefresh(this)) return;
-        long now = System.currentTimeMillis();
-        if (lastAutoRefreshTry > 0 && now - lastAutoRefreshTry < AUTO_RETRY_MS) return;
+        if (!Catalog.needsRefresh(this)) return;
+        if (!autoRefreshAllowed()) return;
         startCatalogRefresh(false);
     }
 
@@ -1992,31 +2333,48 @@ public class MainActivity extends Activity {
             return;
         }
         if (prefs == null || !prefs.isLoggedIn()) return;
-        if (!manual && !Catalog.hasAnyData(this)) return;
         catalogRefreshing = true;
         lastAutoRefreshTry = System.currentTimeMillis();
         updateCatalogLabel();
+        ui.removeCallbacks(catalogProgressTask);
+        ui.post(catalogProgressTask);
         if (manual) Toast.makeText(this, "Liste und TV-Guide werden aktualisiert …", Toast.LENGTH_SHORT).show();
         exec.execute(() -> {
             final Catalog.RefreshResult res = Catalog.refreshAll(MainActivity.this, api, manual);
             ui.post(() -> {
                 if (destroyed) return;
                 catalogRefreshing = false;
+                ui.removeCallbacks(catalogProgressTask);
                 if (res.sessionError != null) {
+                    updateCatalogProgressViews();
                     sessionLost(res.sessionError.getMessage());
                     return;
                 }
-                if (res.listsChanged || res.epgChanged) {
+                boolean changed = res.listsChanged || res.epgChanged;
+                if (changed) {
                     clearCatalogMemory();
                     if (!searchMode) {
                         if (tab == TAB_GUIDE) {
                             enterGuide();
                         } else if (tab <= TAB_SERIES) {
-                            switchTab(tab);
+                            if (Catalog.hasType(this, tab)) {
+                                switchTab(tab);
+                            } else {
+                                String msg = res.error.isEmpty()
+                                        ? "Die Listen konnten nicht geladen werden."
+                                        : "Die Listen konnten nicht geladen werden.\n" + res.error;
+                                showState(msg, true);
+                            }
                         }
                     }
+                } else if (!searchMode && tab <= TAB_SERIES && !Catalog.hasType(this, tab)) {
+                    String msg = res.error.isEmpty()
+                            ? "Die Listen konnten nicht geladen werden."
+                            : "Die Listen konnten nicht geladen werden.\n" + res.error;
+                    showState(msg, true);
                 }
                 updateCatalogLabel();
+                updateCatalogProgressViews();
                 if (manual) {
                     if (!res.error.isEmpty()) {
                         Toast.makeText(MainActivity.this, "Aktualisiert, mit Hinweis: " + res.error, Toast.LENGTH_LONG).show();
@@ -2033,6 +2391,8 @@ public class MainActivity extends Activity {
         catsMem.clear();
         epgCache.clear();
         liveEpgGen++;
+        liveEpgPending.clear();
+        liveEpgRetryAt.clear();
         resetGuide();
     }
 
@@ -2770,10 +3130,10 @@ public class MainActivity extends Activity {
         int selectedPos = -1;
 
         @Override
-        public int getCount() { return guideChannels.size(); }
+        public int getCount() { return guideCount(); }
 
         @Override
-        public Object getItem(int position) { return guideChannels.get(position); }
+        public Object getItem(int position) { return guideChannelAt(position); }
 
         @Override
         public long getItemId(int position) { return position; }
@@ -2782,9 +3142,14 @@ public class MainActivity extends Activity {
         public View getView(int position, View convertView, ViewGroup parent) {
             View v = convertView;
             if (v == null) v = LayoutInflater.from(MainActivity.this).inflate(R.layout.item_guide_channel, parent, false);
-            Models.Tile t = guideChannels.get(position);
+            Models.Tile t = guideChannelAt(position);
             TextView name = v.findViewById(R.id.tvGcName);
             TextView now = v.findViewById(R.id.tvGcNow);
+            if (t == null) {
+                name.setText("");
+                now.setText("");
+                return v;
+            }
             name.setText(t.name);
             now.setText(nowTitle(t.id));
             boolean sel = position == selectedPos;
@@ -2858,10 +3223,10 @@ public class MainActivity extends Activity {
     /** Live channels as a list: name and current programme under it (comfort view). */
     private class LiveAdapter extends BaseAdapter {
         @Override
-        public int getCount() { return tiles.size(); }
+        public int getCount() { return pagedMode ? (pagedTiles == null ? 0 : pagedTiles.size()) : tiles.size(); }
 
         @Override
-        public Object getItem(int position) { return tiles.get(position); }
+        public Object getItem(int position) { return getTileAt(position); }
 
         @Override
         public long getItemId(int position) { return position; }
@@ -2870,25 +3235,33 @@ public class MainActivity extends Activity {
         public View getView(int position, View convertView, ViewGroup parent) {
             View v = convertView;
             if (v == null) v = LayoutInflater.from(MainActivity.this).inflate(R.layout.item_live_channel, parent, false);
-            Models.Tile t = tiles.get(position);
             ImageView logo = v.findViewById(R.id.ivLcLogo);
             TextView name = v.findViewById(R.id.tvLcName);
             TextView now = v.findViewById(R.id.tvLcNow);
+            Models.Tile t = getTileAt(position);
+            if (t == null) {
+                name.setText("");
+                now.setText("");
+                now.setVisibility(View.GONE);
+                return v;
+            }
             name.setText(t.name);
             ImageLoader.load(t.logo, logo);
             String line = liveNowLine(t.id);
             now.setText(line);
             now.setVisibility(line.isEmpty() ? View.GONE : View.VISIBLE);
+            // Only the visible block of channels asks for its EPG (never all 800,000).
+            ensureLiveEpgPosition(position);
             return v;
         }
     }
 
     private class TileAdapter extends BaseAdapter {
         @Override
-        public int getCount() { return tiles.size(); }
+        public int getCount() { return pagedMode ? (pagedTiles == null ? 0 : pagedTiles.size()) : tiles.size(); }
 
         @Override
-        public Object getItem(int position) { return tiles.get(position); }
+        public Object getItem(int position) { return getTileAt(position); }
 
         @Override
         public long getItemId(int position) { return position; }
@@ -2897,11 +3270,17 @@ public class MainActivity extends Activity {
         public View getView(int position, View convertView, ViewGroup parent) {
             View v = convertView;
             if (v == null) v = LayoutInflater.from(MainActivity.this).inflate(R.layout.item_tile, parent, false);
-            Models.Tile t = tiles.get(position);
+            Models.Tile t = getTileAt(position);
             ImageView iv = v.findViewById(R.id.ivLogo);
             TextView name = v.findViewById(R.id.tvName);
             TextView sub = v.findViewById(R.id.tvSub);
             ProgressBar pb = v.findViewById(R.id.progress);
+            if (t == null) {
+                name.setText("");
+                sub.setVisibility(View.GONE);
+                pb.setVisibility(View.GONE);
+                return v;
+            }
             name.setText(t.name);
             if (t.sub == null || t.sub.isEmpty()) {
                 sub.setVisibility(View.GONE);

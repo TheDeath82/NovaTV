@@ -11,7 +11,6 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -24,6 +23,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -33,16 +33,26 @@ import java.util.Map;
  * Local TiViMate-style catalog: live channels, movies and series are stored
  * separately in an SQLite database on the device. Lists are downloaded as
  * streams (up to 2 GB each) and written to the database without loading the
- * whole list into memory. Every read (categories, category lists, search,
+ * whole list into memory. Every read (categories, category pages, search,
  * guide channels) comes from the local database.
  */
 final class Catalog {
     static final int TYPE_LIVE = 0;
     static final int TYPE_VOD = 1;
     static final int TYPE_SERIES = 2;
+    /** Pseudo category for entries without a provider category. */
+    static final String CAT_NOCAT = "__nocat__";
+    /** Rows loaded per page; keeps memory small even for hundreds of thousands of channels. */
+    static final int PAGE_SIZE = 80;
     static final long REFRESH_MS = 12L * 60L * 60L * 1000L;
     /** Maximum size of one list download (2 GB; at least 1 GB as requested). */
     static final long MAX_DOWNLOAD_BYTES = 2L * 1024L * 1024L * 1024L;
+
+    static final int PHASE_IDLE = 0;
+    static final int PHASE_PREPARE = 1;
+    static final int PHASE_DOWNLOAD = 2;
+    static final int PHASE_PARSE = 3;
+    static final int PHASE_EPG = 4;
 
     private static final String[] CAT_ACTIONS = {"get_live_categories", "get_vod_categories", "get_series_categories"};
     private static final String[] LIST_ACTIONS = {"get_live_streams", "get_vod_streams", "get_series"};
@@ -50,7 +60,34 @@ final class Catalog {
     private static final String[] PREFIXES = {"live", "vod", "series"};
 
     private static final Object REFRESH_LOCK = new Object();
-    private static final Object DB_LOCK = new Object();
+    private static final Object SCHEMA_LOCK = new Object();
+
+    /** Snapshot of the running list refresh for the progress bar (download bytes and parse bytes). */
+    static final class Progress {
+        final boolean active;
+        final int type;
+        final int phase;
+        final long bytes;
+        final long total;
+        final long items;
+
+        Progress(boolean active, int type, int phase, long bytes, long total, long items) {
+            this.active = active;
+            this.type = type;
+            this.phase = phase;
+            this.bytes = bytes;
+            this.total = total;
+            this.items = items;
+        }
+    }
+
+    private static volatile Progress progress = new Progress(false, 0, PHASE_IDLE, 0, -1, 0);
+
+    static Progress progress() { return progress; }
+
+    private static void setProgress(boolean active, int type, int phase, long bytes, long total, long items) {
+        progress = new Progress(active, type, phase, bytes, total, items);
+    }
 
     private Catalog() { }
 
@@ -67,11 +104,33 @@ final class Catalog {
     }
 
     private static SQLiteDatabase open(Context ctx) {
-        SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(dbFile(ctx), null);
-        db.execSQL("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
-        db.execSQL("CREATE TABLE IF NOT EXISTS categories (type INTEGER NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, ord INTEGER NOT NULL, PRIMARY KEY(type, id))");
-        db.execSQL("CREATE TABLE IF NOT EXISTS items (type INTEGER NOT NULL, id TEXT NOT NULL, cat TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, name_lc TEXT NOT NULL DEFAULT '', logo TEXT NOT NULL DEFAULT '', ext TEXT NOT NULL DEFAULT '', sub TEXT NOT NULL DEFAULT '', epg_id TEXT NOT NULL DEFAULT '', arch INTEGER NOT NULL DEFAULT 0, ord INTEGER NOT NULL, PRIMARY KEY(type, id))");
-        db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_type_cat ON items(type, cat, ord)");
+        // Open in WAL mode directly so concurrent readers (UI) and the list import do not block each other.
+        SQLiteDatabase db = SQLiteDatabase.openDatabase(dbFile(ctx).getPath(), null,
+                SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.CREATE_IF_NECESSARY
+                        | SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING);
+        try { db.execSQL("PRAGMA busy_timeout=10000"); } catch (Throwable ignored) { }
+        // Version 1 = current schema. CREATE statements run only once (not during a running import).
+        if (db.getVersion() < 1) {
+            synchronized (SCHEMA_LOCK) {
+                if (db.getVersion() < 1) {
+                    Cursor c = null;
+                    try {
+                        c = db.rawQuery("PRAGMA journal_mode=WAL", null);
+                        if (c != null) c.moveToFirst();
+                    } catch (Throwable ignored) {
+                    } finally {
+                        if (c != null) try { c.close(); } catch (Throwable ignored) { }
+                    }
+                    db.execSQL("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
+                    db.execSQL("CREATE TABLE IF NOT EXISTS categories (type INTEGER NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, ord INTEGER NOT NULL, PRIMARY KEY(type, id))");
+                    db.execSQL("CREATE TABLE IF NOT EXISTS items (type INTEGER NOT NULL, id TEXT NOT NULL, cat TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, name_lc TEXT NOT NULL DEFAULT '', logo TEXT NOT NULL DEFAULT '', ext TEXT NOT NULL DEFAULT '', sub TEXT NOT NULL DEFAULT '', epg_id TEXT NOT NULL DEFAULT '', arch INTEGER NOT NULL DEFAULT 0, ord INTEGER NOT NULL, PRIMARY KEY(type, id))");
+                    db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_type_cat ON items(type, cat, ord)");
+                    db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_type_ord ON items(type, ord)");
+                    db.execSQL("CREATE TABLE IF NOT EXISTS epg_ids (epg TEXT PRIMARY KEY)");
+                    db.setVersion(1);
+                }
+            }
+        }
         return db;
     }
 
@@ -102,7 +161,12 @@ final class Catalog {
     /** Refreshes one type (Live, Filme or Serien) from the provider; keeps the old data on failure. */
     static int refreshType(Context ctx, Api api, int type) throws IOException, JSONException {
         synchronized (REFRESH_LOCK) {
-            return refreshTypeInternal(ctx, api, type);
+            setProgress(true, type, PHASE_PREPARE, 0, -1, 0);
+            try {
+                return refreshTypeInternal(ctx, api, type);
+            } finally {
+                setProgress(false, 0, PHASE_IDLE, 0, -1, 0);
+            }
         }
     }
 
@@ -110,7 +174,12 @@ final class Catalog {
     static void ensureType(Context ctx, Api api, int type) throws IOException, JSONException {
         synchronized (REFRESH_LOCK) {
             if (hasTypeInternal(ctx, type)) return;
-            refreshTypeInternal(ctx, api, type);
+            setProgress(true, type, PHASE_PREPARE, 0, -1, 0);
+            try {
+                refreshTypeInternal(ctx, api, type);
+            } finally {
+                setProgress(false, 0, PHASE_IDLE, 0, -1, 0);
+            }
         }
     }
 
@@ -121,34 +190,36 @@ final class Catalog {
     static RefreshResult refreshAll(Context ctx, Api api, boolean force) {
         RefreshResult res = new RefreshResult();
         synchronized (REFRESH_LOCK) {
-            boolean allOk = true;
-            for (int t = 0; t < 3; t++) {
-                boolean fresh = isTypeFreshInternal(ctx, t);
-                if (!force && fresh) {
-                    res.counts[t] = countItemsInternal(ctx, t);
-                    continue;
-                }
-                try {
-                    res.counts[t] = refreshTypeInternal(ctx, api, t);
-                    res.listsChanged = true;
-                } catch (Api.ApiException ae) {
-                    if (Api.isSessionError(ae.code)) {
-                        res.sessionError = ae;
-                        return res;
+            setProgress(true, 0, PHASE_PREPARE, 0, -1, 0);
+            try {
+                boolean allOk = true;
+                for (int t = 0; t < 3; t++) {
+                    boolean fresh = isTypeFreshInternal(ctx, t);
+                    if (!force && fresh) {
+                        res.counts[t] = countItemsInternal(ctx, t);
+                        continue;
                     }
-                    allOk = false;
-                    res.error = addError(res.error, TYPE_NAMES[t] + ": " + ae.getMessage());
-                } catch (Exception e) {
-                    allOk = false;
-                    res.error = addError(res.error, TYPE_NAMES[t] + ": " + safeMessage(e));
+                    setProgress(true, t, PHASE_PREPARE, 0, -1, 0);
+                    try {
+                        res.counts[t] = refreshTypeInternal(ctx, api, t);
+                        res.listsChanged = true;
+                    } catch (Api.ApiException ae) {
+                        if (Api.isSessionError(ae.code)) {
+                            res.sessionError = ae;
+                            return res;
+                        }
+                        allOk = false;
+                        res.error = addError(res.error, TYPE_NAMES[t] + ": " + ae.getMessage());
+                    } catch (Exception e) {
+                        allOk = false;
+                        res.error = addError(res.error, TYPE_NAMES[t] + ": " + safeMessage(e));
+                    }
                 }
-            }
-            boolean complete = true;
-            for (int t = 0; t < 3; t++) {
-                if (!isTypeFreshInternal(ctx, t)) complete = false;
-            }
-            if (complete && allOk) {
-                synchronized (DB_LOCK) {
+                boolean complete = true;
+                for (int t = 0; t < 3; t++) {
+                    if (!isTypeFreshInternal(ctx, t)) complete = false;
+                }
+                if (complete && allOk) {
                     SQLiteDatabase db = null;
                     try {
                         db = open(ctx);
@@ -158,27 +229,30 @@ final class Catalog {
                         if (db != null) db.close();
                     }
                 }
-            }
-            // TV guide: direct mode refreshes its local XMLTV cache, server mode clears local EPG windows.
-            try {
-                if (new Prefs(ctx).isDirect()) {
-                    Boolean ok = DirectEpg.refreshIfNeeded(ctx, force);
-                    if (ok == null) {
-                        // still fresh; nothing to do
-                    } else if (ok) {
+                // TV guide: direct mode refreshes its local XMLTV cache, server mode clears local EPG windows.
+                setProgress(true, TYPE_LIVE, PHASE_EPG, 0, -1, 0);
+                try {
+                    if (new Prefs(ctx).isDirect()) {
+                        Boolean ok = DirectEpg.refreshIfNeeded(ctx, force);
+                        if (ok == null) {
+                            // still fresh; nothing to do
+                        } else if (ok) {
+                            res.epgChanged = true;
+                        } else {
+                            res.error = addError(res.error, "TV-Guide: Aktualisierung fehlgeschlagen.");
+                        }
+                    } else if (force || res.listsChanged) {
+                        Api.clearEpgCache(ctx);
                         res.epgChanged = true;
-                    } else {
-                        res.error = addError(res.error, "TV-Guide: Aktualisierung fehlgeschlagen.");
                     }
-                } else if (force || res.listsChanged) {
-                    Api.clearEpgCache(ctx);
-                    res.epgChanged = true;
+                } catch (Throwable t) {
+                    res.error = addError(res.error, "TV-Guide: " + safeMessage(t));
                 }
-            } catch (Throwable t) {
-                res.error = addError(res.error, "TV-Guide: " + safeMessage(t));
+                return res;
+            } finally {
+                setProgress(false, 0, PHASE_IDLE, 0, -1, 0);
             }
         }
-        return res;
     }
 
     private static String addError(String old, String msg) {
@@ -193,6 +267,7 @@ final class Catalog {
 
     private static int refreshTypeInternal(Context ctx, Api api, int type) throws IOException, JSONException {
         Prefs prefs = new Prefs(ctx);
+        setProgress(true, type, PHASE_PREPARE, 0, -1, 0);
         JSONObject cr = api.xtream(prefs.getServer(), prefs.getToken(), CAT_ACTIONS[type], null);
         List<Models.Category> catList = Models.parseCategories(Api.asArray(cr));
 
@@ -200,6 +275,8 @@ final class Catalog {
         int count;
         try {
             downloadList(api, type, tmp);
+            long size = tmp.length();
+            setProgress(true, type, PHASE_PARSE, 0, size > 0 ? size : -1, 0);
             count = storeFile(ctx, type, tmp, catList);
         } finally {
             //noinspection ResultOfMethodCallIgnored
@@ -208,7 +285,7 @@ final class Catalog {
         return count;
     }
 
-    /** Streams one full list to a temp file with a hard size limit of 2 GB. */
+    /** Streams one full list to a temp file with a hard size limit of 2 GB and reports bytes. */
     private static void downloadList(Api api, int type, File out) throws IOException {
         HttpURLConnection c = null;
         InputStream in = null;
@@ -230,10 +307,14 @@ final class Catalog {
             if (declared > MAX_DOWNLOAD_BYTES) {
                 throw new IOException("Die Liste ist größer als 2 GB und wurde nicht geladen.");
             }
+            long totalHeader = declared > 0 ? declared : -1;
+            setProgress(true, type, PHASE_DOWNLOAD, 0, totalHeader, 0);
             in = c.getInputStream();
             fos = new FileOutputStream(out);
-            byte[] buf = new byte[32768];
+            byte[] buf = new byte[65536];
             long total = 0;
+            long lastBytes = 0;
+            long lastTime = System.currentTimeMillis();
             int n;
             while ((n = in.read(buf)) > 0) {
                 total += n;
@@ -241,7 +322,14 @@ final class Catalog {
                     throw new IOException("Die Liste ist größer als 2 GB und wurde nicht geladen.");
                 }
                 fos.write(buf, 0, n);
+                long now = System.currentTimeMillis();
+                if (total - lastBytes >= 262144 || now - lastTime >= 200) {
+                    setProgress(true, type, PHASE_DOWNLOAD, total, totalHeader, 0);
+                    lastBytes = total;
+                    lastTime = now;
+                }
             }
+            setProgress(true, type, PHASE_DOWNLOAD, total, Math.max(totalHeader, total), 0);
         } finally {
             if (fos != null) try { fos.close(); } catch (Exception ignored) { }
             if (in != null) try { in.close(); } catch (Exception ignored) { }
@@ -291,58 +379,135 @@ final class Catalog {
         SQLiteDatabase db = null;
         SQLiteStatement insCat = null;
         SQLiteStatement insItem = null;
-        synchronized (DB_LOCK) {
-            db = open(ctx);
+        db = open(ctx);
+        try {
+            // Bulk import: one transaction, journal still protects a process crash, faster commit.
+            try { db.execSQL("PRAGMA synchronous=OFF"); } catch (Throwable ignored) { }
+            try { db.execSQL("PRAGMA temp_store=MEMORY"); } catch (Throwable ignored) { }
+            try { db.execSQL("PRAGMA cache_size=-16384"); } catch (Throwable ignored) { }
+            db.beginTransaction();
             try {
-                db.beginTransaction();
-                try {
-                    db.delete("categories", "type=?", new String[]{String.valueOf(type)});
-                    db.delete("items", "type=?", new String[]{String.valueOf(type)});
-                    LinkedHashMap<String, String> allCats = new LinkedHashMap<>();
-                    if (initialCats != null) {
-                        for (Models.Category c : initialCats) {
-                            if (c != null && c.id != null && !c.id.isEmpty() && !allCats.containsKey(c.id)) {
-                                allCats.put(c.id, c.name == null || c.name.isEmpty() ? "Kategorie " + c.id : c.name);
-                            }
+                db.execSQL("DROP INDEX IF EXISTS idx_items_type_cat");
+                db.execSQL("DROP INDEX IF EXISTS idx_items_type_ord");
+                db.delete("categories", "type=?", new String[]{String.valueOf(type)});
+                db.delete("items", "type=?", new String[]{String.valueOf(type)});
+                if (type == TYPE_LIVE) db.delete("epg_ids", null, null);
+                LinkedHashMap<String, String> allCats = new LinkedHashMap<>();
+                if (initialCats != null) {
+                    for (Models.Category c : initialCats) {
+                        if (c != null && c.id != null && !c.id.isEmpty() && !allCats.containsKey(c.id)) {
+                            allCats.put(c.id, c.name == null || c.name.isEmpty() ? "Kategorie " + c.id : c.name);
                         }
                     }
-                    insItem = db.compileStatement("INSERT OR REPLACE INTO items(type,id,cat,name,name_lc,logo,ext,sub,epg_id,arch,ord) VALUES(?,?,?,?,?,?,?,?,?,?,?)");
-                    int count = parseListFile(type, file, insItem, allCats);
-                    insCat = db.compileStatement("INSERT OR REPLACE INTO categories(type,id,name,ord) VALUES(?,?,?,?)");
-                    int ord = 0;
-                    for (Map.Entry<String, String> e : allCats.entrySet()) {
-                        insCat.clearBindings();
-                        insCat.bindLong(1, type);
-                        insCat.bindString(2, e.getKey());
-                        insCat.bindString(3, e.getValue());
-                        insCat.bindLong(4, ord++);
-                        insCat.executeInsert();
-                    }
-                    putMeta(db, typeKey(type), String.valueOf(System.currentTimeMillis()));
-                    db.setTransactionSuccessful();
-                    return count;
-                } finally {
-                    db.endTransaction();
                 }
+                insItem = db.compileStatement("INSERT OR REPLACE INTO items(type,id,cat,name,name_lc,logo,ext,sub,epg_id,arch,ord) VALUES(?,?,?,?,?,?,?,?,?,?,?)");
+                int count;
+                FileInputStream fis = new FileInputStream(file);
+                CountingInputStream cis = new CountingInputStream(fis);
+                try {
+                    ParseState ps = new ParseState(type, file.length(), cis);
+                    count = parseListFile(type, cis, ps, insItem, allCats);
+                    ps.report(true);
+                } finally {
+                    try { cis.close(); } catch (Exception ignored) { }
+                }
+                if (type == TYPE_LIVE) {
+                    db.execSQL("INSERT OR IGNORE INTO epg_ids(epg) SELECT DISTINCT epg_id FROM items WHERE type=0 AND epg_id<>''");
+                }
+                insCat = db.compileStatement("INSERT OR REPLACE INTO categories(type,id,name,ord) VALUES(?,?,?,?)");
+                int ord = 0;
+                for (Map.Entry<String, String> e : allCats.entrySet()) {
+                    insCat.clearBindings();
+                    insCat.bindLong(1, type);
+                    insCat.bindString(2, e.getKey());
+                    insCat.bindString(3, e.getValue());
+                    insCat.bindLong(4, ord++);
+                    insCat.executeInsert();
+                }
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_type_cat ON items(type, cat, ord)");
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_type_ord ON items(type, ord)");
+                putMeta(db, typeKey(type), String.valueOf(System.currentTimeMillis()));
+                db.setTransactionSuccessful();
+                return count;
             } finally {
-                if (insItem != null) try { insItem.close(); } catch (Exception ignored) { }
-                if (insCat != null) try { insCat.close(); } catch (Exception ignored) { }
-                db.close();
+                db.endTransaction();
             }
+        } finally {
+            if (insItem != null) try { insItem.close(); } catch (Exception ignored) { }
+            if (insCat != null) try { insCat.close(); } catch (Exception ignored) { }
+            db.close();
+        }
+    }
+
+    /** Reads bytes of the local list file so the parse progress can show the data amount. */
+    private static final class CountingInputStream extends InputStream {
+        private final InputStream in;
+        private long count;
+
+        CountingInputStream(InputStream in) { this.in = in; }
+
+        long count() { return count; }
+
+        @Override
+        public int read() throws IOException {
+            int b = in.read();
+            if (b >= 0) count++;
+            return b;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            int n = in.read(b, off, len);
+            if (n > 0) count += n;
+            return n;
+        }
+
+        @Override
+        public void close() throws IOException { in.close(); }
+    }
+
+    private static final class ParseState {
+        final int type;
+        final long totalBytes;
+        final CountingInputStream in;
+        long count;
+        long lastReport;
+
+        ParseState(int type, long totalBytes, CountingInputStream in) {
+            this.type = type;
+            this.totalBytes = totalBytes;
+            this.in = in;
+            this.lastReport = System.currentTimeMillis();
+        }
+
+        void itemDone() {
+            count++;
+            if ((count & 511L) == 0L) report(false);
+        }
+
+        void report(boolean force) {
+            long now = System.currentTimeMillis();
+            if (!force && now - lastReport < 200) return;
+            lastReport = now;
+            long read = in.count();
+            long total = totalBytes > 0 ? Math.max(totalBytes, read) : -1;
+            if (totalBytes > 0 && read > totalBytes) read = totalBytes;
+            setProgress(true, type, PHASE_PARSE, read, total, count);
         }
     }
 
     /** Parses a provider list with JsonReader and inserts the items into SQLite. */
-    private static int parseListFile(int type, File file, SQLiteStatement insItem, Map<String, String> allCats)
+    private static int parseListFile(int type, CountingInputStream cis, ParseState ps,
+                                     SQLiteStatement insItem, Map<String, String> allCats)
             throws IOException {
         JsonReader r = null;
         try {
-            r = new JsonReader(new InputStreamReader(skipToJsonStart(file), "UTF-8"));
+            r = new JsonReader(new InputStreamReader(skipToJsonStart(cis), "UTF-8"));
             r.setLenient(true);
             JsonToken first = r.peek();
             if (first == JsonToken.BEGIN_ARRAY) {
                 r.beginArray();
-                int n = readItemArray(r, type, insItem, allCats);
+                int n = readItemArray(r, type, insItem, allCats, ps);
                 r.endArray();
                 return n;
             }
@@ -360,7 +525,7 @@ final class Catalog {
                     JsonToken vt = r.peek();
                     if (vt == JsonToken.BEGIN_ARRAY) {
                         r.beginArray();
-                        count += readItemArray(r, type, insItem, allCats);
+                        count += readItemArray(r, type, insItem, allCats, ps);
                         r.endArray();
                         sawArray = true;
                     } else if ("user_info".equals(k) && vt == JsonToken.BEGIN_OBJECT) {
@@ -385,7 +550,6 @@ final class Catalog {
                     } else if ("message".equals(k)) {
                         errMsg = nextScalar(r);
                     } else {
-                        if (vt == JsonToken.END_OBJECT) break;
                         r.skipValue();
                     }
                 }
@@ -414,9 +578,8 @@ final class Catalog {
     }
 
     /** Some providers write a BOM or warning text before the JSON array/object. */
-    private static InputStream skipToJsonStart(File file) throws IOException {
-        FileInputStream fis = new FileInputStream(file);
-        PushbackInputStream pin = new PushbackInputStream(new BufferedInputStream(fis, 32768), 1);
+    private static InputStream skipToJsonStart(InputStream raw) throws IOException {
+        PushbackInputStream pin = new PushbackInputStream(new BufferedInputStream(raw, 65536), 1);
         for (int i = 0; i < 65536; i++) {
             int b = pin.read();
             if (b < 0) break;
@@ -438,7 +601,8 @@ final class Catalog {
         return "";
     }
 
-    private static int readItemArray(JsonReader r, int type, SQLiteStatement st, Map<String, String> allCats) throws IOException {
+    private static int readItemArray(JsonReader r, int type, SQLiteStatement st,
+                                     Map<String, String> allCats, ParseState ps) throws IOException {
         int count = 0;
         int ord = 0;
         while (r.hasNext()) {
@@ -447,6 +611,7 @@ final class Catalog {
                 continue;
             }
             if (readItem(r, type, st, allCats, ord)) {
+                ps.itemDone();
                 count++;
                 ord++;
             }
@@ -454,7 +619,8 @@ final class Catalog {
         return count;
     }
 
-    private static boolean readItem(JsonReader r, int type, SQLiteStatement st, Map<String, String> allCats, int ord) throws IOException {
+    private static boolean readItem(JsonReader r, int type, SQLiteStatement st,
+                                    Map<String, String> allCats, int ord) throws IOException {
         String streamId = "";
         String altId = "";
         String seriesId = "";
@@ -556,9 +722,7 @@ final class Catalog {
     // ------------------------------------------------------------ local reads
 
     static boolean hasType(Context ctx, int type) {
-        synchronized (DB_LOCK) {
-            return hasTypeInternal(ctx, type);
-        }
+        return hasTypeInternal(ctx, type);
     }
 
     private static boolean hasTypeInternal(Context ctx, int type) {
@@ -602,61 +766,53 @@ final class Catalog {
     }
 
     static boolean hasAnyData(Context ctx) {
-        synchronized (DB_LOCK) {
-            for (int t = 0; t < 3; t++) {
-                if (hasTypeInternal(ctx, t)) return true;
-            }
-            return false;
+        for (int t = 0; t < 3; t++) {
+            if (hasTypeInternal(ctx, t)) return true;
         }
+        return false;
     }
 
     static boolean needsRefresh(Context ctx) {
-        synchronized (DB_LOCK) {
-            for (int t = 0; t < 3; t++) {
-                if (!isTypeFreshInternal(ctx, t)) return true;
-            }
+        for (int t = 0; t < 3; t++) {
+            if (!isTypeFreshInternal(ctx, t)) return true;
         }
         // Direct mode stores the TV guide locally too: it reloads after 12 hours even when the lists are fresh.
         return new Prefs(ctx).isDirect() && DirectEpg.millisUntilRefresh(ctx) <= 0;
     }
 
     static long lastUpdated(Context ctx) {
-        synchronized (DB_LOCK) {
-            SQLiteDatabase db = null;
-            try {
-                db = open(ctx);
-                long at = metaLong(db, "lists_at");
-                if (at > 0) return at;
-                long newest = 0;
-                for (int t = 0; t < 3; t++) newest = Math.max(newest, metaLong(db, typeKey(t)));
-                return newest;
-            } catch (Exception e) {
-                return 0;
-            } finally {
-                if (db != null) db.close();
-            }
+        SQLiteDatabase db = null;
+        try {
+            db = open(ctx);
+            long at = metaLong(db, "lists_at");
+            if (at > 0) return at;
+            long newest = 0;
+            for (int t = 0; t < 3; t++) newest = Math.max(newest, metaLong(db, typeKey(t)));
+            return newest;
+        } catch (Exception e) {
+            return 0;
+        } finally {
+            if (db != null) db.close();
         }
     }
 
     static long millisUntilRefresh(Context ctx) {
         long listMs;
-        synchronized (DB_LOCK) {
-            SQLiteDatabase db = null;
-            try {
-                db = open(ctx);
-                long oldest = -1;
-                for (int t = 0; t < 3; t++) {
-                    long at = metaLong(db, typeKey(t));
-                    if (at <= 0) return 0;
-                    if (oldest < 0 || at < oldest) oldest = at;
-                }
-                if (oldest <= 0) return 0;
-                listMs = Math.max(0, oldest + REFRESH_MS - System.currentTimeMillis());
-            } catch (Exception e) {
-                return 0;
-            } finally {
-                if (db != null) db.close();
+        SQLiteDatabase db = null;
+        try {
+            db = open(ctx);
+            long oldest = -1;
+            for (int t = 0; t < 3; t++) {
+                long at = metaLong(db, typeKey(t));
+                if (at <= 0) return 0;
+                if (oldest < 0 || at < oldest) oldest = at;
             }
+            if (oldest <= 0) return 0;
+            listMs = Math.max(0, oldest + REFRESH_MS - System.currentTimeMillis());
+        } catch (Exception e) {
+            return 0;
+        } finally {
+            if (db != null) db.close();
         }
         if (new Prefs(ctx).isDirect()) {
             listMs = Math.min(listMs, DirectEpg.millisUntilRefresh(ctx));
@@ -666,23 +822,21 @@ final class Catalog {
 
     static List<Models.Category> loadCategories(Context ctx, int type) {
         ArrayList<Models.Category> out = new ArrayList<>();
-        synchronized (DB_LOCK) {
-            SQLiteDatabase db = null;
-            Cursor c = null;
-            try {
-                db = open(ctx);
-                c = db.rawQuery("SELECT id, name FROM categories WHERE type=? ORDER BY ord", new String[]{String.valueOf(type)});
-                while (c.moveToNext()) out.add(new Models.Category(c.getString(0), c.getString(1)));
-            } catch (Exception ignored) {
-            } finally {
-                if (c != null) c.close();
-                if (db != null) db.close();
-            }
+        SQLiteDatabase db = null;
+        Cursor c = null;
+        try {
+            db = open(ctx);
+            c = db.rawQuery("SELECT id, name FROM categories WHERE type=? ORDER BY ord", new String[]{String.valueOf(type)});
+            while (c.moveToNext()) out.add(new Models.Category(c.getString(0), c.getString(1)));
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+            if (db != null) db.close();
         }
         return out;
     }
 
-    private static final String ITEM_COLUMNS = "id, cat, name, logo, ext, sub, epg_id, arch";
+    private static final String ITEM_COLUMNS = "id, cat, name, logo, ext, sub, epg_id, arch, ord";
 
     private static ArrayList<Models.Tile> queryTiles(SQLiteDatabase db, int type, String where, String[] args) {
         ArrayList<Models.Tile> out = new ArrayList<>();
@@ -704,6 +858,7 @@ final class Catalog {
         t.logo = c.getString(3);
         t.ext = c.getString(4);
         t.sub = c.getString(5);
+        t.ord = c.getInt(8);
         if (type == TYPE_LIVE) {
             t.kind = "live";
             t.ext = "ts";
@@ -714,6 +869,7 @@ final class Catalog {
             lc.catId = t.cat;
             lc.epgId = c.getString(6);
             lc.archiveDays = c.getInt(7);
+            lc.ord = t.ord;
             t.live = lc;
         } else if (type == TYPE_VOD) {
             t.kind = "movie";
@@ -725,82 +881,403 @@ final class Catalog {
         return t;
     }
 
+    private static ArrayList<String> hiddenIds(List<String> hiddenCats, int type) {
+        ArrayList<String> ids = new ArrayList<>();
+        if (hiddenCats == null || hiddenCats.isEmpty()) return ids;
+        String prefix = PREFIXES[type] + ":";
+        for (String h : hiddenCats) {
+            if (h != null && h.startsWith(prefix)) {
+                String id = h.substring(prefix.length());
+                if (!id.isEmpty() && ids.size() < 500) ids.add(id);
+            }
+        }
+        return ids;
+    }
+
+    /** SQL filter for one type, optional category and optional hidden categories. */
+    private static void appendFilter(StringBuilder sql, ArrayList<String> args, int type,
+                                     String catId, List<String> hiddenCats) {
+        sql.append("type=?");
+        args.add(String.valueOf(type));
+        if (CAT_NOCAT.equals(catId)) {
+            sql.append(" AND cat=''");
+        } else if (catId != null) {
+            sql.append(" AND cat=?");
+            args.add(catId);
+        }
+        ArrayList<String> hids = hiddenIds(hiddenCats, type);
+        if (!hids.isEmpty()) {
+            sql.append(" AND (cat='' OR cat NOT IN (");
+            for (int i = 0; i < hids.size(); i++) {
+                if (i > 0) sql.append(',');
+                sql.append('?');
+            }
+            sql.append("))");
+            args.addAll(hids);
+        }
+    }
+
+    static int countItems(Context ctx, int type, String catId, List<String> hiddenCats) {
+        SQLiteDatabase db = null;
+        Cursor c = null;
+        try {
+            db = open(ctx);
+            StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM items WHERE ");
+            ArrayList<String> args = new ArrayList<>();
+            appendFilter(sql, args, type, catId, hiddenCats);
+            c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
+            return c.moveToFirst() ? c.getInt(0) : 0;
+        } catch (Exception e) {
+            return 0;
+        } finally {
+            if (c != null) c.close();
+            if (db != null) db.close();
+        }
+    }
+
+    static int countItems(Context ctx, int type, String catId) {
+        return countItems(ctx, type, catId, null);
+    }
+
+    static int countUncategorized(Context ctx, int type) {
+        return countItems(ctx, type, CAT_NOCAT, null);
+    }
+
     /** Items of one category from the local database (live, movies or series). */
     static List<Models.Tile> loadItems(Context ctx, int type, String catId) {
-        synchronized (DB_LOCK) {
-            SQLiteDatabase db = null;
-            try {
-                db = open(ctx);
-                return queryTiles(db, type, "type=? AND (cat=? OR cat='')",
-                        new String[]{String.valueOf(type), catId == null ? "" : catId});
-            } catch (Exception e) {
-                return new ArrayList<>();
-            } finally {
-                if (db != null) db.close();
-            }
+        SQLiteDatabase db = null;
+        try {
+            db = open(ctx);
+            StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
+            ArrayList<String> args = new ArrayList<>();
+            appendFilter(sql, args, type, catId, null);
+            return queryTiles(db, type, sql.toString().substring(sql.indexOf("WHERE ") + 6), args.toArray(new String[0]));
+        } catch (Exception e) {
+            return new ArrayList<>();
+        } finally {
+            if (db != null) db.close();
         }
     }
 
-    /** All live channels (category empty/null) or one live category, ordered as stored. */
+    /** One page by index (OFFSET), used for the first page, jumps and saving the guide channel. */
+    static List<Models.Tile> loadItemsAt(Context ctx, int type, String catId, List<String> hiddenCats,
+                                         int offset, int limit) {
+        ArrayList<Models.Tile> out = new ArrayList<>();
+        if (limit <= 0) return out;
+        SQLiteDatabase db = null;
+        Cursor c = null;
+        try {
+            db = open(ctx);
+            StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
+            ArrayList<String> args = new ArrayList<>();
+            appendFilter(sql, args, type, catId, hiddenCats);
+            sql.append(" ORDER BY ord LIMIT ").append(limit).append(" OFFSET ").append(Math.max(0, offset));
+            c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
+            while (c.moveToNext()) out.add(tileFromCursor(type, c));
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+            if (db != null) db.close();
+        }
+        return out;
+    }
+
+    /** Next page after the given order number (keyset): fast also for position 700,000. */
+    static List<Models.Tile> loadItemsAfter(Context ctx, int type, String catId, List<String> hiddenCats,
+                                            int afterOrd, int limit) {
+        ArrayList<Models.Tile> out = new ArrayList<>();
+        if (limit <= 0) return out;
+        SQLiteDatabase db = null;
+        Cursor c = null;
+        try {
+            db = open(ctx);
+            StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
+            ArrayList<String> args = new ArrayList<>();
+            appendFilter(sql, args, type, catId, hiddenCats);
+            sql.append(" AND ord>").append(afterOrd).append(" ORDER BY ord LIMIT ").append(limit);
+            c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
+            while (c.moveToNext()) out.add(tileFromCursor(type, c));
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+            if (db != null) db.close();
+        }
+        return out;
+    }
+
+    /** All live channels of a category as tiles (only for small lists; UI uses pages). */
     static List<Models.Tile> loadLiveTiles(Context ctx, String catId) {
-        synchronized (DB_LOCK) {
-            SQLiteDatabase db = null;
-            try {
-                db = open(ctx);
-                if (catId == null || catId.isEmpty()) {
-                    return queryTiles(db, TYPE_LIVE, "type=?", new String[]{String.valueOf(TYPE_LIVE)});
+        return loadItems(ctx, TYPE_LIVE, catId);
+    }
+
+    /** Index of a live channel within the (hidden-filtered) guide list, or -1. */
+    static int liveIndexForId(Context ctx, String id, List<String> hiddenCats) {
+        if (id == null || id.isEmpty()) return -1;
+        SQLiteDatabase db = null;
+        Cursor c = null;
+        try {
+            db = open(ctx);
+            int ord;
+            c = db.rawQuery("SELECT ord, cat FROM items WHERE type=0 AND id=?", new String[]{id});
+            if (!c.moveToFirst()) return -1;
+            ord = c.getInt(0);
+            String cat = c.getString(1);
+            c.close();
+            c = null;
+            ArrayList<String> hids = hiddenIds(hiddenCats, TYPE_LIVE);
+            if (!cat.isEmpty() && hids.contains(cat)) return -1;
+            StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM items WHERE type=0 AND ord<?");
+            ArrayList<String> args = new ArrayList<>();
+            args.add(String.valueOf(ord));
+            if (!hids.isEmpty()) {
+                sql.append(" AND (cat='' OR cat NOT IN (");
+                for (int i = 0; i < hids.size(); i++) {
+                    if (i > 0) sql.append(',');
+                    sql.append('?');
                 }
-                return queryTiles(db, TYPE_LIVE, "type=? AND (cat=? OR cat='')",
-                        new String[]{String.valueOf(TYPE_LIVE), catId});
-            } catch (Exception e) {
-                return new ArrayList<>();
-            } finally {
-                if (db != null) db.close();
+                sql.append("))");
+                args.addAll(hids);
             }
+            c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
+            return c.moveToFirst() ? c.getInt(0) : -1;
+        } catch (Exception e) {
+            return -1;
+        } finally {
+            if (c != null) try { c.close(); } catch (Exception ignored) { }
+            if (db != null) db.close();
         }
     }
 
-    /** Live channel id -> EPG channel id. */
-    static Map<String, String> epgMap(Context ctx) {
+    // ------------------------------------------------------------ live player catalog access
+
+    private static boolean categoryMatches(String cat, String catId) {
+        if (cat == null) cat = "";
+        if (CAT_NOCAT.equals(catId)) return cat.isEmpty();
+        return catId == null || catId.equals(cat);
+    }
+
+    /** Channel and its position in the category, for the player's zapping. {index, ord} or null. */
+    static int[] locateLive(Context ctx, String catId, List<String> hiddenCats, String id) {
+        if (id == null || id.isEmpty()) return null;
+        SQLiteDatabase db = null;
+        Cursor c = null;
+        try {
+            db = open(ctx);
+            Models.Tile t = null;
+            c = db.rawQuery("SELECT " + ITEM_COLUMNS + " FROM items WHERE type=0 AND id=?", new String[]{id});
+            if (c.moveToFirst()) t = tileFromCursor(TYPE_LIVE, c);
+            c.close();
+            c = null;
+            if (t == null || !categoryMatches(t.cat, catId)) return null;
+            if (!t.cat.isEmpty() && hiddenIds(hiddenCats, TYPE_LIVE).contains(t.cat)) return null;
+            StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM items WHERE ");
+            ArrayList<String> args = new ArrayList<>();
+            appendFilter(sql, args, TYPE_LIVE, catId, hiddenCats);
+            sql.append(" AND ord<").append(t.ord);
+            c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
+            int idx = c.moveToFirst() ? c.getInt(0) : 0;
+            return new int[]{idx, t.ord};
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (c != null) try { c.close(); } catch (Exception ignored) { }
+            if (db != null) db.close();
+        }
+    }
+
+    private static Models.LiveChannel queryOneLive(SQLiteDatabase db, String sql, String[] args) {
+        Cursor c = null;
+        try {
+            c = db.rawQuery(sql, args);
+            if (c.moveToFirst()) {
+                Models.Tile t = tileFromCursor(TYPE_LIVE, c);
+                return t.live;
+            }
+            return null;
+        } finally {
+            if (c != null) c.close();
+        }
+    }
+
+    static Models.LiveChannel liveById(Context ctx, String id) {
+        SQLiteDatabase db = null;
+        try {
+            db = open(ctx);
+            return queryOneLive(db, "SELECT " + ITEM_COLUMNS + " FROM items WHERE type=0 AND id=?", new String[]{id});
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (db != null) db.close();
+        }
+    }
+
+    /** Channel at a zero-based position; OFFSET jumps are only used for number input or wrapping. */
+    static Models.LiveChannel liveAt(Context ctx, String catId, List<String> hiddenCats, int position) {
+        SQLiteDatabase db = null;
+        try {
+            db = open(ctx);
+            StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
+            ArrayList<String> args = new ArrayList<>();
+            appendFilter(sql, args, TYPE_LIVE, catId, hiddenCats);
+            sql.append(" ORDER BY ord LIMIT 1 OFFSET ").append(Math.max(0, position));
+            return queryOneLive(db, sql.toString(), args.toArray(new String[0]));
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (db != null) db.close();
+        }
+    }
+
+    /** Next (+1) or previous (-1) channel by order number; null when at the end (caller wraps). */
+    static Models.LiveChannel liveNeighbor(Context ctx, String catId, List<String> hiddenCats, int ord, int delta) {
+        SQLiteDatabase db = null;
+        try {
+            db = open(ctx);
+            StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
+            ArrayList<String> args = new ArrayList<>();
+            appendFilter(sql, args, TYPE_LIVE, catId, hiddenCats);
+            if (delta >= 0) {
+                sql.append(" AND ord>").append(ord).append(" ORDER BY ord ASC LIMIT 1");
+            } else {
+                sql.append(" AND ord<").append(ord).append(" ORDER BY ord DESC LIMIT 1");
+            }
+            return queryOneLive(db, sql.toString(), args.toArray(new String[0]));
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (db != null) db.close();
+        }
+    }
+
+    /** First or last channel of the (filtered) list, for wrap-around zapping. */
+    static Models.LiveChannel liveEdge(Context ctx, String catId, List<String> hiddenCats, boolean last) {
+        SQLiteDatabase db = null;
+        try {
+            db = open(ctx);
+            StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
+            ArrayList<String> args = new ArrayList<>();
+            appendFilter(sql, args, TYPE_LIVE, catId, hiddenCats);
+            sql.append(" ORDER BY ord ").append(last ? "DESC" : "ASC").append(" LIMIT 1");
+            return queryOneLive(db, sql.toString(), args.toArray(new String[0]));
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (db != null) db.close();
+        }
+    }
+
+    /** Live channel id -> EPG channel id for the given stream ids only (small and fast). */
+    static Map<String, String> epgIdsForStreams(Context ctx, List<String> ids) {
         HashMap<String, String> out = new HashMap<>();
-        synchronized (DB_LOCK) {
-            SQLiteDatabase db = null;
-            Cursor c = null;
-            try {
-                db = open(ctx);
-                c = db.rawQuery("SELECT id, epg_id FROM items WHERE type=? AND epg_id<>''",
-                        new String[]{String.valueOf(TYPE_LIVE)});
-                while (c.moveToNext()) {
-                    String id = c.getString(0);
-                    String epg = c.getString(1);
-                    if (id != null && !id.isEmpty() && epg != null && !epg.isEmpty()) out.put(id, epg);
+        if (ids == null || ids.isEmpty()) return out;
+        SQLiteDatabase db = null;
+        try {
+            db = open(ctx);
+            for (int start = 0; start < ids.size(); start += 400) {
+                int end = Math.min(ids.size(), start + 400);
+                StringBuilder sql = new StringBuilder("SELECT id, epg_id FROM items WHERE type=0 AND epg_id<>'' AND id IN (");
+                String[] args = new String[end - start];
+                for (int i = start; i < end; i++) {
+                    if (i > start) sql.append(',');
+                    sql.append('?');
+                    args[i - start] = ids.get(i);
                 }
-            } catch (Exception ignored) {
-            } finally {
-                if (c != null) c.close();
-                if (db != null) db.close();
+                sql.append(')');
+                Cursor c = null;
+                try {
+                    c = db.rawQuery(sql.toString(), args);
+                    while (c.moveToNext()) out.put(c.getString(0), c.getString(1));
+                } finally {
+                    if (c != null) c.close();
+                }
             }
+        } catch (Exception ignored) {
+        } finally {
+            if (db != null) db.close();
         }
         return out;
     }
 
-    /** Live channel id -> archive days (for favourites saved by older versions). */
-    static Map<String, Integer> liveArchiveDays(Context ctx) {
+    /** Live channel id -> archive days for the given ids (favourites saved by older versions). */
+    static Map<String, Integer> liveArchiveDaysFor(Context ctx, List<String> ids) {
         HashMap<String, Integer> out = new HashMap<>();
-        synchronized (DB_LOCK) {
-            SQLiteDatabase db = null;
-            Cursor c = null;
-            try {
-                db = open(ctx);
-                c = db.rawQuery("SELECT id, arch FROM items WHERE type=?", new String[]{String.valueOf(TYPE_LIVE)});
-                while (c.moveToNext()) out.put(c.getString(0), c.getInt(1));
-            } catch (Exception ignored) {
-            } finally {
-                if (c != null) c.close();
-                if (db != null) db.close();
+        if (ids == null || ids.isEmpty()) return out;
+        SQLiteDatabase db = null;
+        try {
+            db = open(ctx);
+            for (int start = 0; start < ids.size(); start += 400) {
+                int end = Math.min(ids.size(), start + 400);
+                StringBuilder sql = new StringBuilder("SELECT id, arch FROM items WHERE type=0 AND id IN (");
+                String[] args = new String[end - start];
+                for (int i = start; i < end; i++) {
+                    if (i > start) sql.append(',');
+                    sql.append('?');
+                    args[i - start] = ids.get(i);
+                }
+                sql.append(')');
+                Cursor c = null;
+                try {
+                    c = db.rawQuery(sql.toString(), args);
+                    while (c.moveToNext()) out.put(c.getString(0), c.getInt(1));
+                } finally {
+                    if (c != null) c.close();
+                }
             }
+        } catch (Exception ignored) {
+        } finally {
+            if (db != null) db.close();
         }
         return out;
+    }
+
+    /** Fast lookup for the XMLTV parser: which EPG channel ids are used by live channels. */
+    static final class EpgMatcher implements java.io.Closeable {
+        private final SQLiteDatabase db;
+        private final SQLiteStatement stmt;
+        private final LinkedHashMap<String, Boolean> cache = new LinkedHashMap<String, Boolean>(256, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                return size() > 8192;
+            }
+        };
+
+        EpgMatcher(Context ctx) {
+            SQLiteDatabase d = null;
+            SQLiteStatement s = null;
+            try {
+                d = open(ctx);
+                s = d.compileStatement("SELECT COUNT(*) FROM epg_ids WHERE epg=?");
+            } catch (Exception e) {
+                if (s != null) try { s.close(); } catch (Exception ignored) { }
+                if (d != null) try { d.close(); } catch (Exception ignored) { }
+                d = null;
+                s = null;
+            }
+            this.db = d;
+            this.stmt = s;
+        }
+
+        boolean contains(String epg) {
+            if (stmt == null || epg == null || epg.isEmpty()) return false;
+            Boolean b = cache.get(epg);
+            if (b == null) {
+                try {
+                    stmt.clearBindings();
+                    stmt.bindString(1, epg);
+                    b = stmt.simpleQueryForLong() > 0;
+                } catch (Exception e) {
+                    b = Boolean.FALSE;
+                }
+                cache.put(epg, b);
+            }
+            return b;
+        }
+
+        @Override
+        public void close() {
+            if (stmt != null) try { stmt.close(); } catch (Exception ignored) { }
+            if (db != null) try { db.close(); } catch (Exception ignored) { }
+        }
     }
 
     /**
@@ -809,49 +1286,47 @@ final class Catalog {
      */
     static List<Models.Tile> search(Context ctx, int type, String[] tokens, int limit, List<String> hiddenCats, boolean hideCats) {
         ArrayList<Models.Tile> out = new ArrayList<>();
-        synchronized (DB_LOCK) {
-            SQLiteDatabase db = null;
-            Cursor c = null;
-            try {
-                db = open(ctx);
-                StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE type=?");
-                ArrayList<String> args = new ArrayList<>();
-                args.add(String.valueOf(type));
-                if (tokens != null) {
-                    for (String tok : tokens) {
-                        String t = tok == null ? "" : tok.trim().toLowerCase(Locale.GERMANY);
-                        if (t.isEmpty()) continue;
-                        sql.append(" AND name_lc LIKE ? ESCAPE '\\'");
-                        args.add("%" + escapeLike(t) + "%");
-                    }
+        SQLiteDatabase db = null;
+        Cursor c = null;
+        try {
+            db = open(ctx);
+            StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE type=?");
+            ArrayList<String> args = new ArrayList<>();
+            args.add(String.valueOf(type));
+            if (tokens != null) {
+                for (String tok : tokens) {
+                    String t = tok == null ? "" : tok.trim().toLowerCase(Locale.GERMANY);
+                    if (t.isEmpty()) continue;
+                    sql.append(" AND name_lc LIKE ? ESCAPE '\\'");
+                    args.add("%" + escapeLike(t) + "%");
                 }
-                if (hideCats && hiddenCats != null) {
-                    String prefix = PREFIXES[type] + ":";
-                    ArrayList<String> ids = new ArrayList<>();
-                    for (String h : hiddenCats) {
-                        if (h != null && h.startsWith(prefix)) {
-                            String id = h.substring(prefix.length());
-                            if (!id.isEmpty() && ids.size() < 500) ids.add(id);
-                        }
-                    }
-                    if (!ids.isEmpty()) {
-                        sql.append(" AND (cat='' OR cat NOT IN (");
-                        for (int i = 0; i < ids.size(); i++) {
-                            if (i > 0) sql.append(',');
-                            sql.append('?');
-                        }
-                        sql.append("))");
-                        args.addAll(ids);
-                    }
-                }
-                sql.append(" ORDER BY ord LIMIT ").append(Math.max(1, limit));
-                c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
-                while (c.moveToNext()) out.add(tileFromCursor(type, c));
-            } catch (Exception ignored) {
-            } finally {
-                if (c != null) c.close();
-                if (db != null) db.close();
             }
+            if (hideCats && hiddenCats != null) {
+                String prefix = PREFIXES[type] + ":";
+                ArrayList<String> ids = new ArrayList<>();
+                for (String h : hiddenCats) {
+                    if (h != null && h.startsWith(prefix)) {
+                        String id = h.substring(prefix.length());
+                        if (!id.isEmpty() && ids.size() < 500) ids.add(id);
+                    }
+                }
+                if (!ids.isEmpty()) {
+                    sql.append(" AND (cat='' OR cat NOT IN (");
+                    for (int i = 0; i < ids.size(); i++) {
+                        if (i > 0) sql.append(',');
+                        sql.append('?');
+                    }
+                    sql.append("))");
+                    args.addAll(ids);
+                }
+            }
+            sql.append(" ORDER BY ord LIMIT ").append(Math.max(1, limit));
+            c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
+            while (c.moveToNext()) out.add(tileFromCursor(type, c));
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+            if (db != null) db.close();
         }
         return out;
     }

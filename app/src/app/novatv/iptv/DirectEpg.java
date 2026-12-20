@@ -101,9 +101,10 @@ final class DirectEpg {
         File dir = epgDir(ctx);
         if (!dir.exists()) dir.mkdirs();
 
-        Map<String, String> epgIds = loadStreamMap(ctx, api);
+        // Only resolve the visible/requested stream ids instead of loading all 800,000 mappings.
+        Map<String, String> epgIds = Catalog.epgIdsForStreams(ctx, ids);
 
-        boolean xmlOk = ensureXmltv(ctx, dir, epgIds);
+        boolean xmlOk = ensureXmltv(ctx, dir);
         Map<String, List<Item>> resolved = new HashMap<>();
         List<String> needSimple = new ArrayList<>();
         for (String id : ids) {
@@ -197,15 +198,9 @@ final class DirectEpg {
             JSONObject fail = readJson(new File(dir, "fail.json"));
             if (fail != null && fail.optLong("retry_at", 0) > nowMs / 1000L) return null;
         }
-        Map<String, String> epgIds;
-        try {
-            epgIds = Catalog.epgMap(ctx);
-        } catch (Throwable t) {
-            epgIds = new HashMap<>();
-        }
         synchronized (XML_LOCK) {
             if (!force && isFresh(ctx)) return null;
-            if (refreshXmltv(ctx, dir, epgIds)) {
+            if (refreshXmltv(ctx, dir)) {
                 new File(dir, "fail.json").delete();
                 Api.clearEpgCache(ctx);
                 return Boolean.TRUE;
@@ -218,14 +213,14 @@ final class DirectEpg {
     }
 
     /** One XMLTV download at a time: guide and overview start in parallel on the first visit. */
-    private static boolean ensureXmltv(Context ctx, File dir, Map<String, String> epgIds) {
+    private static boolean ensureXmltv(Context ctx, File dir) {
         synchronized (XML_LOCK) {
             if (isFresh(ctx)) return true;
             boolean hasXml = hasXmltv(dir);
             long nowSec = System.currentTimeMillis() / 1000L;
             JSONObject fail = readJson(new File(dir, "fail.json"));
             if (fail != null && fail.optLong("retry_at", 0) > nowSec) return hasXml;
-            if (refreshXmltv(ctx, dir, epgIds)) {
+            if (refreshXmltv(ctx, dir)) {
                 new File(dir, "fail.json").delete();
                 Api.clearEpgCache(ctx);
                 return true;
@@ -404,29 +399,6 @@ final class DirectEpg {
         }
     }
 
-    // ------------------------------------------------------------ stream -> EPG channel map
-
-    /** Maps stream ids to epg_channel_id using the local live list (or downloads the live list once). */
-    private static Map<String, String> loadStreamMap(Context ctx, Api api) throws IOException, JSONException {
-        Map<String, String> map;
-        try {
-            map = Catalog.epgMap(ctx);
-        } catch (Throwable t) {
-            map = new HashMap<>();
-        }
-        if (map.isEmpty()) {
-            try {
-                Catalog.ensureType(ctx, api, Catalog.TYPE_LIVE);
-                map = Catalog.epgMap(ctx);
-            } catch (Api.ApiException ae) {
-                if (Api.isSessionError(ae.code)) throw ae;
-            } catch (IOException io) {
-                if (io instanceof Api.ApiException && Api.isSessionError(((Api.ApiException) io).code)) throw io;
-            } catch (JSONException ignored) { }
-        }
-        return map;
-    }
-
     // ------------------------------------------------------------ XMLTV download / parse
 
     private static String parseContentLength(String v) {
@@ -434,10 +406,11 @@ final class DirectEpg {
         return v.trim();
     }
 
-    private static boolean refreshXmltv(Context ctx, File dir, Map<String, String> streamMap) {
+    private static boolean refreshXmltv(Context ctx, File dir) {
         Prefs prefs = new Prefs(ctx);
         HttpURLConnection c = null;
         InputStream in = null;
+        Catalog.EpgMatcher matcher = null;
         try {
             String url = prefs.getDirectHost() + "/xmltv.php?username=" + Api.enc(prefs.getDirectUser())
                     + "&password=" + Api.enc(prefs.getDirectPass());
@@ -460,13 +433,8 @@ final class DirectEpg {
             if (enc != null && enc.toLowerCase(Locale.US).contains("gzip")) in = new GZIPInputStream(in);
             CountingInputStream counting = new CountingInputStream(in, Catalog.MAX_DOWNLOAD_BYTES);
             long nowSec = System.currentTimeMillis() / 1000L;
-            Set<String> wanted = new HashSet<>();
-            if (streamMap != null) {
-                for (String epgId : streamMap.values()) {
-                    if (epgId != null && !epgId.isEmpty()) wanted.add(epgId);
-                }
-            }
-            boolean ok = parseXmltvToFiles(counting, dir, wanted, nowSec - MIN_START_SKEW_S, nowSec + MAX_START_AHEAD_S);
+            matcher = new Catalog.EpgMatcher(ctx);
+            boolean ok = parseXmltvToFiles(counting, dir, matcher, nowSec - MIN_START_SKEW_S, nowSec + MAX_START_AHEAD_S);
             try { counting.close(); } catch (Throwable ignored) { }
             in = null;
             if (!ok) return false;
@@ -489,6 +457,7 @@ final class DirectEpg {
         } catch (Throwable t) {
             return false;
         } finally {
+            if (matcher != null) try { matcher.close(); } catch (Throwable ignored) { }
             if (in != null) try { in.close(); } catch (Throwable ignored) { }
             if (c != null) c.disconnect();
         }
@@ -500,8 +469,8 @@ final class DirectEpg {
      * small even for very large XMLTV lists. Files are swapped in only when
      * at least one programme was parsed.
      */
-    private static boolean parseXmltvToFiles(InputStream in, File dir, Set<String> wanted, long minStart, long maxStart) {
-        if (wanted == null || wanted.isEmpty()) return false;
+    private static boolean parseXmltvToFiles(InputStream in, File dir, Catalog.EpgMatcher wanted, long minStart, long maxStart) {
+        if (wanted == null) return false;
         File[] before = dir.listFiles();
         if (before != null) {
             for (File f : before) {

@@ -33,6 +33,8 @@ public final class Models {
         public String epgId = "";
         /** Days of catch-up (tv_archive_duration), 0 when the provider offers none. */
         public int archiveDays = 0;
+        /** Order number in the local catalog (for fast next/previous zapping). */
+        public int ord = 0;
     }
 
     public static class Programme {
@@ -54,6 +56,8 @@ public final class Models {
         public String cat = "";
         /** Start time (ms) of the guide programme when kind = "epg" (guide search results). */
         public long progStart;
+        /** Order number in the local catalog (used for keyset paging). */
+        public int ord = 0;
         public LiveChannel live;
     }
 
