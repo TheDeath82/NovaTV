@@ -155,21 +155,19 @@ public class Prefs {
 
     public List<Models.LiveChannel> getFavorites() {
         List<Models.LiveChannel> out = new ArrayList<>();
-        try {
-            JSONArray a = new JSONArray(sp.getString("fav", "[]"));
-            for (int i = 0; i < a.length(); i++) {
-                JSONObject o = a.optJSONObject(i);
-                if (o == null) continue;
-                Models.LiveChannel c = new Models.LiveChannel();
-                c.id = o.optString("id", "");
-                c.name = o.optString("name", "");
-                c.logo = o.optString("logo", "");
-                c.catId = o.optString("cat", "");
-                // -1: saved by an older version without archive days; filled in by the player on demand.
-                c.archiveDays = o.has("arch") ? o.optInt("arch", 0) : -1;
-                if (!c.id.isEmpty()) out.add(c);
-            }
-        } catch (Exception ignored) { }
+        JSONArray a = prefArray("fav");
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o == null) continue;
+            Models.LiveChannel c = new Models.LiveChannel();
+            c.id = o.optString("id", "");
+            c.name = o.optString("name", "");
+            c.logo = o.optString("logo", "");
+            c.catId = o.optString("cat", "");
+            // -1: saved by an older version without archive days; filled in by the player on demand.
+            c.archiveDays = o.has("arch") ? o.optInt("arch", 0) : -1;
+            if (!c.id.isEmpty()) out.add(c);
+        }
         return out;
     }
 
@@ -204,11 +202,7 @@ public class Prefs {
     // ------------------------------------------------------------ watchlist
 
     private JSONArray watchArray() {
-        try {
-            return new JSONArray(sp.getString("watch", "[]"));
-        } catch (Exception e) {
-            return new JSONArray();
-        }
+        return prefArray("watch");
     }
 
     public List<JSONObject> getWatchlist(String kind) {
@@ -254,11 +248,7 @@ public class Prefs {
     // ------------------------------------------------------------ resume / progress
 
     private JSONObject progressMap() {
-        try {
-            return new JSONObject(sp.getString("progress", "{}"));
-        } catch (Exception e) {
-            return new JSONObject();
-        }
+        return prefObject("progress");
     }
 
     private static String progressKey(String kind, String id) { return kind + ":" + id; }
@@ -329,13 +319,11 @@ public class Prefs {
 
     public List<JSONObject> getReminders() {
         List<JSONObject> out = new ArrayList<>();
-        try {
-            JSONArray a = new JSONArray(sp.getString("reminders", "[]"));
-            for (int i = 0; i < a.length(); i++) {
-                JSONObject o = a.optJSONObject(i);
-                if (o != null) out.add(o);
-            }
-        } catch (Exception ignored) { }
+        JSONArray a = prefArray("reminders");
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o != null) out.add(o);
+        }
         return out;
     }
 

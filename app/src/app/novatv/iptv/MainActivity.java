@@ -41,6 +41,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -72,6 +73,7 @@ public class MainActivity extends Activity {
     private static final String CAT_ALL = PlayerActivity.CAT_ALL;
     private static final int REQ_EXPORT = 9101;
     private static final int REQ_IMPORT = 9102;
+    private static final int MAX_BACKUP_BYTES = 4 * 1024 * 1024;
 
     private static final int TAB_LIVE = 0;
     private static final int TAB_VOD = 1;
@@ -585,7 +587,7 @@ public class MainActivity extends Activity {
             return;
         }
         final EditText et = newPinField("PIN");
-        new AlertDialog.Builder(this)
+        AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("Kindersicherung")
                 .setMessage("Gib die PIN ein, um Filme und Serien zu öffnen.")
                 .setView(wrapPin(et))
@@ -610,6 +612,7 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Abbrechen", null)
                 .show();
+        focusPositiveOnDpad(dlg, et);
     }
 
     /** TV remote: explicit focus links between header tabs, category list and content. */
@@ -1756,9 +1759,8 @@ public class MainActivity extends Activity {
             return;
         }
         try {
-            Api a = new Api(this);
             String title = p != null && p.title != null && !p.title.isEmpty() ? ch.name + " – " + p.title : ch.name;
-            RecordingService.start(this, a.streamUrl("live", ch.id, "ts"), a.streamUrl("live", ch.id, "m3u8"),
+            RecordingService.start(this, api.streamUrl("live", ch.id, "ts"), api.streamUrl("live", ch.id, "m3u8"),
                     title, p == null ? 0 : p.e);
             Toast.makeText(this, "Aufnahme gestartet: " + ch.name, Toast.LENGTH_SHORT).show();
         } catch (Throwable t) {
@@ -2083,7 +2085,7 @@ public class MainActivity extends Activity {
         FrameLayout box = new FrameLayout(this);
         box.setPadding(pad, pad / 2, pad, 0);
         box.addView(et, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        new AlertDialog.Builder(this)
+        AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("Server-Adresse")
                 .setMessage("Nach dem Wechsel wird das Gerät auf dem neuen Server neu angemeldet.")
                 .setView(box)
@@ -2105,6 +2107,7 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Abbrechen", null)
                 .show();
+        focusPositiveOnDpad(dlg, et);
     }
 
     // ---------------------------------------------------------------- local parental lock (direct mode)
@@ -2127,6 +2130,21 @@ public class MainActivity extends Activity {
         return box;
     }
 
+    /** TV remote: EditText swallows D-pad down, so jump to the dialog's positive button. */
+    private static void focusPositiveOnDpad(AlertDialog d, EditText et) {
+        et.setOnKeyListener((v, keyCode, event) -> {
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                Button pos = d.getButton(AlertDialog.BUTTON_POSITIVE);
+                if (pos != null) {
+                    pos.requestFocus();
+                    return true;
+                }
+            }
+            return false;
+        });
+    }
+
     private static String validPin(String s) {
         if (s == null) return null;
         String t = s.trim();
@@ -2136,7 +2154,7 @@ public class MainActivity extends Activity {
     private void changePinDialog() {
         if (!prefs.getPin().isEmpty()) {
             final EditText et = newPinField("Aktuelle PIN");
-            new AlertDialog.Builder(this)
+            AlertDialog dlg = new AlertDialog.Builder(this)
                     .setTitle("PIN ändern")
                     .setMessage("Gib zuerst die aktuelle PIN ein.")
                     .setView(wrapPin(et))
@@ -2146,6 +2164,7 @@ public class MainActivity extends Activity {
                     })
                     .setNegativeButton("Abbrechen", null)
                     .show();
+            focusPositiveOnDpad(dlg, et);
             return;
         }
         newPinDialog();
@@ -2153,7 +2172,7 @@ public class MainActivity extends Activity {
 
     private void newPinDialog() {
         final EditText et = newPinField("Neue PIN (4–6 Ziffern)");
-        new AlertDialog.Builder(this)
+        AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("PIN setzen")
                 .setMessage("Die PIN schützt Filme und Serien und die ausgeblendeten Kategorien, bis sie eingegeben wird.")
                 .setView(wrapPin(et))
@@ -2173,11 +2192,12 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Abbrechen", null)
                 .show();
+        focusPositiveOnDpad(dlg, et);
     }
 
     private void removePinDialog() {
         final EditText et = newPinField("PIN");
-        new AlertDialog.Builder(this)
+        AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("PIN entfernen")
                 .setMessage("Gib die aktuelle PIN ein. Danach sind Filme, Serien und alle Kategorien wieder frei.")
                 .setView(wrapPin(et))
@@ -2198,6 +2218,7 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Abbrechen", null)
                 .show();
+        focusPositiveOnDpad(dlg, et);
     }
 
     /** Lets the user hide live, movie and series categories on this device (direct mode). */
@@ -2293,14 +2314,21 @@ public class MainActivity extends Activity {
         writeExportFallback(data);
     }
 
+    /** App backup folder: external app storage when usable, internal storage otherwise. */
+    private File backupDir() {
+        File dir = getExternalFilesDir("backup");
+        if (dir != null && (dir.exists() || dir.mkdirs())) return dir;
+        File inner = new File(getFilesDir(), "backup");
+        if (!inner.exists()) inner.mkdirs();
+        return inner;
+    }
+
     /** Some TV devices have no file picker: store the backup in the app's external folder instead. */
     private void writeExportFallback(final JSONObject data) {
         exec.execute(() -> {
             String path = "";
             try {
-                File dir = getExternalFilesDir("backup");
-                if (dir == null) dir = new File(getFilesDir(), "backup");
-                if (!dir.exists()) dir.mkdirs();
+                File dir = backupDir();
                 File f = new File(dir, "novatv-backup.json");
                 FileOutputStream fos = new FileOutputStream(f);
                 fos.write(data.toString(2).getBytes(StandardCharsets.UTF_8));
@@ -2344,9 +2372,7 @@ public class MainActivity extends Activity {
             JSONObject obj = null;
             boolean missing = false;
             try {
-                File dir = getExternalFilesDir("backup");
-                if (dir == null) dir = new File(getFilesDir(), "backup");
-                File f = new File(dir, "novatv-backup.json");
+                File f = new File(backupDir(), "novatv-backup.json");
                 if (!f.exists()) {
                     missing = true;
                 } else {
@@ -2410,7 +2436,10 @@ public class MainActivity extends Activity {
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
             int n;
-            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            while ((n = in.read(buf)) > 0) {
+                if (bos.size() + n > MAX_BACKUP_BYTES) throw new IOException("Sicherungsdatei zu groß");
+                bos.write(buf, 0, n);
+            }
             return new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
         } finally {
             try { in.close(); } catch (Exception ignored) { }
@@ -2479,7 +2508,7 @@ public class MainActivity extends Activity {
         FrameLayout box = new FrameLayout(this);
         box.setPadding(pad, pad / 2, pad, 0);
         box.addView(et, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        new AlertDialog.Builder(this)
+        AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("Update-Adresse")
                 .setMessage("Adresse der version.json für Updates ohne Server, z. B. https://…/releases/latest/download/version.json. Die APK muss im selben Ordner liegen. Leer lassen löscht die Adresse.")
                 .setView(box)
@@ -2497,6 +2526,7 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Abbrechen", null)
                 .show();
+        focusPositiveOnDpad(dlg, et);
     }
 
     private void checkForUpdate(final boolean manual) {

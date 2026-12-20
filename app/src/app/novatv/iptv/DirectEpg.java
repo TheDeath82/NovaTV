@@ -48,8 +48,13 @@ final class DirectEpg {
     private static final long XMLTV_TTL_MS = 4L * 3600 * 1000;
     private static final long FAIL_BACKOFF_MS = 15L * 60 * 1000;
     private static final long SIMPLE_TTL_MS = 10L * 60 * 1000;
-    private static final int MAX_PER_CHANNEL = 5000;
+    private static final int MAX_PER_CHANNEL = 2000;
     private static final long MIN_START_SKEW_S = 2L * 86400;
+    /** Programmes starting later than this are not needed: the guide ends at day +6. */
+    private static final long MAX_START_AHEAD_S = 8L * 86400;
+    private static final int MAX_TITLE_CHARS = 200;
+    private static final int MAX_DESC_CHARS = 600;
+    private static final int MAX_CAT_CHARS = 80;
     private static final Pattern XMLTV_TIME = Pattern.compile(
             "^(\\d{4})(\\d{2})(\\d{2})(\\d{2})(\\d{2})(\\d{2})?(?:\\s*([+-])(\\d{2})(\\d{2}))?$");
     private DirectEpg() { }
@@ -293,8 +298,8 @@ final class DirectEpg {
             InputStream in = c.getInputStream();
             String enc = c.getContentEncoding();
             if (enc != null && enc.toLowerCase(Locale.US).contains("gzip")) in = new GZIPInputStream(in);
-            long minStart = System.currentTimeMillis() / 1000L - MIN_START_SKEW_S;
-            Map<String, List<Item>> channels = parseXmltv(in, minStart);
+            long nowSec = System.currentTimeMillis() / 1000L;
+            Map<String, List<Item>> channels = parseXmltv(in, nowSec - MIN_START_SKEW_S, nowSec + MAX_START_AHEAD_S);
             try { in.close(); } catch (Throwable ignored) { }
             if (channels.isEmpty()) return false;
 
@@ -327,6 +332,10 @@ final class DirectEpg {
 
     /** Streams the XMLTV document and returns the programmes per channel id (sorted). */
     static Map<String, List<Item>> parseXmltv(InputStream in, long minStart) {
+        return parseXmltv(in, minStart, Long.MAX_VALUE);
+    }
+
+    static Map<String, List<Item>> parseXmltv(InputStream in, long minStart, long maxStart) {
         Map<String, List<Item>> channels = new LinkedHashMap<>();
         try {
             XmlPullParser p = Xml.newPullParser();
@@ -358,9 +367,9 @@ final class DirectEpg {
                                 if (val == null) val = "";
                                 val = val.trim();
                                 if (!val.isEmpty()) {
-                                    if ("title".equals(name) && title.isEmpty()) title = val;
-                                    else if ("desc".equals(name) && desc.isEmpty()) desc = val;
-                                    else if ("category".equals(name) && cat.isEmpty()) cat = val;
+                                    if ("title".equals(name) && title.isEmpty()) title = limit(val, MAX_TITLE_CHARS);
+                                    else if ("desc".equals(name) && desc.isEmpty()) desc = limit(val, MAX_DESC_CHARS);
+                                    else if ("category".equals(name) && cat.isEmpty()) cat = limit(val, MAX_CAT_CHARS);
                                 }
                             }
                         }
@@ -370,7 +379,7 @@ final class DirectEpg {
                         if (s > 0) {
                             long e = stopRaw.isEmpty() ? -1 : parseXmltvTime(stopRaw);
                             if (e <= s) e = s + 60;
-                            if (s >= minStart) {
+                            if (s >= minStart && s <= maxStart) {
                                 if (title.isEmpty()) title = "Ohne Titel";
                                 List<Item> list = channels.get(chan);
                                 if (list == null) {
@@ -392,6 +401,10 @@ final class DirectEpg {
             Collections.sort(list, (x, y) -> Long.compare(x.s, y.s));
         }
         return channels;
+    }
+
+    private static String limit(String s, int max) {
+        return s.length() <= max ? s : s.substring(0, max);
     }
 
     private static String attr(XmlPullParser p, String name) {

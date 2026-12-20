@@ -59,8 +59,10 @@ public class RecordingService extends Service {
     /** Folder for recordings (external app storage, internal storage as fallback). */
     public static File recordingsDir(Context ctx) {
         File dir = ctx.getExternalFilesDir("recordings");
-        if (dir == null) dir = new File(ctx.getFilesDir(), "recordings");
-        return dir;
+        if (dir != null && (dir.exists() || dir.mkdirs())) return dir;
+        File inner = new File(ctx.getFilesDir(), "recordings");
+        if (!inner.exists()) inner.mkdirs();
+        return inner;
     }
 
     /** Starts a recording from an activity, the guide or the alarm receiver. */

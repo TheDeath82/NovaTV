@@ -5,6 +5,7 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 
 import org.json.JSONObject;
 
@@ -47,7 +48,11 @@ public final class Reminders {
         if (am == null) return;
         PendingIntent pi = pendingIntent(ctx, r.optString("cid", ""), s, r);
         try {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pi);
+            if (Build.VERSION.SDK_INT >= 23) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pi);
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, trigger, pi);
+            }
         } catch (Throwable t) {
             try {
                 am.set(AlarmManager.RTC_WAKEUP, trigger, pi);
