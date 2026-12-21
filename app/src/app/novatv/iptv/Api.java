@@ -337,7 +337,13 @@ public class Api {
 
     /** EPG window request: programmes for the given stream ids between from and to (unix seconds). */
     public JSONObject epgWindow(String base, String token, long from, long to, String channelsCsv) throws IOException, JSONException {
-        if (prefs.isDirect()) return DirectEpg.window(ctx, this, from, to, channelsCsv);
+        return epgWindow(base, token, from, to, channelsCsv, false);
+    }
+
+    /** EPG window; skipSimpleWhenXml (direct mode) avoids per-channel fallback calls when XMLTV exists. */
+    public JSONObject epgWindow(String base, String token, long from, long to, String channelsCsv, boolean skipSimpleWhenXml)
+            throws IOException, JSONException {
+        if (prefs.isDirect()) return DirectEpg.window(ctx, this, from, to, channelsCsv, skipSimpleWhenXml);
         String url = base + "/epg.php?token=" + enc(token) + "&action=window&from=" + from + "&to=" + to
                 + "&channels=" + enc(channelsCsv);
         JSONObject o = request(url, null, 75000);
@@ -357,11 +363,16 @@ public class Api {
      */
     public JSONObject epgCached(String base, String token, long from, long to, String channelsCsv, String cacheKey)
             throws IOException, JSONException {
+        return epgCached(base, token, from, to, channelsCsv, cacheKey, false);
+    }
+
+    public JSONObject epgCached(String base, String token, long from, long to, String channelsCsv, String cacheKey,
+                                boolean skipSimpleWhenXml) throws IOException, JSONException {
         final File f = cacheFile("epg_" + cacheKey);
         JSONObject cached = readCache(f);
         if (cached != null && System.currentTimeMillis() - f.lastModified() < EPG_CACHE_TTL_MS) return cached;
         try {
-            JSONObject o = epgWindow(base, token, from, to, channelsCsv);
+            JSONObject o = epgWindow(base, token, from, to, channelsCsv, skipSimpleWhenXml);
             writeCache(f, o);
             return o;
         } catch (ApiException ae) {

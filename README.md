@@ -1,10 +1,12 @@
-# NovaTV 2.6.0 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
+# NovaTV 2.6.1 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
 
 Repository: <https://github.com/TheDeath82/NovaTV>
 
 NovaTV ist eine eigenständige Android-IPTV-App (APK, kein PWA) auf Basis der Xtream-Codes-API.
 Sie übernimmt den direkten Zugang mit einmaliger Eingabe der Zugangsdaten von **TiviMate** und die
 Geräte-Bindung per MAC-Adresse von **Smart IPTV** – ohne Code oder Grafiken dieser Apps zu kopieren.
+
+**Neu in 2.6.1:** Die **Guide-Suche** durchsucht jetzt alle Live-Sender mit TV-Guide statt nur die ersten 200 (in 100er-Blöcken, mit Konto-Länderfilter, Such-Landfilter und ausgeblendeten Kategorien; höchstens 300 Treffer, dann Hinweis „Es werden die ersten 300 Treffer angezeigt. Bitte die Suche eingrenzen.“). **„Letzten Sender fortsetzen“** merkt sich den Zusammenhang: Wer aus den Favoriten oder einer Kategorie gestartet ist, landet nach dem Kaltstart wieder in Favoriten bzw. derselben Kategorie und zappt nur innerhalb des aktiven Filters; passt der letzte Sender nicht mehr zum Länderfilter, startet die App normal. Im direkten Zugang fragt der TV-Guide bei vorhandenen XMLTV-Daten kein `get_simple_data_table` mehr pro Sender ab. Außerdem ist toter Code entfernt; Guide-Suche, Konto-Länderfilter, Länderbezeichnungen, Ablauf-Erkennung und das Zappen im Player sind übersichtlicher aufgebaut.
 
 **Neu in 2.6.0:** Drei Punkte aus der Vorschlagsliste sind umgesetzt. **Update-Adresse:** Im direkten Zugang gilt jetzt standardmäßig `https://github.com/TheDeath82/NovaTV/releases/latest/download/version.json`; die App prüft beim Start automatisch auf Updates. Der Dialog „Update-Adresse ändern“ hat die neue Taste **Standard**; ein leeres Feld schaltet die Update-Prüfung aus. **Letzten Sender fortsetzen:** In Konto → „Letzten Sender beim Start fortsetzen: An/Aus“ (Standard: Aus). Ist die Option an, öffnet die App beim nächsten Kaltstart direkt den zuletzt gesehenen Live-Sender; fehlt er, ist er ausgeblendet oder passt er nicht zum Länderfilter, startet die App normal. **Ablauf-Warnung:** Läuft der Zugang in höchstens 7 Tagen ab oder ist er abgelaufen, zeigt Konto die Zeile „Gültig bis“ orange bzw. rot („läuft in X Tagen ab“, „heute“, „morgen“, „abgelaufen“) und beim Start erscheint einmal pro Tag ein Hinweis-Dialog (danach wie gewohnt die Update-Prüfung). Dazu kamen Korrekturen aus dem Code-Review: Erinnerungen achten jetzt auf die Kindersicherung (ausgeblendete Kategorie bleibt gesperrt), unvollständige XMLTV-Antworten ersetzen den Teil-Cache nicht mehr, Ablauf- und Update-Dialog überlagern sich nicht, Update-Ergebnisse kommen auch nach dem Drehen des Geräts an, fehlgeschlagene Logos werden nur 5 Minuten zwischengespeichert, die Benachrichtigungs-Berechtigung wird vor Aufnahmen angefragt und an Android 12+ erinnert die App an „Wecker und Erinnerungen“ für pünktliche geplante Aufnahmen.
 
@@ -45,9 +47,10 @@ Der bisherige Wartungsserver mit Geräte-Freigabe bleibt als zweite Option erhal
 
 | Pfad | Inhalt |
 |---|---|
-| `dist/NovaTV-2.6.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
-| `dist/NovaTV-2.6.0-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.6.0.apk` (die App enthält keine nativen Bibliotheken) |
-| `screenshots/2.6.0/` | 15 Bildschirmfotos aus den Android-11-Tests (TV 01–08, Handy 09–15): Update-Dialog und Update-Adresse, Ablauf-Warnung (bald/abgelaufen), letzter Sender (Resume), Aufnahmen, Handy-Player im Querformat, Suche, 800.000-Sender-Liste und -Suche |
+| `dist/NovaTV-2.6.1.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
+| `dist/NovaTV-2.6.1-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.6.1.apk` (die App enthält keine nativen Bibliotheken) |
+| `screenshots/2.6.1/` | 5 Bildschirmfotos aus den Android-11-Tests: Guide-Suche mit 2 Treffern (TV/Handy), Favoriten-Player, Resume aus Favoriten nach Kaltstart, Konto-Länderdialog (Handy) |
+| `screenshots/2.6.0/` | 15 Bildschirmfotos aus den Android-11-Tests der Vorversion 2.6.0 (TV 01–08, Handy 09–15) |
 | `screenshots/2.5.0/` | 8 Bildschirmfotos aus dem Android-11-TV-Test der Vorversion 2.5.0 |
 | `backup/beste-version-2.4.0/` | unveränderte Sicherung der Vorversion 2.4.0 (APK, `version.json`, README, Quellcode-Tar) |
 | `screenshots/2.4.0/` | 8 Bildschirmfotos aus dem Android-11-TV-Test mit 800.000 Kanälen: Fortschrittsbalken mit Datenmenge (Download, Einlesen, Konto), große Liste, gemerkte Rubrik, Sender 100.000, Zappen mit Sprung zum ersten Sender, TV-Guide |
@@ -147,8 +150,8 @@ Der Server- und App-Code ist neu geschrieben.
 - **Filme / Serien**: Poster, Bewertung, Staffel-/Folgen-Auswahl; **Weiterschauen** (Fortschritt wird automatisch
   gespeichert, Fortschrittsbalken auf der Kachel) und **Merkliste** (Film/Serie lange OK drücken).
 - **TV-Guide (EPG)**: Senderliste links mit „Jetzt“-Titel, Tagesleiste (gestern bis +6 Tage), Sendungsliste mit
-  Uhrzeit, Kategorie, Beschreibung; **Suche** in den Sendungen des Tages (Lupe → Suchfeld, Treffer als Kacheln
-  mit Zeit und Sender), Button **Jetzt** (springt zum heutigen Tag und zur laufenden Sendung), Button
+  Uhrzeit, Kategorie, Beschreibung; **Suche** in den Sendungen des Tages aller Live-Sender mit Guide (Lupe → Suchfeld,
+  Treffer als Kacheln mit Zeit und Sender; höchstens 300 Treffer, mit aktivem Länderfilter und ausgeblendeten Kategorien), Button **Jetzt** (springt zum heutigen Tag und zur laufenden Sendung), Button
   **Erinnerungen** (Liste aller geplanten Erinnerungen, Eintrag öffnen → Details, löschen). Vorschau-Dialog:
   - **Ansehen** (läuft gerade), **Erinnern** (Benachrichtigung 5 Minuten vor Beginn, übersteht Neustart),
     **Aufnehmen** (laufend → sofortige Aufnahme, künftig → geplante Aufnahme; zweiter Aufruf: „Aufnahme löschen“),
@@ -174,7 +177,7 @@ Der Server- und App-Code ist neu geschrieben.
 - **Konto**: Status, Ablaufdatum (bei höchstens 7 Tagen Restlaufzeit oder abgelaufen farbig mit Hinweis; zusätzlich einmal pro Tag ein Start-Dialog), Kindersicherung, Anbieter-/Server-Adresse ändern, Status aktualisieren,
   **„Länder / Sprachen“** (mehrere Länderkürzel wie `DE`, `ES`, `POR` auswählen; gilt für Live TV, Filme, Serien,
   Kategorien, Guide, Favoriten, Weiterschauen/Merkliste, Suche und Zappen; Kategorien ohne Treffer werden ausgeblendet,
-  Einträge ohne Kürzel verschwinden bei aktivem Filter), „Zappen nur durch Favoriten“ (An/Aus), „Letzten Sender beim Start fortsetzen“ (An/Aus, Standard Aus), Erinnerungen verwalten, **Daten sichern (Export)** und
+  Einträge ohne Kürzel verschwinden bei aktivem Filter), „Zappen nur durch Favoriten“ (An/Aus), „Letzten Sender beim Start fortsetzen“ (An/Aus, Standard Aus; merkt sich Favoriten- bzw. Kategorie-Kontext und zappt nur innerhalb des aktiven Filters), Erinnerungen verwalten, **Daten sichern (Export)** und
   **Daten wiederherstellen (Import)**, im direkten Zugang zusätzlich **Update-Adresse ändern** und
   **Nach Update suchen**. Im direkten Zugang zeigt die Karte **Liste & TV-Guide** den Zeitpunkt der letzten lokalen
   Speicherung und bietet **„Liste & TV-Guide aktualisieren“** (lädt Live, Filme, Serien und den Guide sofort neu).
@@ -219,7 +222,7 @@ APK-Download und die neueste Versionsinfo.
 
 ## App installieren und verbinden
 
-1. `dist/NovaTV-2.6.0.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
+1. `dist/NovaTV-2.6.1.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
    („Unbekannte Quellen“ bzw. „Dieser Quelle vertrauen“ erlauben). Voraussetzung: Android 5.0 oder neuer.
 2. App starten. Beim ersten Start erscheint **IPTV-Zugang (Xtream Codes)**: Anbieter-Adresse (z. B. `http://anbieter.de:8080`),
    Benutzername und Passwort eingeben und „Anmelden & speichern“ drücken. Mit der Fernbedienung: Nach der Eingabe mit
@@ -330,12 +333,101 @@ Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`,
   1. Datenlogik: Xtream-Client, direkter Zugang, SQLite-Katalog (Live/Filme/Serien, Paging, Länderfilter), XMLTV/Ersatz-EPG, Einstellungen und Backup (JSON), Update-Prüfung über `version.json`.
   2. Oberfläche: Tabs Live TV, Filme, Serien, Guide, Suche, Konto; Tastatur-/Fernbedienungs-Navigation (Pfeile, Enter, Zurück, Ziffern), Maus/Touch.
   3. Player: libmpv (Live, Zappen, OSD, Timeshift, Catch-up, Filme/Serien/Weiterschauen, Aufnahmen als `.ts`/`.mp4`), Fehlerdialog/Retry.
-  4. Komfort wie 2.6.0: letzten Sender fortsetzen, Ablauf-Warnung, Update-Suche, Export/Import der Sicherung, Länderfilter, Kindersicherung (PIN).
+  4. Komfort wie 2.6.1: letzten Sender fortsetzen, Ablauf-Warnung, Update-Suche, Export/Import der Sicherung, Länderfilter, Kindersicherung (PIN).
   5. Verpackung: selbstenthaltenes Setup (MSIX oder NSIS/Inno Setup), signierte EXE, Update über GitHub-`version.json` + Setup-Download; Tests in einer Windows-10/11-VM (x64, ARM64 optional).
 - **Aufwand:** Datenlogik und Oberfläche sind der Hauptteil; mit libmpv/LibVLCSharp ist der Player der kleinste Teil. Grobe Schätzung: 4–8 Wochen Nebenarbeit bis zur ersten stabilen Version. Lizenzen beachten: libmpv = GPL (Quellen/Nots mitliefern), LibVLCSharp = LGPL.
 - **Gemeinsam nutzbar:** Backup-Datei (`novatv-backup.json`), Update-Format (`version.json`) und Xtream-Zugang bleiben identisch; Android, Windows und webOS können dieselben Zugangsdaten und Sicherungen verwenden.
 
-## Geprüft / nicht geprüft (Version 2.6.0)
+## Geprüft / nicht geprüft (Version 2.6.1)
+
+- **Gebaut (2.6.1)**: APK erfolgreich kompiliert, verlinkt, mit v1/v2/v3 und demselben Zertifikat wie 2.6.0
+  signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 18,
+  versionName 2.6.1, `sdkVersion 21`, `targetSdkVersion 34`, Label NovaTV. `dist/NovaTV-2.6.1.apk` (1.880.042 Bytes, sha256
+  `35ffdddd9ac15019564d48d3e72a4370d47bf5ec2cc374e76591a11db614a8e7`) ist identisch mit `dist/NovaTV-2.6.1-armv7.apk`,
+  `server/download/novatv.apk` und `server/download/version.json` (code 18, name 2.6.1, apk `novatv.apk`).
+- **Änderungen 2.6.1:**
+  - Guide-Suche vollständig: `performGuideSearch` prüft alle Live-Sender mit `epg_id<>''` in 100er-Blöcken per Keyset (`ord`)
+    und bricht bei 300 Treffern mit Toast ab; Sortierung nach Startzeit; Abbruch über `searchGen`/`destroyed`; Konto-Länderfilter,
+    Such-Landfilter und ausgeblendete Kategorien wirken mit; `Catalog.loadEpgChannelsAfter(ctx, hiddenCats, countries, afterOrd, limit)`.
+  - Resume-Kontext: `PlayerActivity` merkt sich mit `zapFav`, ob aus Favoriten, aus einer Kategorie oder aus einem Einzelsender
+    gestartet wurde; `rememberLastChannel` speichert `FAV_ID`/`CAT_ALL` bzw. die Kategorie. `MainActivity.tryResumeLastChannel`
+    behält bei `FAV_ID`/`CAT_ALL` den Kontext bei, prüft Favoriten mit `isFavoriteChannel(ch.id)` und startet sonst in der
+    Kategorie bzw. in `CAT_ALL`; nicht erlaubte Sender führen weiterhin zum normalen Start.
+  - Direct-Mode-Optimierung: `DirectEpg.window(..., skipSimpleWhenXml)` und `Api.epgWindow`/`epgCached`-Overload; bei vorhandenem
+    XMLTV keine `get_simple_data_table`-Fallback-Aufrufe pro Sender mehr, ohne XMLTV weiter Fallback.
+  - Verschlankung (frischer Blick): toten Code entfernt (`Models.parseLive/parseVod/parseSeries/inCategory`,
+    `Catalog.refreshType/loadLiveTiles`); `performGuideSearch` neu gegliedert; `showSearchStartState()`, `applyCountryFilter(sel, toast)`,
+    `countryLabel(code,count)`, statische `Pattern` `EXPIRY_ISO`/`EXPIRY_DE`; `PlayerActivity.zap`/`switchChannel` teilen sich
+    `dbChannelAt(newIndex, step)`; Einrückung in `loadChannelsAndPlay` korrigiert.
+  - Version auf 2.6.1 / versionCode 18 erhöht; Server-PHP unverändert.
+- **Android-TV-Test 2.6.1** (AOSP-TV-Emulator **Android 11 / API 30, 64-Bit x86**, 1920×1080, 2 GB RAM, Mock-Xtream-Anbieter
+  mit 240 Live-Sendern in 4 Rubriken (DE 60/ES 60/FR 30/IT 30/POR 30/UK 15/US 15), 70 Filmen, 28 Serien und XMLTV):
+  - Ausgangslage 2.6.0 (Fehler bestätigt): Guide-Suche „Zauberberg“ (Land Alle) → keine Treffer, weil Sender 201/235 hinter
+    den ersten 200 lagen; Start aus Favoriten („Sender 1 / 1“) öffnete nach Kaltstart „Sender 1 / 15“ (falsche Kategorie).
+  - Guide-Suche 2.6.1: Konto DE → „Keine Sendungen gefunden“; Land Alle → `Zauberberg 201` (20:00–21:00 · POR|Sender 201) und
+    `Zauberberg 235` (20:00–21:30 · US|Sender 235); Treffer antippen → Dialog „20:00 – 21:30 Uhr · Doku“ mit AUFNEHMEN/SCHLIESSEN/ERINNERN;
+    Such-Landfilter US → nur `Zauberberg 235`; Such-Landdialog listete alle 7 Länder (DE/ES 74, FR/IT/POR 44, UK/US 29 Einträge);
+    breite Suche „en“ zeigte viele Treffer; 300er-Grenze nicht nachgezählt.
+  - Länderfilter: Konto DE,ES → Live/Suche/Guide nur DE/ES; Suche „Testfilm“ mit Konto ES → nur `ES|Testfilm 2` und `ES|Testfilm 9`,
+    Such-Landdialog nur ES + ALLE (bleibt ES); Konto Alle → alle Länder; Wechsel FR → Live/Guide nur FR; alles auch auf dem Handy.
+  - Letzten Sender fortsetzen (An): aus Favoriten `DE|Sender 002` → OSD „Sender 1 / 1“, nach Kaltstart erneut „Sender 1 / 1“;
+    aus Sport `DE|Sender 006` (Alle) → „Sender 2 / 60“; Filter DE,ES → Kaltstart „Sender 2 / 30“, Hoch/Runter zappt nur innerhalb
+    DE/ES (`DE|Sender 010` „Sender 3 / 30“, `ES|Sender 118` „Sender 30 / 30“); letzter Sender ES, Filter nur DE → Kaltstart bleibt auf
+    MainActivity mit DE-Liste.
+  - Ablauf: `exp_days=5` → Start-Dialog „Zugang läuft bald ab“ (bei aktivem Resume erschien zuerst der Player, nach Zurück der Dialog),
+    Konto „26.12.2026 · läuft in 5 Tagen ab“; zweiter Kaltstart am selben Tag ohne Dialog; `exp_days=-1` → Konto
+    „20.12.2026 · abgelaufen“; zurück auf 30 Tage → normale Anzeige.
+  - Update: Testadresse `http://10.0.2.2:18080/upd/version.json` (code 99, 2.7.0-test) → Dialog „Update verfügbar“ („Version 2.7.0-test
+    ist verfügbar (du hast 2.6.1). Jetzt installieren?“) mit SPÄTER/INSTALLIEREN; **Standard** stellte die GitHub-Adresse wieder her
+    (Feld geprüft), Prüfung lief wieder an.
+  - Katalog: „Liste & TV-Guide aktualisieren“ → „Lokal gespeichert: 21.12.2026, 12:26 Uhr“; Mock-Log zeigte nur Kategorien, Listen
+    und `xmltv.php`, keine `get_simple_data_table`-Flut.
+  - Guide: Tageswechsel Heute 21.12. ↔ Morgen 22.12. ↔ Gestern 20.12., „Jetzt“; „Mittagsshow“ (12:00–14:00, „Kochen und Talk.“)
+    → ANSEHEN startete Live-Player „Sender 1 / 240“; „Sportschau“ (14–17) → ERINNERN, Erinnerungen-Liste, Detail mit
+    ERINNERUNG LÖSCHEN → „Keine Erinnerungen geplant.“; geplante Aufnahme aus dem Guide → Live TV → Aufnahmen „Geplant · DE|Sender 001 ·
+    21.12., 14:00 – 17:00 Uhr“, Langdruck → „Geplante Aufnahme löschen?“ → leer.
+  - Nachholen: Sender `DE|Sender 005` (Archiv), Gestern „Frühstücksfernsehen“ → NACHHOLEN → Player mit Badge CATCH-UP/„Sendung nachholen“,
+    Mock-Log `/timeshift/demo/demo/180/2026-12-20%3A06-00/5.ts`.
+  - Filme/Serien: Film-Raster mit Bewertungen, `DE|Testfilm 1` → Badge FILM, Spulen; zurück → Rubrik Weiterschauen „28 % gesehen“,
+    erneut öffnen „Film · Weiter ab 0:34“; Merkliste per Langdruck hinzufügen/entfernen (Rubrik erscheint/verschwindet); Serien-Raster,
+    `DE|Testsaga 1` → Dialog mit Staffel 1/2 und Folgen, Folge 1 → Badge SERIE, danach Weiterschauen vorhanden.
+  - Kindersicherung: PIN 1234 gesetzt → Konto „Aktiv (Filme & Serien mit PIN geschützt)“; Filme-Tab → PIN-Dialog, falsche PIN 0000
+    bleibt gesperrt, 1234 öffnet Filme; Konto „Aktiv – für diese Sitzung entsperrt“ + „Jetzt sperren“; „Kategorien ausblenden“ →
+    `[Live] Kinder` → „1 Kategorie ausgeblendet“; gesperrt: Live ohne Rubrik Kinder, Guide ohne `DE|Sender 004/008`; „PIN entfernen“
+    mit 1234 → Konto „Aus“, Rubrik Kinder wieder da.
+  - Favoriten/Zappen: Langdruck fügt `DE|Sender 009` zu Favoriten hinzu/entfernt; „Zappen nur durch Favoriten: An“ → Start
+    `DE|Sender 009` (Favorit, aus Nachrichten) „Sender 1 / 2“, Runter → `DE|Sender 002` „Sender 2 / 2“, Runter → wieder 009; Option Aus.
+    Ziffern: **5** → `DE|Sender 017` „Sender 5 / 60“, **0** → zurück `DE|Sender 005` „Sender 2 / 60“.
+  - Aufnahme/Timeshift: Aufnahme per Medientaste gestartet/gestoppt → zwei Dateien „DE Sender 005 20261221 1209xx“ (16,8 MB),
+    Wiedergabe mit OSD „Aufnahme“/Badge AUFNAHME; beide per Langdruck + LÖSCHEN entfernt. Timeshift auf Archiv-Sender `DE|Sender 005`:
+    Play/Pause → Badge TIMESHIFT, „Live-Pause · Sender 2 / 60“, Taste LIVE sichtbar, Spulen/Pause, LIVE → zurück zu Live
+    (Mock-Log `/timeshift/…/2026-12-21%3A12-00/5.ts` → `/live/…/5.ts`).
+  - Suche: Live-Tab, „Test“ + Enter → Tastatur zu, Fokus auf Treffer-Grid, Filme mit Bewertungen, Treffer öffnet Player (FILM).
+  - Export/Import nur angestoßen (Dialoge erschienen); Dateiauswahl nicht abgeschlossen. Kein `FATAL EXCEPTION`, `ANR` oder
+    `OutOfMemoryError` im `logcat`/Crash-Puffer.
+- **Handy-Test 2.6.1** (Pixel-5-Emulator **Android 11 / API 30**, 1080×2340):
+  - Konto-Länderfilter ES: Live nur `ES|Sender 061` …; Suche „Testfilm“ → Land ES, `ES|Testfilm 2`/`ES|Testfilm 9`, Such-Landdialog nur
+    ES + ALLE; Guide-Suche „Zauberberg“ → keine Treffer; Konto Alle → Guide-Suche „Zauberberg“ → 2 Treffer, Antippen → Sendungsdialog.
+  - Resume: Konto ES + Resume An, `ES|Sender 061` → Kaltstart „Sender 1 / 15“; Filter FR (Sender ausgeschlossen) → Kaltstart bleibt
+    MainActivity mit FR-Liste; Konto Alle → Kaltstart Player `ES|Sender 061` „Sender 16 / 60“ (Kontext Nachrichten); Player im Querformat,
+    Touch-Leiste: Nächster → `ES|Sender 065` „Sender 17 / 60“, Vorheriger → `ES|Sender 061` „Sender 16 / 60“, Zurück → Live-Liste.
+  - Filme/Serien: `DE|Testfilm 1` → Badge FILM, zurück → Weiterschauen; `DE|Testsaga 1` → Folgen-Dialog → Folge 1 mit Badge SERIE;
+    Guide (Touch): „Sportschau“ → ERINNERN → Erinnerungen → Detail → ERINNERUNG LÖSCHEN → leer; Suche per Lupe „Testfilm“ + Enter →
+    Fokus auf Treffer-Grid, Treffer → Film „Film · Weiter ab 0:15“; Favoriten per Langdruck hinzufügen/entfernen.
+  - 800.000 Sender (Mock 8 Rubriken × 100.000): Umschalten auf large und „Liste & TV-Guide aktualisieren“ → Rubriken Gruppe 1–8,
+    `FR|Sender 1-000001` …, Scrollen bis `…1-000026`–`000028`, App-Speicher (PSS) ca. 106 MB; Suche „000042“ fand `ES|Sender 1-000042`,
+    `FR|Sender 2-000042` … `US|Sender 6-000042`; Guide-Suche auf der 800.000er-Liste antwortete in wenigen Sekunden mit „Keine
+    Sendungen gefunden“; zurück auf normal und aktualisiert → wieder `DE|Sender 001` …; kein Crash/ANR.
+  - Bildschirmfotos: `screenshots/2.6.1/` (01 TV Guide-Suche, 02 TV Favoriten-Player, 03 TV Resume aus Favoriten nach Kaltstart,
+    04 Handy Guide-Suche, 05 Handy Konto-Länderdialog).
+- **Nicht geprüft (2.6.1):** echte Geräte und echter IPTV-Anbieter (getestet mit lokalem Mock-Anbieter); Android 12+/13+ (Dialoge für
+  Benachrichtigungs-Berechtigung und „Wecker und Erinnerungen“, exakte Alarme) – im API-30-Emulator nicht auslösbar, nur per Code
+  geprüft; die 300-Treffer-Grenze der Guide-Suche samt Toast wurde nicht mitgezählt; Export/Import-Dateiauswahl auf dem TV nicht
+  abgeschlossen; Servermodus/PHP ist unverändert, `tools/test_server.py` wurde nicht erneut ausgeführt; Windows-App und webOS-App
+  sind nur geplant, nichts umgesetzt. Bekannte Grenzen: viele Texte sind im Code statt in `strings.xml` fest verdrahtet, das Update lädt
+  die APK immer vollständig (kein Delta).
+
+**Bisherige Fassung 2.6.0 (durch 2.6.1 ersetzt):**
 
 - **Gebaut (2.6.0)**: APK erfolgreich kompiliert, verlinkt, mit v1/v2/v3 und demselben Zertifikat wie 2.1.0/2.2.0/2.2.1/2.2.2/2.3.0
   signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 17,

@@ -83,6 +83,15 @@ final class DirectEpg {
 
     static JSONObject window(Context ctx, Api api, long from, long to, String channelsCsv)
             throws IOException, JSONException {
+        return window(ctx, api, from, to, channelsCsv, false);
+    }
+
+    /**
+     * Like window(), but skipSimpleWhenXml avoids thousands of get_simple_data_table calls for
+     * channels missing in a present XMLTV file (used by the guide search over all channels).
+     */
+    static JSONObject window(Context ctx, Api api, long from, long to, String channelsCsv, boolean skipSimpleWhenXml)
+            throws IOException, JSONException {
         List<String> ids = new ArrayList<>();
         if (channelsCsv != null) {
             for (String part : channelsCsv.split(",")) {
@@ -116,7 +125,7 @@ final class DirectEpg {
                 }
             }
             if (xmlItems != null) resolved.put(id, xmlItems);
-            else needSimple.add(id);
+            else if (!(skipSimpleWhenXml && xmlOk)) needSimple.add(id);
         }
 
         if (!needSimple.isEmpty()) {

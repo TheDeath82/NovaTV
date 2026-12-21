@@ -130,6 +130,8 @@ public class PlayerActivity extends Activity {
     private int index = -1;
     /** Large live categories are zapped directly from SQLite; only the current channel is in memory. */
     private boolean zapDb = false;
+    /** True while the zapping list is the favourites list (not SQLite, not a single fallback channel). */
+    private boolean zapFav = false;
     private String zapCatId = null;
     private List<String> zapHiddenCats = Collections.emptyList();
     private List<String> zapCountries = Collections.emptyList();
@@ -392,7 +394,7 @@ public class PlayerActivity extends Activity {
         final String wantedTitle = title;
         final String wantedCat = catId;
         final List<String> hidden = lockHidden ? prefs.getHiddenCats() : Collections.emptyList();
-                    final List<String> countries = prefs.getCountryFilter();
+        final List<String> countries = prefs.getCountryFilter();
         exec.execute(() -> {
             ArrayList<Models.LiveChannel> list = null;
             // Never start a channel of a locked (hidden) category, e.g. from a reminder notification.
@@ -449,6 +451,7 @@ public class PlayerActivity extends Activity {
                 if (destroyed) return;
                 channels.clear();
                 zapDb = fUseDb;
+                zapFav = !fUseDb && fl != null;
                 zapCatId = fDbCat;
                 zapHiddenCats = hidden;
                 zapCountries = countries;
@@ -474,6 +477,7 @@ public class PlayerActivity extends Activity {
                         channels.add(lc);
                         index = 0;
                         zapDb = false;
+                        zapFav = false;
                         currentCh = lc;
                     }
                 }
@@ -491,11 +495,13 @@ public class PlayerActivity extends Activity {
         return index >= 0 && index < channels.size() ? channels.get(index) : null;
     }
 
-    /** Remembers the running live channel so the next app start can continue with it. */
+    /** Remembers the running live channel and its zapping list so the next start can continue. */
     private void rememberLastChannel(Models.LiveChannel ch) {
         if (ch == null || ch.id == null || ch.id.isEmpty()) return;
-        String c = ch.catId;
-        if (c == null || c.isEmpty()) c = (zapDb && zapCatId != null) ? zapCatId : catId;
+        String c;
+        if (zapDb) c = (zapCatId == null || zapCatId.isEmpty()) ? CAT_ALL : zapCatId;
+        else if (zapFav) c = FAV_ID;
+        else c = (catId == null || catId.isEmpty()) ? CAT_ALL : catId;
         prefs.setLastChannel(ch.id, ch.name, ch.logo, c);
     }
 
@@ -738,24 +744,30 @@ public class PlayerActivity extends Activity {
         }
         if (zapDb) {
             int step = delta >= 0 ? 1 : -1;
-            int newIndex = index + step;
-            if (newIndex < 0) newIndex = total - 1;
-            if (newIndex >= total) newIndex = 0;
-            Models.LiveChannel ch;
-            if (newIndex == 0) {
-                ch = Catalog.liveEdge(this, zapCatId, zapHiddenCats, false, zapCountries);
-            } else if (newIndex == total - 1) {
-                ch = Catalog.liveEdge(this, zapCatId, zapHiddenCats, true, zapCountries);
-            } else {
-                // Fast keyset lookup: next/previous channel by order number (no full list in memory).
-                ch = Catalog.liveNeighbor(this, zapCatId, zapHiddenCats, zapOrd, step, zapCountries);
-            }
-            if (ch == null) ch = Catalog.liveAt(this, zapCatId, zapHiddenCats, newIndex, zapCountries);
-            if (ch == null) return;
-            switchToDbChannel(newIndex, ch);
+            int newIndex = (index + step + total) % total;
+            Models.LiveChannel ch = dbChannelAt(newIndex, step);
+            if (ch != null) switchToDbChannel(newIndex, ch);
             return;
         }
         switchChannel((index + delta + total) % total);
+    }
+
+    /** Channel at a position of the SQLite zapping list; step is +1/-1 for neighbour zapping or 0 for a jump. */
+    private Models.LiveChannel dbChannelAt(int newIndex, int step) {
+        int total = channelCount();
+        Models.LiveChannel ch;
+        if (newIndex == 0) {
+            ch = Catalog.liveEdge(this, zapCatId, zapHiddenCats, false, zapCountries);
+        } else if (newIndex == total - 1) {
+            ch = Catalog.liveEdge(this, zapCatId, zapHiddenCats, true, zapCountries);
+        } else if (step != 0) {
+            // Fast keyset lookup: next/previous channel by order number (no full list in memory).
+            ch = Catalog.liveNeighbor(this, zapCatId, zapHiddenCats, zapOrd, step, zapCountries);
+        } else {
+            ch = Catalog.liveAt(this, zapCatId, zapHiddenCats, newIndex, zapCountries);
+        }
+        if (ch == null) ch = Catalog.liveAt(this, zapCatId, zapHiddenCats, newIndex, zapCountries);
+        return ch;
     }
 
     private void switchToDbChannel(int newIndex, Models.LiveChannel ch) {
@@ -777,16 +789,8 @@ public class PlayerActivity extends Activity {
                 showOsd(true);
                 return;
             }
-            Models.LiveChannel ch;
-            if (newIndex == 0) {
-                ch = Catalog.liveEdge(this, zapCatId, zapHiddenCats, false, zapCountries);
-            } else if (newIndex == total - 1) {
-                ch = Catalog.liveEdge(this, zapCatId, zapHiddenCats, true, zapCountries);
-            } else {
-                ch = Catalog.liveAt(this, zapCatId, zapHiddenCats, newIndex, zapCountries);
-            }
-            if (ch == null) return;
-            switchToDbChannel(newIndex, ch);
+            Models.LiveChannel ch = dbChannelAt(newIndex, 0);
+            if (ch != null) switchToDbChannel(newIndex, ch);
             return;
         }
         if (newIndex == index && !timeshift) {

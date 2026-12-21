@@ -202,18 +202,6 @@ final class Catalog {
 
     // ------------------------------------------------------------ refresh
 
-    /** Refreshes one type (Live, Filme or Serien) from the provider; keeps the old data on failure. */
-    static int refreshType(Context ctx, Api api, int type) throws IOException, JSONException {
-        synchronized (REFRESH_LOCK) {
-            setProgress(true, type, PHASE_PREPARE, 0, -1, 0);
-            try {
-                return refreshTypeInternal(ctx, api, type);
-            } finally {
-                setProgress(false, 0, PHASE_IDLE, 0, -1, 0);
-            }
-        }
-    }
-
     /** Downloads one type only when it has never been stored on this device. */
     static void ensureType(Context ctx, Api api, int type) throws IOException, JSONException {
         synchronized (REFRESH_LOCK) {
@@ -1126,9 +1114,27 @@ final class Catalog {
         return out;
     }
 
-    /** All live channels of a category as tiles (only for small lists; UI uses pages). */
-    static List<Models.Tile> loadLiveTiles(Context ctx, String catId) {
-        return loadItems(ctx, TYPE_LIVE, catId);
+    /** Live channels with an EPG mapping, page after the given order number (for the guide search). */
+    static List<Models.Tile> loadEpgChannelsAfter(Context ctx, List<String> hiddenCats, List<String> countries,
+                                                  int afterOrd, int limit) {
+        ArrayList<Models.Tile> out = new ArrayList<>();
+        if (limit <= 0) return out;
+        SQLiteDatabase db = null;
+        Cursor c = null;
+        try {
+            db = open(ctx);
+            StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
+            ArrayList<String> args = new ArrayList<>();
+            appendFilter(sql, args, TYPE_LIVE, null, hiddenCats, countries);
+            sql.append(" AND epg_id<>'' AND ord>").append(afterOrd).append(" ORDER BY ord LIMIT ").append(limit);
+            c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
+            while (c.moveToNext()) out.add(tileFromCursor(TYPE_LIVE, c));
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+            if (db != null) db.close();
+        }
+        return out;
     }
 
     /** Index of a live channel within the (hidden-filtered) guide list, or -1. */

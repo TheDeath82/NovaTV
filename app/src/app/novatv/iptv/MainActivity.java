@@ -63,6 +63,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Main browser: Live TV, movies, series, TV guide (EPG) and the account page.
@@ -78,6 +80,9 @@ public class MainActivity extends Activity {
     private static final String CAT_ALL = PlayerActivity.CAT_ALL;
     private static final int REQ_EXPORT = 9101;
     private static final int REQ_IMPORT = 9102;
+    private static final int GUIDE_SEARCH_LIMIT = 300;
+    private static final Pattern EXPIRY_ISO = Pattern.compile("(\\d{4})-(\\d{1,2})-(\\d{1,2})");
+    private static final Pattern EXPIRY_DE = Pattern.compile("(\\d{1,2})[./](\\d{1,2})[./](\\d{4})");
     private static final int MAX_BACKUP_BYTES = 4 * 1024 * 1024;
     /** Automatic reload of the local lists and EPG every 12 hours; retry after a failure after 15 minutes. */
     private static final long AUTO_RETRY_MS = 15L * 60L * 1000L;
@@ -1502,7 +1507,6 @@ public class MainActivity extends Activity {
     private void openSearch() {
         if (tab == TAB_ACCOUNT) switchTab(TAB_LIVE);
         if (tab > TAB_GUIDE) return;
-        final boolean guide = tab == TAB_GUIDE;
         searchMode = true;
         searchQuery = "";
         focusSearchResults = false;
@@ -1514,11 +1518,11 @@ public class MainActivity extends Activity {
         leftDivider.setVisibility(View.GONE);
         guidePane.setVisibility(View.GONE);
         liveList.setVisibility(View.GONE);
-        etSearch.setHint(guide ? "Sendung im Guide suchen (heute) …" : "Sender, Filme, Serien suchen …");
+        etSearch.setHint(tab == TAB_GUIDE ? "Sendung im Guide suchen (heute) …" : "Sender, Filme, Serien suchen …");
         suppressSearch = true;
         etSearch.setText("");
         suppressSearch = false;
-        showState(guide ? "Sendungen von heute durchsuchen.\nTippe mindestens 2 Zeichen." : "Suche nach Sendern, Filmen und Serien.\nTippe mindestens 2 Zeichen.", false);
+        showSearchStartState();
         etSearch.requestFocus();
         ui.postDelayed(() -> {
             if (destroyed) return;
@@ -1576,9 +1580,7 @@ public class MainActivity extends Activity {
         if (searchQuery.length() < 2) {
             searchGen++;
             loading.setVisibility(View.GONE);
-            showState(tab == TAB_GUIDE
-                    ? "Sendungen von heute durchsuchen.\nTippe mindestens 2 Zeichen."
-                    : "Suche nach Sendern, Filmen und Serien.\nTippe mindestens 2 Zeichen.", false);
+            showSearchStartState();
             return;
         }
         ui.postDelayed(searchTask, 350);
@@ -1600,10 +1602,15 @@ public class MainActivity extends Activity {
         } else {
             searchGen++;
             loading.setVisibility(View.GONE);
-            showState(tab == TAB_GUIDE
-                    ? "Sendungen von heute durchsuchen.\nTippe mindestens 2 Zeichen."
-                    : "Suche nach Sendern, Filmen und Serien.\nTippe mindestens 2 Zeichen.", false);
+            showSearchStartState();
         }
+    }
+
+    /** Message shown in the search area before at least two characters are typed. */
+    private void showSearchStartState() {
+        showState(tab == TAB_GUIDE
+                ? "Sendungen von heute durchsuchen.\nTippe mindestens 2 Zeichen."
+                : "Suche nach Sendern, Filmen und Serien.\nTippe mindestens 2 Zeichen.", false);
     }
 
     /** After a keyboard search the focus jumps to the first hit. */
@@ -1690,7 +1697,21 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Searches today's programme titles of all guide channels and shows the hits as tiles. */
+    /** True when the title contains every search word. */
+    private static boolean titleHasAllTokens(String title, String[] tokens) {
+        String t = title == null ? "" : title.toLowerCase(Locale.GERMANY);
+        for (String tok : tokens) {
+            if (!t.contains(tok)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Searches today's programme titles on all guide channels with the active filters and pin
+     * lock and shows the hits as tiles. Channels without an EPG id are skipped. In direct mode
+     * with XMLTV only the local EPG files are read; otherwise the channels are requested in
+     * chunks of 100 until all are checked or GUIDE_SEARCH_LIMIT hits are found.
+     */
     private void performGuideSearch(final String q) {
         final int req = ++searchGen;
         loading.setVisibility(View.VISIBLE);
@@ -1704,47 +1725,45 @@ public class MainActivity extends Activity {
         final long fromSec = today / 1000L;
         final long toSec = (today + DAY_MS) / 1000L;
         final String[] tokens = q.toLowerCase(Locale.GERMANY).split("\\s+");
-        final List<String> hidden = new ArrayList<>(hiddenCats);
-        final boolean hideCats = hiddenLocked();
-        final List<String> hiddenSql = hideCats ? new ArrayList<>(hiddenCats) : null;
+        final List<String> hiddenSql = hiddenLocked() ? new ArrayList<>(hiddenCats) : null;
         final List<String> countries = effectiveSearchCountries();
         exec.execute(() -> {
             try {
                 if (!Catalog.hasType(MainActivity.this, Catalog.TYPE_LIVE)) {
                     Catalog.ensureType(MainActivity.this, api, Catalog.TYPE_LIVE);
                 }
-                // Search only the first 200 channels for guide programmes; no full list in memory.
-                List<Models.Tile> chans = Catalog.loadItemsAt(MainActivity.this, Catalog.TYPE_LIVE, null, hiddenSql, 0, 200, countries);
-                if (chans.size() > 200) chans = new ArrayList<>(chans.subList(0, 200));
                 final ArrayList<GuideHit> hits = new ArrayList<>();
-                for (int i = 0; i < chans.size(); i += 100) {
-                    if (destroyed || req != searchGen) return;
-                    List<Models.Tile> chunk = chans.subList(i, Math.min(chans.size(), i + 100));
+                boolean capped = false;
+                int afterOrd = -1;
+                while (!destroyed && req == searchGen) {
+                    List<Models.Tile> chans = Catalog.loadEpgChannelsAfter(MainActivity.this, hiddenSql, countries, afterOrd, 100);
+                    if (chans.isEmpty()) break;
+                    afterOrd = chans.get(chans.size() - 1).ord;
                     StringBuilder csv = new StringBuilder();
-                    final ArrayList<Models.Tile> use = new ArrayList<>();
-                    for (Models.Tile t : chunk) {
-                        if (hideCats && t.cat != null && !t.cat.isEmpty() && hidden.contains("live:" + t.cat)) continue;
+                    for (Models.Tile t : chans) {
                         if (csv.length() > 0) csv.append(',');
                         csv.append(t.id);
-                        use.add(t);
                     }
-                    if (use.isEmpty()) continue;
-                    JSONObject r = api.epgCached(base, token, fromSec, toSec, csv.toString(), "gs_" + csv.toString().hashCode() + "_" + fromSec);
+                    JSONObject r = api.epgCached(base, token, fromSec, toSec, csv.toString(),
+                            "gs_" + csv.toString().hashCode() + "_" + fromSec, true);
                     JSONObject chs = r.optJSONObject("channels");
                     if (chs == null) continue;
-                    for (Models.Tile t : use) {
+                    for (Models.Tile t : chans) {
                         for (Models.Programme p : Models.parseProgrammes(chs, t.id)) {
-                            String title = p.title == null ? "" : p.title.toLowerCase(Locale.GERMANY);
-                            boolean ok = true;
-                            for (String tok : tokens) {
-                                if (!title.contains(tok)) { ok = false; break; }
+                            if (!titleHasAllTokens(p.title, tokens)) continue;
+                            hits.add(new GuideHit(t, p));
+                            if (hits.size() >= GUIDE_SEARCH_LIMIT) {
+                                capped = true;
+                                break;
                             }
-                            if (ok) hits.add(new GuideHit(t, p));
                         }
+                        if (capped) break;
                     }
+                    if (capped) break;
                 }
                 Collections.sort(hits, (a, b) -> Long.compare(a.p.s, b.p.s));
                 final ArrayList<GuideHit> fh = hits;
+                final boolean fcapped = capped;
                 ui.post(() -> {
                     if (destroyed || req != searchGen || !searchMode || tab != TAB_GUIDE) return;
                     loading.setVisibility(View.GONE);
@@ -1772,6 +1791,10 @@ public class MainActivity extends Activity {
                         tiles.add(tl);
                         guideSearchProgs.put(h.ch.id + "|" + h.p.s, h.p);
                         guideSearchChannels.put(h.ch.id, h.ch);
+                    }
+                    if (fcapped) {
+                        Toast.makeText(MainActivity.this, "Es werden die ersten " + GUIDE_SEARCH_LIMIT
+                                + " Treffer angezeigt. Bitte die Suche eingrenzen.", Toast.LENGTH_LONG).show();
                     }
                     notifyTileAdapters();
                     updateColumns();
@@ -2959,6 +2982,10 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
+    private static String countryLabel(String code, int count) {
+        return code + "  ·  " + String.format(Locale.GERMANY, "%,d", count) + " Einträge";
+    }
+
     private void updateSearchCountryLabel() {
         if (btnSearchCountry == null) return;
         ArrayList<String> eff = effectiveSearchCountries();
@@ -2976,7 +3003,7 @@ public class MainActivity extends Activity {
             for (java.util.Map.Entry<String, Integer> en : all.entrySet()) {
                 if (!allowed.isEmpty() && !allowed.contains(en.getKey())) continue;
                 codes.add(en.getKey());
-                labels.add(en.getKey() + "  ·  " + String.format(Locale.GERMANY, "%,d", en.getValue()) + " Einträge");
+                labels.add(countryLabel(en.getKey(), en.getValue()));
             }
             ui.post(() -> {
                 if (destroyed || !searchMode) return;
@@ -3032,7 +3059,7 @@ public class MainActivity extends Activity {
                 final String[] codes = all.keySet().toArray(new String[0]);
                 final String[] labels = new String[codes.length];
                 for (int i = 0; i < codes.length; i++) {
-                    labels[i] = codes[i] + "  ·  " + String.format(Locale.GERMANY, "%,d", all.get(codes[i])) + " Einträge";
+                    labels[i] = countryLabel(codes[i], all.get(codes[i]));
                 }
                 final boolean[] checked = new boolean[codes.length];
                 for (int i = 0; i < codes.length; i++) checked[i] = countryFilter.contains(codes[i]);
@@ -3042,31 +3069,25 @@ public class MainActivity extends Activity {
                         .setPositiveButton("Speichern", (d, w) -> {
                             ArrayList<String> sel = new ArrayList<>();
                             for (int i = 0; i < codes.length; i++) if (checked[i]) sel.add(codes[i]);
-                            prefs.setCountryFilter(sel);
-                            countryFilter = prefs.getCountryFilter();
-                            searchCountries.clear();
-                            clearCatalogMemory();
-                            updateComfortLabels();
-                            applyAccountLabels();
-                            Toast.makeText(MainActivity.this,
-                                    sel.isEmpty() ? "Alle Länder werden angezeigt." : "Angezeigt werden: " + joinCodes(sel),
-                                    Toast.LENGTH_SHORT).show();
-                            btnAccCountries.post(() -> { if (!destroyed) btnAccCountries.requestFocus(); });
+                            applyCountryFilter(sel, sel.isEmpty() ? "Alle Länder werden angezeigt." : "Angezeigt werden: " + joinCodes(sel));
                         })
-                        .setNeutralButton("Alle", (d, w) -> {
-                            prefs.setCountryFilter(new ArrayList<>());
-                            countryFilter = prefs.getCountryFilter();
-                            searchCountries.clear();
-                            clearCatalogMemory();
-                            updateComfortLabels();
-                            applyAccountLabels();
-                            Toast.makeText(MainActivity.this, "Alle Länder werden angezeigt.", Toast.LENGTH_SHORT).show();
-                            btnAccCountries.post(() -> { if (!destroyed) btnAccCountries.requestFocus(); });
-                        })
+                        .setNeutralButton("Alle", (d, w) -> applyCountryFilter(new ArrayList<>(), "Alle Länder werden angezeigt."))
                         .setNegativeButton("Abbrechen", null)
                         .show();
             });
         });
+    }
+
+    /** Saves the Konto country filter and updates all labels and cached lists. */
+    private void applyCountryFilter(List<String> sel, String toast) {
+        prefs.setCountryFilter(sel);
+        countryFilter = prefs.getCountryFilter();
+        searchCountries.clear();
+        clearCatalogMemory();
+        updateComfortLabels();
+        applyAccountLabels();
+        Toast.makeText(MainActivity.this, toast, Toast.LENGTH_SHORT).show();
+        btnAccCountries.post(() -> { if (!destroyed) btnAccCountries.requestFocus(); });
     }
 
     // ---------------------------------------------------------------- backup (export / import)
@@ -3429,9 +3450,21 @@ public class MainActivity extends Activity {
         if (ch == null) return;
         if (isHidden("live", ch.catId)) return;
         if (!countryAllows(ch.name)) return;
+        // Favourites and "all channels" are kept as zapping list; every other saved value is a
+        // category id and is replaced by the channel's current category (it may have moved).
         String cat = saved.optString("cat", "");
-        if (cat.isEmpty() || isHidden("live", cat)) cat = (ch.catId == null || ch.catId.isEmpty()) ? CAT_ALL : ch.catId;
+        if (!FAV_ID.equals(cat) && !CAT_ALL.equals(cat)) {
+            cat = (ch.catId == null || ch.catId.isEmpty()) ? CAT_ALL : ch.catId;
+        }
+        if (FAV_ID.equals(cat) && !isFavoriteChannel(ch.id)) cat = (ch.catId == null || ch.catId.isEmpty()) ? CAT_ALL : ch.catId;
         startPlayer("live", ch.id, "ts", ch.name, cat, ch.logo);
+    }
+
+    private boolean isFavoriteChannel(String id) {
+        for (Models.LiveChannel f : prefs.getFavorites()) {
+            if (f.id.equals(id)) return true;
+        }
+        return false;
     }
 
     /** Parses "dd.MM.yyyy" (direct mode) and "yyyy-MM-dd" (server mode); null when unreadable. */
@@ -3440,8 +3473,8 @@ public class MainActivity extends Activity {
         String s = raw.trim();
         if (s.isEmpty() || "null".equalsIgnoreCase(s) || "unbegrenzt".equalsIgnoreCase(s) || s.equals("—")) return null;
         try {
-            java.util.regex.Matcher iso = java.util.regex.Pattern.compile("(\\d{4})-(\\d{1,2})-(\\d{1,2})").matcher(s);
-            java.util.regex.Matcher de = java.util.regex.Pattern.compile("(\\d{1,2})[./](\\d{1,2})[./](\\d{4})").matcher(s);
+            Matcher iso = EXPIRY_ISO.matcher(s);
+            Matcher de = EXPIRY_DE.matcher(s);
             int y, mo, d;
             if (iso.find()) {
                 y = Integer.parseInt(iso.group(1));
