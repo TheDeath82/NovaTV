@@ -28,6 +28,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Local TiViMate-style catalog: live channels, movies and series are stored
@@ -61,6 +63,15 @@ final class Catalog {
 
     private static final Object REFRESH_LOCK = new Object();
     private static final Object SCHEMA_LOCK = new Object();
+    /** Country/language code at the start of a name: "DE|Sport", "POR|..." (2-3 letters before '|'). */
+    private static final Pattern COUNTRY_PREFIX = Pattern.compile("^\\s*([A-Za-z]{2,3})\\s*\\|");
+
+    /** Country/language code of a name (e.g. "DE" for "DE|Sport"), or "" when the name has no prefix. */
+    static String countryOf(String name) {
+        if (name == null) return "";
+        Matcher m = COUNTRY_PREFIX.matcher(name);
+        return m.find() ? m.group(1).toUpperCase(Locale.US) : "";
+    }
 
     /** Snapshot of the running list refresh for the progress bar (download bytes and parse bytes). */
     static final class Progress {
@@ -109,29 +120,62 @@ final class Catalog {
                 SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.CREATE_IF_NECESSARY
                         | SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING);
         try { db.execSQL("PRAGMA busy_timeout=10000"); } catch (Throwable ignored) { }
-        // Version 1 = current schema. CREATE statements run only once (not during a running import).
-        if (db.getVersion() < 1) {
-            synchronized (SCHEMA_LOCK) {
-                if (db.getVersion() < 1) {
-                    Cursor c = null;
-                    try {
-                        c = db.rawQuery("PRAGMA journal_mode=WAL", null);
-                        if (c != null) c.moveToFirst();
-                    } catch (Throwable ignored) {
-                    } finally {
-                        if (c != null) try { c.close(); } catch (Throwable ignored) { }
-                    }
-                    db.execSQL("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
-                    db.execSQL("CREATE TABLE IF NOT EXISTS categories (type INTEGER NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, ord INTEGER NOT NULL, PRIMARY KEY(type, id))");
-                    db.execSQL("CREATE TABLE IF NOT EXISTS items (type INTEGER NOT NULL, id TEXT NOT NULL, cat TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, name_lc TEXT NOT NULL DEFAULT '', logo TEXT NOT NULL DEFAULT '', ext TEXT NOT NULL DEFAULT '', sub TEXT NOT NULL DEFAULT '', epg_id TEXT NOT NULL DEFAULT '', arch INTEGER NOT NULL DEFAULT 0, ord INTEGER NOT NULL, PRIMARY KEY(type, id))");
-                    db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_type_cat ON items(type, cat, ord)");
-                    db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_type_ord ON items(type, ord)");
-                    db.execSQL("CREATE TABLE IF NOT EXISTS epg_ids (epg TEXT PRIMARY KEY)");
-                    db.setVersion(1);
-                }
-            }
-        }
+        // Schema version 2 adds the country code parsed from the name prefix (e.g. "DE|..."). Runs only once.
+        if (db.getVersion() < 2) upgradeSchema(db);
         return db;
+    }
+
+    private static void upgradeSchema(SQLiteDatabase db) {
+        synchronized (SCHEMA_LOCK) {
+            int v = db.getVersion();
+            if (v >= 2) return;
+            Cursor c = null;
+            try {
+                c = db.rawQuery("PRAGMA journal_mode=WAL", null);
+                if (c != null) c.moveToFirst();
+            } catch (Throwable ignored) {
+            } finally {
+                if (c != null) try { c.close(); } catch (Throwable ignored) { }
+            }
+            if (v < 1) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
+                db.execSQL("CREATE TABLE IF NOT EXISTS categories (type INTEGER NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, ord INTEGER NOT NULL, PRIMARY KEY(type, id))");
+                db.execSQL("CREATE TABLE IF NOT EXISTS items (type INTEGER NOT NULL, id TEXT NOT NULL, cat TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, name_lc TEXT NOT NULL DEFAULT '', logo TEXT NOT NULL DEFAULT '', ext TEXT NOT NULL DEFAULT '', sub TEXT NOT NULL DEFAULT '', epg_id TEXT NOT NULL DEFAULT '', arch INTEGER NOT NULL DEFAULT 0, ord INTEGER NOT NULL, country TEXT NOT NULL DEFAULT '', PRIMARY KEY(type, id))");
+                db.execSQL("CREATE TABLE IF NOT EXISTS epg_ids (epg TEXT PRIMARY KEY)");
+            } else if (!hasColumn(db, "items", "country")) {
+                db.execSQL("ALTER TABLE items ADD COLUMN country TEXT NOT NULL DEFAULT ''");
+            }
+            // Fill the country code for rows stored by version 1 (2-3 letters followed by '|').
+            db.beginTransaction();
+            try {
+                db.execSQL("UPDATE items SET country=upper(substr(name,1,2)) WHERE country='' AND substr(name,3,1)='|' AND substr(name,1,2) GLOB '[A-Za-z][A-Za-z]'");
+                db.execSQL("UPDATE items SET country=upper(substr(name,1,3)) WHERE country='' AND substr(name,4,1)='|' AND substr(name,1,3) GLOB '[A-Za-z][A-Za-z][A-Za-z]'");
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_type_cat ON items(type, cat, ord)");
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_type_ord ON items(type, ord)");
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_country ON items(country)");
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_type_country_cat ON items(type, country, cat)");
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_type_country_ord ON items(type, country, ord)");
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+            db.setVersion(2);
+        }
+    }
+
+    private static boolean hasColumn(SQLiteDatabase db, String table, String column) {
+        Cursor c = null;
+        try {
+            c = db.rawQuery("PRAGMA table_info(" + table + ")", null);
+            int idx = c.getColumnIndex("name");
+            while (c.moveToNext()) {
+                if (idx >= 0 && column.equals(c.getString(idx))) return true;
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) try { c.close(); } catch (Exception ignored) { }
+        }
+        return false;
     }
 
     private static String meta(SQLiteDatabase db, String key) {
@@ -389,6 +433,9 @@ final class Catalog {
             try {
                 db.execSQL("DROP INDEX IF EXISTS idx_items_type_cat");
                 db.execSQL("DROP INDEX IF EXISTS idx_items_type_ord");
+                db.execSQL("DROP INDEX IF EXISTS idx_items_country");
+                db.execSQL("DROP INDEX IF EXISTS idx_items_type_country_cat");
+                db.execSQL("DROP INDEX IF EXISTS idx_items_type_country_ord");
                 db.delete("categories", "type=?", new String[]{String.valueOf(type)});
                 db.delete("items", "type=?", new String[]{String.valueOf(type)});
                 if (type == TYPE_LIVE) db.delete("epg_ids", null, null);
@@ -400,7 +447,7 @@ final class Catalog {
                         }
                     }
                 }
-                insItem = db.compileStatement("INSERT OR REPLACE INTO items(type,id,cat,name,name_lc,logo,ext,sub,epg_id,arch,ord) VALUES(?,?,?,?,?,?,?,?,?,?,?)");
+                insItem = db.compileStatement("INSERT OR REPLACE INTO items(type,id,cat,name,name_lc,logo,ext,sub,epg_id,arch,ord,country) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
                 int count;
                 FileInputStream fis = new FileInputStream(file);
                 CountingInputStream cis = new CountingInputStream(fis);
@@ -426,6 +473,9 @@ final class Catalog {
                 }
                 db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_type_cat ON items(type, cat, ord)");
                 db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_type_ord ON items(type, ord)");
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_country ON items(country)");
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_type_country_cat ON items(type, country, cat)");
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_items_type_country_ord ON items(type, country, ord)");
                 putMeta(db, typeKey(type), String.valueOf(System.currentTimeMillis()));
                 db.setTransactionSuccessful();
                 return count;
@@ -708,6 +758,7 @@ final class Catalog {
         st.bindString(9, epg);
         st.bindLong(10, arch);
         st.bindLong(11, ord);
+        st.bindString(12, countryOf(name));
         st.executeInsert();
         return true;
     }
@@ -821,16 +872,52 @@ final class Catalog {
     }
 
     static List<Models.Category> loadCategories(Context ctx, int type) {
+        return loadCategories(ctx, type, null);
+    }
+
+    /** Categories of one type; with a country filter only categories that contain matching entries remain. */
+    static List<Models.Category> loadCategories(Context ctx, int type, List<String> countries) {
         ArrayList<Models.Category> out = new ArrayList<>();
         SQLiteDatabase db = null;
         Cursor c = null;
         try {
             db = open(ctx);
-            c = db.rawQuery("SELECT id, name FROM categories WHERE type=? ORDER BY ord", new String[]{String.valueOf(type)});
+            if (countries == null || countries.isEmpty()) {
+                c = db.rawQuery("SELECT id, name FROM categories WHERE type=? ORDER BY ord", new String[]{String.valueOf(type)});
+            } else {
+                StringBuilder sql = new StringBuilder("SELECT id, name FROM categories WHERE type=? AND id IN (SELECT cat FROM items WHERE type=? AND cat<>'' AND country IN (");
+                ArrayList<String> args = new ArrayList<>();
+                args.add(String.valueOf(type));
+                args.add(String.valueOf(type));
+                for (int i = 0; i < countries.size(); i++) {
+                    if (i > 0) sql.append(',');
+                    sql.append('?');
+                }
+                sql.append(")) ORDER BY ord");
+                args.addAll(countries);
+                c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
+            }
             while (c.moveToNext()) out.add(new Models.Category(c.getString(0), c.getString(1)));
         } catch (Exception ignored) {
         } finally {
             if (c != null) c.close();
+            if (db != null) db.close();
+        }
+        return out;
+    }
+
+    /** All country/language codes in the local lists with their number of entries, sorted by code. */
+    static LinkedHashMap<String, Integer> listCountries(Context ctx) {
+        LinkedHashMap<String, Integer> out = new LinkedHashMap<>();
+        SQLiteDatabase db = null;
+        Cursor c = null;
+        try {
+            db = open(ctx);
+            c = db.rawQuery("SELECT country, COUNT(*) FROM items WHERE country<>'' GROUP BY country ORDER BY country", null);
+            while (c.moveToNext()) out.put(c.getString(0), c.getInt(1));
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) try { c.close(); } catch (Exception ignored) { }
             if (db != null) db.close();
         }
         return out;
@@ -894,9 +981,9 @@ final class Catalog {
         return ids;
     }
 
-    /** SQL filter for one type, optional category and optional hidden categories. */
+    /** SQL filter for one type, optional category, hidden categories and country filter. */
     private static void appendFilter(StringBuilder sql, ArrayList<String> args, int type,
-                                     String catId, List<String> hiddenCats) {
+                                     String catId, List<String> hiddenCats, List<String> countries) {
         sql.append("type=?");
         args.add(String.valueOf(type));
         if (CAT_NOCAT.equals(catId)) {
@@ -915,16 +1002,32 @@ final class Catalog {
             sql.append("))");
             args.addAll(hids);
         }
+        appendCountryFilter(sql, args, countries);
+    }
+
+    private static void appendCountryFilter(StringBuilder sql, ArrayList<String> args, List<String> countries) {
+        if (countries == null || countries.isEmpty()) return;
+        sql.append(" AND country IN (");
+        for (int i = 0; i < countries.size(); i++) {
+            if (i > 0) sql.append(',');
+            sql.append('?');
+        }
+        sql.append(')');
+        args.addAll(countries);
     }
 
     static int countItems(Context ctx, int type, String catId, List<String> hiddenCats) {
+        return countItems(ctx, type, catId, hiddenCats, null);
+    }
+
+    static int countItems(Context ctx, int type, String catId, List<String> hiddenCats, List<String> countries) {
         SQLiteDatabase db = null;
         Cursor c = null;
         try {
             db = open(ctx);
             StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM items WHERE ");
             ArrayList<String> args = new ArrayList<>();
-            appendFilter(sql, args, type, catId, hiddenCats);
+            appendFilter(sql, args, type, catId, hiddenCats, countries);
             c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
             return c.moveToFirst() ? c.getInt(0) : 0;
         } catch (Exception e) {
@@ -936,21 +1039,29 @@ final class Catalog {
     }
 
     static int countItems(Context ctx, int type, String catId) {
-        return countItems(ctx, type, catId, null);
+        return countItems(ctx, type, catId, null, null);
     }
 
     static int countUncategorized(Context ctx, int type) {
-        return countItems(ctx, type, CAT_NOCAT, null);
+        return countItems(ctx, type, CAT_NOCAT, null, null);
+    }
+
+    static int countUncategorized(Context ctx, int type, List<String> countries) {
+        return countItems(ctx, type, CAT_NOCAT, null, countries);
     }
 
     /** Items of one category from the local database (live, movies or series). */
     static List<Models.Tile> loadItems(Context ctx, int type, String catId) {
+        return loadItems(ctx, type, catId, null);
+    }
+
+    static List<Models.Tile> loadItems(Context ctx, int type, String catId, List<String> countries) {
         SQLiteDatabase db = null;
         try {
             db = open(ctx);
             StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
             ArrayList<String> args = new ArrayList<>();
-            appendFilter(sql, args, type, catId, null);
+            appendFilter(sql, args, type, catId, null, countries);
             return queryTiles(db, type, sql.toString().substring(sql.indexOf("WHERE ") + 6), args.toArray(new String[0]));
         } catch (Exception e) {
             return new ArrayList<>();
@@ -962,6 +1073,11 @@ final class Catalog {
     /** One page by index (OFFSET), used for the first page, jumps and saving the guide channel. */
     static List<Models.Tile> loadItemsAt(Context ctx, int type, String catId, List<String> hiddenCats,
                                          int offset, int limit) {
+        return loadItemsAt(ctx, type, catId, hiddenCats, offset, limit, null);
+    }
+
+    static List<Models.Tile> loadItemsAt(Context ctx, int type, String catId, List<String> hiddenCats,
+                                         int offset, int limit, List<String> countries) {
         ArrayList<Models.Tile> out = new ArrayList<>();
         if (limit <= 0) return out;
         SQLiteDatabase db = null;
@@ -970,7 +1086,7 @@ final class Catalog {
             db = open(ctx);
             StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
             ArrayList<String> args = new ArrayList<>();
-            appendFilter(sql, args, type, catId, hiddenCats);
+            appendFilter(sql, args, type, catId, hiddenCats, countries);
             sql.append(" ORDER BY ord LIMIT ").append(limit).append(" OFFSET ").append(Math.max(0, offset));
             c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
             while (c.moveToNext()) out.add(tileFromCursor(type, c));
@@ -985,6 +1101,11 @@ final class Catalog {
     /** Next page after the given order number (keyset): fast also for position 700,000. */
     static List<Models.Tile> loadItemsAfter(Context ctx, int type, String catId, List<String> hiddenCats,
                                             int afterOrd, int limit) {
+        return loadItemsAfter(ctx, type, catId, hiddenCats, afterOrd, limit, null);
+    }
+
+    static List<Models.Tile> loadItemsAfter(Context ctx, int type, String catId, List<String> hiddenCats,
+                                            int afterOrd, int limit, List<String> countries) {
         ArrayList<Models.Tile> out = new ArrayList<>();
         if (limit <= 0) return out;
         SQLiteDatabase db = null;
@@ -993,7 +1114,7 @@ final class Catalog {
             db = open(ctx);
             StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
             ArrayList<String> args = new ArrayList<>();
-            appendFilter(sql, args, type, catId, hiddenCats);
+            appendFilter(sql, args, type, catId, hiddenCats, countries);
             sql.append(" AND ord>").append(afterOrd).append(" ORDER BY ord LIMIT ").append(limit);
             c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
             while (c.moveToNext()) out.add(tileFromCursor(type, c));
@@ -1012,20 +1133,26 @@ final class Catalog {
 
     /** Index of a live channel within the (hidden-filtered) guide list, or -1. */
     static int liveIndexForId(Context ctx, String id, List<String> hiddenCats) {
+        return liveIndexForId(ctx, id, hiddenCats, null);
+    }
+
+    static int liveIndexForId(Context ctx, String id, List<String> hiddenCats, List<String> countries) {
         if (id == null || id.isEmpty()) return -1;
         SQLiteDatabase db = null;
         Cursor c = null;
         try {
             db = open(ctx);
             int ord;
-            c = db.rawQuery("SELECT ord, cat FROM items WHERE type=0 AND id=?", new String[]{id});
+            c = db.rawQuery("SELECT ord, cat, country FROM items WHERE type=0 AND id=?", new String[]{id});
             if (!c.moveToFirst()) return -1;
             ord = c.getInt(0);
             String cat = c.getString(1);
+            String country = c.getString(2);
             c.close();
             c = null;
             ArrayList<String> hids = hiddenIds(hiddenCats, TYPE_LIVE);
             if (!cat.isEmpty() && hids.contains(cat)) return -1;
+            if (countries != null && !countries.isEmpty() && !countries.contains(country)) return -1;
             StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM items WHERE type=0 AND ord<?");
             ArrayList<String> args = new ArrayList<>();
             args.add(String.valueOf(ord));
@@ -1038,6 +1165,7 @@ final class Catalog {
                 sql.append("))");
                 args.addAll(hids);
             }
+            appendCountryFilter(sql, args, countries);
             c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
             return c.moveToFirst() ? c.getInt(0) : -1;
         } catch (Exception e) {
@@ -1058,6 +1186,10 @@ final class Catalog {
 
     /** Channel and its position in the category, for the player's zapping. {index, ord} or null. */
     static int[] locateLive(Context ctx, String catId, List<String> hiddenCats, String id) {
+        return locateLive(ctx, catId, hiddenCats, id, null);
+    }
+
+    static int[] locateLive(Context ctx, String catId, List<String> hiddenCats, String id, List<String> countries) {
         if (id == null || id.isEmpty()) return null;
         SQLiteDatabase db = null;
         Cursor c = null;
@@ -1070,9 +1202,10 @@ final class Catalog {
             c = null;
             if (t == null || !categoryMatches(t.cat, catId)) return null;
             if (!t.cat.isEmpty() && hiddenIds(hiddenCats, TYPE_LIVE).contains(t.cat)) return null;
+            if (countries != null && !countries.isEmpty() && !countries.contains(countryOf(t.name))) return null;
             StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM items WHERE ");
             ArrayList<String> args = new ArrayList<>();
-            appendFilter(sql, args, TYPE_LIVE, catId, hiddenCats);
+            appendFilter(sql, args, TYPE_LIVE, catId, hiddenCats, countries);
             sql.append(" AND ord<").append(t.ord);
             c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
             int idx = c.moveToFirst() ? c.getInt(0) : 0;
@@ -1113,12 +1246,16 @@ final class Catalog {
 
     /** Channel at a zero-based position; OFFSET jumps are only used for number input or wrapping. */
     static Models.LiveChannel liveAt(Context ctx, String catId, List<String> hiddenCats, int position) {
+        return liveAt(ctx, catId, hiddenCats, position, null);
+    }
+
+    static Models.LiveChannel liveAt(Context ctx, String catId, List<String> hiddenCats, int position, List<String> countries) {
         SQLiteDatabase db = null;
         try {
             db = open(ctx);
             StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
             ArrayList<String> args = new ArrayList<>();
-            appendFilter(sql, args, TYPE_LIVE, catId, hiddenCats);
+            appendFilter(sql, args, TYPE_LIVE, catId, hiddenCats, countries);
             sql.append(" ORDER BY ord LIMIT 1 OFFSET ").append(Math.max(0, position));
             return queryOneLive(db, sql.toString(), args.toArray(new String[0]));
         } catch (Exception e) {
@@ -1130,12 +1267,16 @@ final class Catalog {
 
     /** Next (+1) or previous (-1) channel by order number; null when at the end (caller wraps). */
     static Models.LiveChannel liveNeighbor(Context ctx, String catId, List<String> hiddenCats, int ord, int delta) {
+        return liveNeighbor(ctx, catId, hiddenCats, ord, delta, null);
+    }
+
+    static Models.LiveChannel liveNeighbor(Context ctx, String catId, List<String> hiddenCats, int ord, int delta, List<String> countries) {
         SQLiteDatabase db = null;
         try {
             db = open(ctx);
             StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
             ArrayList<String> args = new ArrayList<>();
-            appendFilter(sql, args, TYPE_LIVE, catId, hiddenCats);
+            appendFilter(sql, args, TYPE_LIVE, catId, hiddenCats, countries);
             if (delta >= 0) {
                 sql.append(" AND ord>").append(ord).append(" ORDER BY ord ASC LIMIT 1");
             } else {
@@ -1151,12 +1292,16 @@ final class Catalog {
 
     /** First or last channel of the (filtered) list, for wrap-around zapping. */
     static Models.LiveChannel liveEdge(Context ctx, String catId, List<String> hiddenCats, boolean last) {
+        return liveEdge(ctx, catId, hiddenCats, last, null);
+    }
+
+    static Models.LiveChannel liveEdge(Context ctx, String catId, List<String> hiddenCats, boolean last, List<String> countries) {
         SQLiteDatabase db = null;
         try {
             db = open(ctx);
             StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
             ArrayList<String> args = new ArrayList<>();
-            appendFilter(sql, args, TYPE_LIVE, catId, hiddenCats);
+            appendFilter(sql, args, TYPE_LIVE, catId, hiddenCats, countries);
             sql.append(" ORDER BY ord ").append(last ? "DESC" : "ASC").append(" LIMIT 1");
             return queryOneLive(db, sql.toString(), args.toArray(new String[0]));
         } catch (Exception e) {
@@ -1285,6 +1430,10 @@ final class Catalog {
      * the given locked categories. Returns at most limit tiles.
      */
     static List<Models.Tile> search(Context ctx, int type, String[] tokens, int limit, List<String> hiddenCats, boolean hideCats) {
+        return search(ctx, type, tokens, limit, hiddenCats, hideCats, null);
+    }
+
+    static List<Models.Tile> search(Context ctx, int type, String[] tokens, int limit, List<String> hiddenCats, boolean hideCats, List<String> countries) {
         ArrayList<Models.Tile> out = new ArrayList<>();
         SQLiteDatabase db = null;
         Cursor c = null;
@@ -1320,6 +1469,7 @@ final class Catalog {
                     args.addAll(ids);
                 }
             }
+            appendCountryFilter(sql, args, countries);
             sql.append(" ORDER BY ord LIMIT ").append(Math.max(1, limit));
             c = db.rawQuery(sql.toString(), args.toArray(new String[0]));
             while (c.moveToNext()) out.add(tileFromCursor(type, c));

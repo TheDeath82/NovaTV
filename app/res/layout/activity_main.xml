@@ -41,10 +41,10 @@
 
         <ImageView
             android:id="@+id/btnSearch"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_marginEnd="6dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:layout_marginEnd="10dp"
+            android:background="@drawable/bg_tab"
             android:clickable="true"
             android:contentDescription="Suchen"
             android:focusable="true"
@@ -110,6 +110,24 @@
             android:textColor="@color/text"
             android:textColorHint="@color/muted"
             android:textSize="15sp" />
+
+        <TextView
+            android:id="@+id/btnSearchCountry"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_tab"
+            android:clickable="true"
+            android:focusable="true"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:maxWidth="300dp"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:singleLine="true"
+            android:text="Land: Alle"
+            android:textColor="@color/tab_text"
+            android:textSize="14sp" />
 
         <TextView
             android:id="@+id/btnSearchClose"
@@ -700,6 +718,21 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="Wiedergabe &amp; Komfort" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:lineSpacingExtra="2dp"
+                    android:text="Nur Einträge mit passendem Länder-Kürzel zeigen (z. B. DE|, ES|). Gilt für Live TV, Filme, Serien, Guide und Suche."
+                    android:textColor="@color/muted"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btnAccCountries"
+                    style="@style/BtnGhost"
+                    android:layout_marginTop="10dp"
+                    android:text="Länder / Sprachen: Alle" />
 
                 <Button
                     android:id="@+id/btnAccZapFav"

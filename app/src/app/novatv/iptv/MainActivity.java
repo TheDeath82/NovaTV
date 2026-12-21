@@ -12,6 +12,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -19,6 +20,7 @@ import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -105,6 +107,7 @@ public class MainActivity extends Activity {
     private LinearLayout searchRow;
     private EditText etSearch;
     private TextView btnSearchClose;
+    private TextView btnSearchCountry;
     private LinearLayout browser;
     private LinearLayout leftPane;
     private View leftDivider;
@@ -155,6 +158,7 @@ public class MainActivity extends Activity {
     private Button btnAccHideCats;
     private Button btnAccRemovePin;
     private Button btnAccZapFav;
+    private Button btnAccCountries;
     private Button btnAccReminders;
     private Button btnAccExport;
     private Button btnAccImport;
@@ -185,6 +189,8 @@ public class MainActivity extends Activity {
     private boolean suppressSearch = false;
     private String searchQuery = "";
     private int searchGen = 0;
+    private boolean focusSearchResults = false;
+    private final List<String> searchCountries = new ArrayList<>();
     private final Runnable searchTask = new Runnable() {
         @Override
         public void run() {
@@ -197,6 +203,13 @@ public class MainActivity extends Activity {
     private List<String> hiddenCats = new ArrayList<>();
     private int pinFails = 0;
     private long pinBlockedUntil = 0;
+
+    // country/language filter chosen in Konto (empty = show all) and for the search
+    private List<String> countryFilter = new ArrayList<>();
+
+    // double Back to close the app
+    private boolean backArmed = false;
+    private long backPressedAt = 0;
 
     // update
     private boolean updateBusy = false;
@@ -268,6 +281,7 @@ public class MainActivity extends Activity {
         }
         api = new Api(this);
         hiddenCats = prefs.getHiddenCats();
+        countryFilter = prefs.getCountryFilter();
         ImageLoader.init(this);
         setContentView(R.layout.activity_main);
 
@@ -278,6 +292,7 @@ public class MainActivity extends Activity {
         searchRow = findViewById(R.id.searchRow);
         etSearch = findViewById(R.id.etSearch);
         btnSearchClose = findViewById(R.id.btnSearchClose);
+        btnSearchCountry = findViewById(R.id.btnSearchCountry);
         browser = findViewById(R.id.browser);
         leftPane = findViewById(R.id.leftPane);
         leftDivider = findViewById(R.id.leftDivider);
@@ -328,6 +343,7 @@ public class MainActivity extends Activity {
         btnAccHideCats = findViewById(R.id.btnAccHideCats);
         btnAccRemovePin = findViewById(R.id.btnAccRemovePin);
         btnAccZapFav = findViewById(R.id.btnAccZapFav);
+        btnAccCountries = findViewById(R.id.btnAccCountries);
         btnAccReminders = findViewById(R.id.btnAccReminders);
         btnAccExport = findViewById(R.id.btnAccExport);
         btnAccImport = findViewById(R.id.btnAccImport);
@@ -387,6 +403,30 @@ public class MainActivity extends Activity {
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
             @Override public void afterTextChanged(Editable s) { onSearchTextChanged(s == null ? "" : s.toString()); }
         });
+        // Enter/Search on keyboard or remote starts the search at once and closes the keyboard.
+        // Without this the TV keyboard/launcher handles the search action itself and leaves the app.
+        etSearch.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE
+                    || actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEND
+                    || actionId == EditorInfo.IME_NULL) {
+                submitSearchFromKeyboard();
+                return true;
+            }
+            if (event != null && (event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                    || event.getKeyCode() == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+                if (event.getAction() == KeyEvent.ACTION_UP) submitSearchFromKeyboard();
+                return true;
+            }
+            return false;
+        });
+        etSearch.setOnKeyListener((v, keyCode, event) -> {
+            if (keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                if (event.getAction() == KeyEvent.ACTION_UP) submitSearchFromKeyboard();
+                return true;
+            }
+            return false;
+        });
+        btnSearchCountry.setOnClickListener(v -> chooseSearchCountriesDialog());
 
         btnRetry.setOnClickListener(v -> retryCurrent());
         btnAccRefresh.setOnClickListener(v -> refreshPing(true));
@@ -401,6 +441,7 @@ public class MainActivity extends Activity {
             updateComfortLabels();
             Toast.makeText(this, prefs.isZapFavorites() ? "Zappen nutzt jetzt die Favoriten." : "Zappen nutzt wieder alle Sender der Kategorie.", Toast.LENGTH_SHORT).show();
         });
+        btnAccCountries.setOnClickListener(v -> chooseCountryFilterDialog());
         btnAccReminders.setOnClickListener(v -> openRemindersDialog());
         btnAccExport.setOnClickListener(v -> exportData());
         btnAccImport.setOnClickListener(v -> confirmImportDialog());
@@ -434,8 +475,9 @@ public class MainActivity extends Activity {
         catList.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                if (tab == TAB_GUIDE) selectGuideAt(position);
-                else selectCategoryAt(position);
+                // TV: moving through the list only highlights. The list opens on OK/click.
+                if (tab == TAB_GUIDE) highlightGuideAt(position);
+                else highlightCategoryAt(position);
             }
 
             @Override
@@ -452,8 +494,26 @@ public class MainActivity extends Activity {
         });
 
         // TV: when the category/channel list gets D-pad focus, align its selection with the loaded content.
+        // The focus ring is drawn by the adapter, so refresh it when the list gains or loses focus.
         catList.setOnFocusChangeListener((v, hasFocus) -> {
-            if (!hasFocus || destroyed) return;
+            if (destroyed) return;
+            if (!hasFocus) {
+                // Focus left the list: the marker shows the category/channel that is really open.
+                if (tab == TAB_GUIDE) {
+                    guideAdapter.selectedPos = guideSelected;
+                    guideAdapter.notifyDataSetChanged();
+                } else if (tab <= TAB_SERIES) {
+                    int open = -1;
+                    for (int i = 0; i < cats.size(); i++) {
+                        if (cats.get(i).id.equals(currentCatId)) { open = i; break; }
+                    }
+                    catAdapter.selectedPos = open;
+                    catAdapter.notifyDataSetChanged();
+                }
+                return;
+            }
+            if (tab == TAB_GUIDE) guideAdapter.notifyDataSetChanged();
+            else if (tab <= TAB_SERIES) catAdapter.notifyDataSetChanged();
             if (tab == TAB_GUIDE) {
                 final int want = guideSelected;
                 if (want < 0 || want >= guideCount()) return;
@@ -544,6 +604,11 @@ public class MainActivity extends Activity {
         guideList.setNextFocusUpId(R.id.btnGuideNow);
         btnSearch.setNextFocusDownId(R.id.catList);
         etSearch.setNextFocusDownId(R.id.grid);
+        etSearch.setNextFocusRightId(R.id.btnSearchCountry);
+        btnSearchCountry.setNextFocusDownId(R.id.grid);
+        btnSearchCountry.setNextFocusLeftId(R.id.etSearch);
+        btnSearchCountry.setNextFocusRightId(R.id.btnSearchClose);
+        btnSearchClose.setNextFocusLeftId(R.id.btnSearchCountry);
         btnSearchClose.setNextFocusDownId(R.id.grid);
         // Guide day bar and comfort buttons.
         btnDayPrev.setNextFocusLeftId(R.id.catList);
@@ -753,6 +818,28 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** TV D-pad: only move the highlight; the category is opened on OK/click. */
+    private void highlightCategoryAt(int position) {
+        if (tab >= TAB_GUIDE || destroyed) return;
+        if (!catList.hasFocus()) return;
+        if (position < 0 || position >= cats.size()) return;
+        if (catAdapter.selectedPos != position) {
+            catAdapter.selectedPos = position;
+            catAdapter.notifyDataSetChanged();
+        }
+    }
+
+    /** TV D-pad in the Guide: only move the highlight; the programmes load on OK/click. */
+    private void highlightGuideAt(int position) {
+        if (tab != TAB_GUIDE || destroyed) return;
+        if (!catList.hasFocus()) return;
+        if (position < 0 || position >= guideCount()) return;
+        if (guideAdapter.selectedPos != position) {
+            guideAdapter.selectedPos = position;
+            guideAdapter.notifyDataSetChanged();
+        }
+    }
+
     private void selectCategoryAt(int position) {
         if (tab >= TAB_GUIDE || destroyed) return;
         if (position < 0 || position >= cats.size()) return;
@@ -783,6 +870,7 @@ public class MainActivity extends Activity {
 
     private void loadCategories(final int t) {
         final int req = gen;
+        final List<String> cf = new ArrayList<>(countryFilter);
         showLoading(true);
         exec.execute(() -> {
             try {
@@ -803,8 +891,8 @@ public class MainActivity extends Activity {
                     });
                     return;
                 }
-                List<Models.Category> parsed = Catalog.loadCategories(MainActivity.this, t);
-                if (Catalog.countUncategorized(MainActivity.this, t) > 0) {
+                List<Models.Category> parsed = Catalog.loadCategories(MainActivity.this, t, cf);
+                if (Catalog.countUncategorized(MainActivity.this, t, cf) > 0) {
                     parsed.add(new Models.Category(Catalog.CAT_NOCAT, "Ohne Kategorie"));
                 }
                 final List<Models.Category> fparsed = parsed;
@@ -898,6 +986,7 @@ public class MainActivity extends Activity {
         if (t == TAB_LIVE && FAV_ID.equals(c.id)) {
             ArrayList<Models.Tile> favs = new ArrayList<>();
             for (Models.LiveChannel ch : prefs.getFavorites()) {
+                if (!countryAllows(ch.name)) continue;
                 if (!isHidden("live", ch.catId)) favs.add(liveTile(ch));
             }
             if (favs.isEmpty()) {
@@ -914,6 +1003,7 @@ public class MainActivity extends Activity {
             if (RESUME_ID.equals(c.id)) {
                 HashSet<String> seenSeries = new HashSet<>();
                 for (JSONObject o : prefs.getProgressList(kind)) {
+                    if (!countryAllows(o.optString("name", ""))) continue;
                     if (isHidden(TAB_PREFIX[t], o.optString("cat", ""))) continue;
                     Models.Tile tl = storedTile(o, kind);
                     if (t == TAB_SERIES) {
@@ -937,6 +1027,7 @@ public class MainActivity extends Activity {
                 }
             } else {
                 for (JSONObject o : prefs.getWatchlist(kind)) {
+                    if (!countryAllows(o.optString("name", ""))) continue;
                     if (isHidden(TAB_PREFIX[t], o.optString("cat", ""))) continue;
                     out.add(storedTile(o, kind));
                 }
@@ -949,10 +1040,11 @@ public class MainActivity extends Activity {
             return;
         }
 
+        final List<String> cf = new ArrayList<>(countryFilter);
         showLoading(true);
         exec.execute(() -> {
             try {
-                final int total = Catalog.countItems(MainActivity.this, t, c.id, null);
+                final int total = Catalog.countItems(MainActivity.this, t, c.id, null, cf);
                 if (total <= 0) {
                     ui.post(() -> {
                         if (destroyed || req != gen) return;
@@ -961,7 +1053,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 if (total <= 320) {
-                    final List<Models.Tile> parsed = Catalog.loadItems(MainActivity.this, t, c.id);
+                    final List<Models.Tile> parsed = Catalog.loadItems(MainActivity.this, t, c.id, cf);
                     ui.post(() -> {
                         if (destroyed || req != gen) return;
                         if (parsed.isEmpty()) showState("Keine Einträge in dieser Kategorie.");
@@ -969,7 +1061,7 @@ public class MainActivity extends Activity {
                     });
                 } else {
                     // Large category: only the visible page is loaded; never all 800,000 rows at once.
-                    final PagedTiles pt = new PagedTiles(MainActivity.this, t, c.id, null);
+                    final PagedTiles pt = new PagedTiles(MainActivity.this, t, c.id, null, cf);
                     pt.get(0);
                     ui.post(() -> {
                         if (destroyed || req != gen) return;
@@ -1157,6 +1249,7 @@ public class MainActivity extends Activity {
         final int type;
         final String catId;
         final ArrayList<String> hidden;
+        final ArrayList<String> countries;
         final int total;
         final LinkedHashMap<Integer, ArrayList<Models.Tile>> pages =
                 new LinkedHashMap<Integer, ArrayList<Models.Tile>>(16, 0.75f, true) {
@@ -1166,11 +1259,12 @@ public class MainActivity extends Activity {
                     }
                 };
 
-        PagedTiles(Context ctx, int type, String catId, List<String> hiddenCats) {
+        PagedTiles(Context ctx, int type, String catId, List<String> hiddenCats, List<String> countries) {
             this.type = type;
             this.catId = catId;
             this.hidden = hiddenCats == null ? null : new ArrayList<>(hiddenCats);
-            this.total = Catalog.countItems(ctx, type, catId, this.hidden);
+            this.countries = countries == null || countries.isEmpty() ? null : new ArrayList<>(countries);
+            this.total = Catalog.countItems(ctx, type, catId, this.hidden, this.countries);
         }
 
         int size() { return total; }
@@ -1191,11 +1285,11 @@ public class MainActivity extends Activity {
                 ArrayList<Models.Tile> prev = pages.get(p - 1);
                 if (prev != null && !prev.isEmpty()) {
                     int lastOrd = prev.get(prev.size() - 1).ord;
-                    loaded = Catalog.loadItemsAfter(MainActivity.this, type, catId, hidden, lastOrd, Catalog.PAGE_SIZE);
+                    loaded = Catalog.loadItemsAfter(MainActivity.this, type, catId, hidden, lastOrd, Catalog.PAGE_SIZE, countries);
                 }
             }
             if (loaded == null) {
-                loaded = Catalog.loadItemsAt(MainActivity.this, type, catId, hidden, p * Catalog.PAGE_SIZE, Catalog.PAGE_SIZE);
+                loaded = Catalog.loadItemsAt(MainActivity.this, type, catId, hidden, p * Catalog.PAGE_SIZE, Catalog.PAGE_SIZE, countries);
             }
             ArrayList<Models.Tile> al = new ArrayList<>(loaded);
             pages.put(p, al);
@@ -1381,6 +1475,9 @@ public class MainActivity extends Activity {
         final boolean guide = tab == TAB_GUIDE;
         searchMode = true;
         searchQuery = "";
+        focusSearchResults = false;
+        searchCountries.clear();
+        updateSearchCountryLabel();
         applyFocusMap(tab);
         searchRow.setVisibility(View.VISIBLE);
         leftPane.setVisibility(View.GONE);
@@ -1406,6 +1503,8 @@ public class MainActivity extends Activity {
             return;
         }
         searchMode = false;
+        focusSearchResults = false;
+        searchCountries.clear();
         searchGen++;
         ui.removeCallbacks(searchTask);
         suppressSearch = true;
@@ -1455,6 +1554,37 @@ public class MainActivity extends Activity {
         ui.postDelayed(searchTask, 350);
     }
 
+    /** Called from the keyboard/remote Enter or Search key: search at once and hide the keyboard. */
+    private void submitSearchFromKeyboard() {
+        if (!searchMode) return;
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            try { imm.hideSoftInputFromWindow(etSearch.getWindowToken(), 0); } catch (Throwable ignored) { }
+        }
+        ui.removeCallbacks(searchTask);
+        String q = etSearch.getText() == null ? "" : etSearch.getText().toString().trim();
+        searchQuery = q;
+        if (q.length() >= 2) {
+            focusSearchResults = true;
+            performSearch(q);
+        } else {
+            searchGen++;
+            loading.setVisibility(View.GONE);
+            showState(tab == TAB_GUIDE
+                    ? "Sendungen von heute durchsuchen.\nTippe mindestens 2 Zeichen."
+                    : "Suche nach Sendern, Filmen und Serien.\nTippe mindestens 2 Zeichen.", false);
+        }
+    }
+
+    /** After a keyboard search the focus jumps to the first hit. */
+    private void focusSearchGridIfWanted() {
+        if (!focusSearchResults) return;
+        focusSearchResults = false;
+        grid.post(() -> {
+            if (!destroyed && searchMode && grid.getVisibility() == View.VISIBLE) grid.requestFocus();
+        });
+    }
+
     private void performSearch(final String q) {
         if (tab == TAB_GUIDE) {
             performGuideSearch(q);
@@ -1469,17 +1599,18 @@ public class MainActivity extends Activity {
         final boolean locked = vodSeriesLocked();
         final boolean hide = hiddenLocked();
         final ArrayList<String> hiddenSnapshot = new ArrayList<>(hiddenCats);
+        final ArrayList<String> countries = effectiveSearchCountries();
         exec.execute(() -> {
             final ArrayList<Models.Tile> out = new ArrayList<>();
             final Exception[] firstError = new Exception[1];
             try {
                 ensureTypeForSearch(Catalog.TYPE_LIVE, firstError);
-                out.addAll(Catalog.search(MainActivity.this, Catalog.TYPE_LIVE, tokens, 30, hiddenSnapshot, hide));
+                out.addAll(Catalog.search(MainActivity.this, Catalog.TYPE_LIVE, tokens, 30, hiddenSnapshot, hide, countries));
                 if (!locked) {
                     ensureTypeForSearch(Catalog.TYPE_VOD, firstError);
-                    out.addAll(Catalog.search(MainActivity.this, Catalog.TYPE_VOD, tokens, 40, hiddenSnapshot, hide));
+                    out.addAll(Catalog.search(MainActivity.this, Catalog.TYPE_VOD, tokens, 40, hiddenSnapshot, hide, countries));
                     ensureTypeForSearch(Catalog.TYPE_SERIES, firstError);
-                    out.addAll(Catalog.search(MainActivity.this, Catalog.TYPE_SERIES, tokens, 30, hiddenSnapshot, hide));
+                    out.addAll(Catalog.search(MainActivity.this, Catalog.TYPE_SERIES, tokens, 30, hiddenSnapshot, hide, countries));
                 }
                 if (out.isEmpty() && firstError[0] != null) throw firstError[0];
             } catch (final Exception e) {
@@ -1496,6 +1627,7 @@ public class MainActivity extends Activity {
                 if (destroyed || req != searchGen || !searchMode) return;
                 loading.setVisibility(View.GONE);
                 if (fout.isEmpty()) {
+                    focusSearchResults = false;
                     showState("Keine Treffer für „" + q + "“.", false);
                     return;
                 }
@@ -1508,6 +1640,7 @@ public class MainActivity extends Activity {
                 notifyTileAdapters();
                 updateColumns();
                 grid.post(() -> grid.setSelection(0));
+                focusSearchGridIfWanted();
             });
         });
     }
@@ -1544,13 +1677,14 @@ public class MainActivity extends Activity {
         final List<String> hidden = new ArrayList<>(hiddenCats);
         final boolean hideCats = hiddenLocked();
         final List<String> hiddenSql = hideCats ? new ArrayList<>(hiddenCats) : null;
+        final List<String> countries = effectiveSearchCountries();
         exec.execute(() -> {
             try {
                 if (!Catalog.hasType(MainActivity.this, Catalog.TYPE_LIVE)) {
                     Catalog.ensureType(MainActivity.this, api, Catalog.TYPE_LIVE);
                 }
                 // Search only the first 200 channels for guide programmes; no full list in memory.
-                List<Models.Tile> chans = Catalog.loadItemsAt(MainActivity.this, Catalog.TYPE_LIVE, null, hiddenSql, 0, 200);
+                List<Models.Tile> chans = Catalog.loadItemsAt(MainActivity.this, Catalog.TYPE_LIVE, null, hiddenSql, 0, 200, countries);
                 if (chans.size() > 200) chans = new ArrayList<>(chans.subList(0, 200));
                 final ArrayList<GuideHit> hits = new ArrayList<>();
                 for (int i = 0; i < chans.size(); i += 100) {
@@ -1587,6 +1721,7 @@ public class MainActivity extends Activity {
                     guideSearchProgs.clear();
                     guideSearchChannels.clear();
                     if (fh.isEmpty()) {
+                        focusSearchResults = false;
                         showState("Keine Sendungen gefunden für „" + q + "“.", false);
                         return;
                     }
@@ -1611,6 +1746,7 @@ public class MainActivity extends Activity {
                     notifyTileAdapters();
                     updateColumns();
                     grid.post(() -> grid.setSelection(0));
+                    focusSearchGridIfWanted();
                 });
             } catch (final Exception e) {
                 ui.post(() -> {
@@ -1710,6 +1846,7 @@ public class MainActivity extends Activity {
     private void loadGuideChannels() {
         final int req = gen;
         final List<String> hiddenSnapshot = hiddenLocked() ? new ArrayList<>(hiddenCats) : null;
+        final List<String> countrySnapshot = countryFilter.isEmpty() ? null : new ArrayList<>(countryFilter);
         exec.execute(() -> {
             try {
                 if (!Catalog.hasType(MainActivity.this, Catalog.TYPE_LIVE)) {
@@ -1727,13 +1864,13 @@ public class MainActivity extends Activity {
                     return;
                 }
                 // Paged guide channel list: only the visible rows are loaded from SQLite.
-                final PagedTiles store = new PagedTiles(MainActivity.this, Catalog.TYPE_LIVE, null, hiddenSnapshot);
+                final PagedTiles store = new PagedTiles(MainActivity.this, Catalog.TYPE_LIVE, null, hiddenSnapshot, countrySnapshot);
                 if (store.size() > 0) store.get(0);
                 final int total = store.size();
                 String want = prefs.getGuideChannel();
                 int sel = 0;
                 if (!want.isEmpty()) {
-                    int idx = Catalog.liveIndexForId(MainActivity.this, want, hiddenSnapshot);
+                    int idx = Catalog.liveIndexForId(MainActivity.this, want, hiddenSnapshot, countrySnapshot);
                     if (idx >= 0 && idx < total) sel = idx;
                 }
                 final int fsel = sel;
@@ -2398,6 +2535,7 @@ public class MainActivity extends Activity {
 
     private void updateComfortLabels() {
         if (btnAccZapFav != null) btnAccZapFav.setText("Zappen nur durch Favoriten: " + (prefs.isZapFavorites() ? "An" : "Aus"));
+        if (btnAccCountries != null) btnAccCountries.setText("Länder / Sprachen: " + (countryFilter.isEmpty() ? "Alle" : joinCodes(countryFilter)));
     }
 
     private void applyAccountLabels() {
@@ -2744,6 +2882,136 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Countries used by the search: chosen search countries, else the Konto filter (empty = all). */
+    private ArrayList<String> effectiveSearchCountries() {
+        return searchCountries.isEmpty() ? new ArrayList<>(countryFilter) : new ArrayList<>(searchCountries);
+    }
+
+    private boolean countryAllows(String name) {
+        return countryFilter.isEmpty() || countryFilter.contains(Catalog.countryOf(name));
+    }
+
+    private static String joinCodes(List<String> codes) {
+        StringBuilder sb = new StringBuilder();
+        int max = Math.min(codes.size(), 4);
+        for (int i = 0; i < max; i++) {
+            if (i > 0) sb.append(", ");
+            sb.append(codes.get(i));
+        }
+        if (codes.size() > max) sb.append(" +").append(codes.size() - max);
+        return sb.toString();
+    }
+
+    private void updateSearchCountryLabel() {
+        if (btnSearchCountry == null) return;
+        ArrayList<String> eff = effectiveSearchCountries();
+        btnSearchCountry.setText(eff.isEmpty() ? "Land: Alle" : "Land: " + joinCodes(eff));
+    }
+
+    /** Search: choose one or more countries for this search (only countries allowed in Konto). */
+    private void chooseSearchCountriesDialog() {
+        if (!searchMode) return;
+        final List<String> allowed = new ArrayList<>(countryFilter);
+        exec.execute(() -> {
+            final LinkedHashMap<String, Integer> all = Catalog.listCountries(MainActivity.this);
+            final ArrayList<String> codes = new ArrayList<>();
+            final ArrayList<String> labels = new ArrayList<>();
+            for (java.util.Map.Entry<String, Integer> en : all.entrySet()) {
+                if (!allowed.isEmpty() && !allowed.contains(en.getKey())) continue;
+                codes.add(en.getKey());
+                labels.add(en.getKey() + "  ·  " + String.format(Locale.GERMANY, "%,d", en.getValue()) + " Einträge");
+            }
+            ui.post(() -> {
+                if (destroyed || !searchMode) return;
+                if (codes.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "Keine Länder-Kürzel in den Listen gefunden.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                final boolean[] checked = new boolean[codes.size()];
+                for (int i = 0; i < codes.size(); i++) {
+                    checked[i] = searchCountries.isEmpty() ? countryFilter.contains(codes.get(i)) : searchCountries.contains(codes.get(i));
+                }
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle(countryFilter.isEmpty()
+                                ? "Land in der Suche (nichts wählen = alle)"
+                                : "Land in der Suche (nichts wählen = Konto-Länder)")
+                        .setMultiChoiceItems(labels.toArray(new String[0]), checked, (d, which, isChecked) -> checked[which] = isChecked)
+                        .setPositiveButton("OK", (d, w) -> applySearchCountries(codes, checked))
+                        .setNeutralButton("Alle", (d, w) -> {
+                            searchCountries.clear();
+                            updateSearchCountryLabel();
+                            rerunSearchIfPossible();
+                        })
+                        .setNegativeButton("Abbrechen", null)
+                        .show();
+            });
+        });
+    }
+
+    private void applySearchCountries(List<String> codes, boolean[] checked) {
+        searchCountries.clear();
+        for (int i = 0; i < codes.size(); i++) if (checked[i]) searchCountries.add(codes.get(i));
+        updateSearchCountryLabel();
+        rerunSearchIfPossible();
+    }
+
+    private void rerunSearchIfPossible() {
+        if (!searchMode || searchQuery.length() < 2) return;
+        ui.removeCallbacks(searchTask);
+        focusSearchResults = true;
+        performSearch(searchQuery);
+    }
+
+    /** Konto: choose the countries/languages shown in Live TV, Filme and Serien. */
+    private void chooseCountryFilterDialog() {
+        exec.execute(() -> {
+            final LinkedHashMap<String, Integer> all = Catalog.listCountries(MainActivity.this);
+            ui.post(() -> {
+                if (destroyed) return;
+                if (all.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "Keine Länder-Kürzel gefunden. Erkannt werden Namen wie „DE|Sender“. ", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                final String[] codes = all.keySet().toArray(new String[0]);
+                final String[] labels = new String[codes.length];
+                for (int i = 0; i < codes.length; i++) {
+                    labels[i] = codes[i] + "  ·  " + String.format(Locale.GERMANY, "%,d", all.get(codes[i])) + " Einträge";
+                }
+                final boolean[] checked = new boolean[codes.length];
+                for (int i = 0; i < codes.length; i++) checked[i] = countryFilter.contains(codes[i]);
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Länder / Sprachen anzeigen (nichts wählen = alle)")
+                        .setMultiChoiceItems(labels, checked, (d, which, isChecked) -> checked[which] = isChecked)
+                        .setPositiveButton("Speichern", (d, w) -> {
+                            ArrayList<String> sel = new ArrayList<>();
+                            for (int i = 0; i < codes.length; i++) if (checked[i]) sel.add(codes[i]);
+                            prefs.setCountryFilter(sel);
+                            countryFilter = prefs.getCountryFilter();
+                            searchCountries.clear();
+                            clearCatalogMemory();
+                            updateComfortLabels();
+                            applyAccountLabels();
+                            Toast.makeText(MainActivity.this,
+                                    sel.isEmpty() ? "Alle Länder werden angezeigt." : "Angezeigt werden: " + joinCodes(sel),
+                                    Toast.LENGTH_SHORT).show();
+                            btnAccCountries.post(() -> { if (!destroyed) btnAccCountries.requestFocus(); });
+                        })
+                        .setNeutralButton("Alle", (d, w) -> {
+                            prefs.setCountryFilter(new ArrayList<>());
+                            countryFilter = prefs.getCountryFilter();
+                            searchCountries.clear();
+                            clearCatalogMemory();
+                            updateComfortLabels();
+                            applyAccountLabels();
+                            Toast.makeText(MainActivity.this, "Alle Länder werden angezeigt.", Toast.LENGTH_SHORT).show();
+                            btnAccCountries.post(() -> { if (!destroyed) btnAccCountries.requestFocus(); });
+                        })
+                        .setNegativeButton("Abbrechen", null)
+                        .show();
+            });
+        });
+    }
+
     // ---------------------------------------------------------------- backup (export / import)
 
     /** True when the system has a real file picker (not the Android TV stub that only shows a message). */
@@ -3074,14 +3342,36 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (searchMode) {
+            backArmed = false;
             exitSearchMode(true);
             return;
         }
-        if (tab != TAB_LIVE) {
-            switchTab(TAB_LIVE);
+        // First Back: focus the active tab (Live TV / Filme / Serien / Guide / Konto) and keep the list as it is.
+        // Second Back within ~2.2 seconds: close the app.
+        long now = SystemClock.uptimeMillis();
+        if (backArmed && now - backPressedAt <= 2200L) {
+            backArmed = false;
+            super.onBackPressed();
             return;
         }
-        super.onBackPressed();
+        TextView activeTab = activeTabView();
+        View focus = getCurrentFocus();
+        boolean onTab = focus != null && (focus == tabLive || focus == tabVod || focus == tabSeries
+                || focus == tabGuide || focus == tabAccount);
+        if (!onTab && activeTab != null) activeTab.requestFocus();
+        backArmed = true;
+        backPressedAt = now;
+        Toast.makeText(this, "Noch einmal Zurück drücken, um die App zu beenden.", Toast.LENGTH_SHORT).show();
+    }
+
+    private TextView activeTabView() {
+        switch (tab) {
+            case TAB_VOD: return tabVod;
+            case TAB_SERIES: return tabSeries;
+            case TAB_GUIDE: return tabGuide;
+            case TAB_ACCOUNT: return tabAccount;
+            default: return tabLive;
+        }
     }
 
     @Override
@@ -3114,8 +3404,12 @@ public class MainActivity extends Activity {
             tv.setText(cats.get(position).name);
             // Styling is set directly: ListView overwrites the child's selected state during layout.
             boolean sel = position == selectedPos;
+            boolean focus = catList.hasFocus() && sel;
             tv.setSelected(sel);
-            if (sel) {
+            if (focus) {
+                tv.setBackgroundResource(R.drawable.bg_cat_focus_selected);
+                tv.setTextColor(getResources().getColor(R.color.text));
+            } else if (sel) {
                 tv.setBackgroundResource(R.drawable.bg_cat_selected);
                 tv.setTextColor(getResources().getColor(R.color.accent));
             } else {
@@ -3153,8 +3447,12 @@ public class MainActivity extends Activity {
             name.setText(t.name);
             now.setText(nowTitle(t.id));
             boolean sel = position == selectedPos;
+            boolean focus = catList.hasFocus() && sel;
             v.setSelected(sel);
-            if (sel) {
+            if (focus) {
+                v.setBackgroundResource(R.drawable.bg_cat_focus_selected);
+                name.setTextColor(getResources().getColor(R.color.text));
+            } else if (sel) {
                 v.setBackgroundResource(R.drawable.bg_cat_selected);
                 name.setTextColor(getResources().getColor(R.color.accent));
             } else {

@@ -3,7 +3,7 @@ package app.novatv.iptv;
 /** Central build configuration. */
 public final class Config {
     public static final String APP_NAME = "NovaTV";
-    public static final String VERSION_NAME = "2.4.0";
+    public static final String VERSION_NAME = "2.5.0";
 
     /**
      * Secret for the device-bound password. Must be identical to PEPPER in server/config.php.

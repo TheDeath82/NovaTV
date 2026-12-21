@@ -505,6 +505,30 @@ public class Prefs {
     public boolean isZapFavorites() { return sp.getBoolean("zap_fav", false); }
     public void setZapFavorites(boolean v) { sp.edit().putBoolean("zap_fav", v).apply(); }
 
+    /** Country/language codes to show in Live, Filme and Serien (empty = all). */
+    public List<String> getCountryFilter() {
+        ArrayList<String> out = new ArrayList<>();
+        String raw = sp.getString("country_filter", "[]");
+        try {
+            JSONArray a = new JSONArray(raw);
+            for (int i = 0; i < a.length(); i++) {
+                String c = a.optString(i, "").trim().toUpperCase(java.util.Locale.US);
+                if (!c.isEmpty() && !out.contains(c)) out.add(c);
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    public void setCountryFilter(List<String> countries) {
+        JSONArray a = new JSONArray();
+        if (countries != null) {
+            for (String c : countries) {
+                if (c != null && !c.trim().isEmpty() && a.length() < 200) a.put(c.trim().toUpperCase(java.util.Locale.US));
+            }
+        }
+        sp.edit().putString("country_filter", a.toString()).apply();
+    }
+
     /** Update address for the direct mode (version.json or base folder). */
     public String getUpdateUrl() { return sp.getString("update_url", ""); }
     public void setUpdateUrl(String v) { sp.edit().putString("update_url", v == null ? "" : v).apply(); }

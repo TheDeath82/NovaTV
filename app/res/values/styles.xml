@@ -14,6 +14,19 @@
         <item name="android:colorControlActivated">@color/accent</item>
         <item name="android:colorControlHighlight">#3322D3A6</item>
         <item name="android:windowContentTransitions">false</item>
+        <item name="android:buttonBarButtonStyle">@style/DialogBtn</item>
+        <item name="android:selectableItemBackground">@drawable/bg_selectable</item>
+        <item name="android:selectableItemBackgroundBorderless">@drawable/bg_selectable</item>
+    </style>
+
+    <style name="DialogBtn" parent="@android:style/Widget.Material.Button.Borderless">
+        <item name="android:background">@drawable/bg_dialog_btn</item>
+        <item name="android:textColor">@color/dialog_btn_text</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:minHeight">44dp</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">14dp</item>
     </style>
 
     <style name="Theme.NovaTV.Player" parent="@android:style/Theme.Material.NoActionBar">

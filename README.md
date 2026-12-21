@@ -1,10 +1,12 @@
-# NovaTV 2.4.0 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
+# NovaTV 2.5.0 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
 
 Repository: <https://github.com/TheDeath82/NovaTV>
 
 NovaTV ist eine eigenständige Android-IPTV-App (APK, kein PWA) auf Basis der Xtream-Codes-API.
 Sie übernimmt den direkten Zugang mit einmaliger Eingabe der Zugangsdaten von **TiviMate** und die
 Geräte-Bindung per MAC-Adresse von **Smart IPTV** – ohne Code oder Grafiken dieser Apps zu kopieren.
+
+**Neu in 2.5.0:** Suche mit **Enter/Suchtaste** startet jetzt sofort (Tastatur schließt, Fokus springt auf den ersten Treffer) und stürzt nicht mehr ab bzw. landet nicht mehr auf dem TV-Launcher. In der Suche gibt es einen Knopf **„Land: …“** für die Länder-Auswahl der Treffer. Im Konto wählt man unter **„Länder / Sprachen“** ein oder mehrere Länderkürzel (z. B. `DE`, `ES`, `POR` – die ersten zwei oder drei Buchstaben vor `|` am Namensanfang); Live TV, Filme, Serien, Kategorien, Guide, Favoriten, Weiterschauen/Merkliste, Suche und Zappen zeigen dann nur noch passende Einträge. Am TV ist der Fokus jetzt deutlich sichtbar (weißer Ring auf Kategorien, Tabs, Kacheln, Buttons und Dialog-Schaltflächen), Kategorien und Guide-Sender öffnen erst per **OK** (D-Pad-Bewegen markiert nur; am Handy öffnet Tippen wie bisher). **Zurück** setzt zuerst den Fokus auf den aktiven Tab (Live TV/Filme/Serien/Guide/Konto) und merkt sich die Rubrik; ein Hinweis erscheint, und erst **zweimal Zurück** innerhalb von etwa 2 Sekunden beendet die App.
 
 **Neu in 2.4.0:** Große Listen mit ca. 800.000 Kanälen werden vollständig heruntergeladen und eingelesen – mit sichtbarem Fortschrittsbalken und Angabe der Datenmenge (MB/GB und Prozent). Der Fortschritt erscheint beim ersten Start auf dem Hauptbildschirm und bei jeder Aktualisierung in der Konto-Karte **„Liste & TV-Guide“** (Download, Einlesen und TV-Guide). Die App zeigt nur noch die sichtbaren 80 Einträge einer Rubrik (SQLite-Paging), lädt EPG nur für die sichtbaren Sender und zappt in großen Rubriken direkt über die Datenbank statt eine ganze Kategorie in den Arbeitsspeicher zu laden. Dadurch verschwindet das endlose Laden („Kreiseln“) bei 800.000 Kanälen. Jede Rubrik wird pro Tab gemerkt (Live TV, Filme, Serien) und nach einem Neustart wieder geöffnet, wie bei TiviMate. Die TiviMate-APK 5.1.5 diente auch hier als Vorbild (Kategorien, letzte Rubrik, Fortschrittsanzeige, lokaler Speicher); Code oder Grafiken wurden nicht übernommen.
 
@@ -41,8 +43,10 @@ Der bisherige Wartungsserver mit Geräte-Freigabe bleibt als zweite Option erhal
 
 | Pfad | Inhalt |
 |---|---|
-| `dist/NovaTV-2.4.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
-| `dist/NovaTV-2.4.0-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.4.0.apk` (die App enthält keine nativen Bibliotheken) |
+| `dist/NovaTV-2.5.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
+| `dist/NovaTV-2.5.0-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.5.0.apk` (die App enthält keine nativen Bibliotheken) |
+| `screenshots/2.5.0/` | 8 Bildschirmfotos aus dem Android-11-TV-Test: Suche mit Enter und Länder-Auswahl (nur DE/ES), Konto „Länder / Sprachen“, Fokusring auf Kategorie/Guide/Tab, Hinweis bei Zurück, gefilterte Filme |
+| `backup/beste-version-2.4.0/` | unveränderte Sicherung der Vorversion 2.4.0 (APK, `version.json`, README, Quellcode-Tar) |
 | `screenshots/2.4.0/` | 8 Bildschirmfotos aus dem Android-11-TV-Test mit 800.000 Kanälen: Fortschrittsbalken mit Datenmenge (Download, Einlesen, Konto), große Liste, gemerkte Rubrik, Sender 100.000, Zappen mit Sprung zum ersten Sender, TV-Guide |
 | `backup/beste-version-2.1.0/` | unveränderte Sicherung der Vorversion 2.1.0 (APK, `version.json`, README; der Quellcode-Tar mit dem Signaturschlüssel ist nicht im Repository) |
 | `screenshots/` | 14 Bildschirmfotos aus dem Handy-Emulator-Test (Aktivierung, Live, Guide, Player, Suche, Filme/Weiterschauen, Serien, Aufnahmen, Kindersicherung, Konto) |
@@ -136,7 +140,7 @@ Der Server- und App-Code ist neu geschrieben.
   Anbieter-Archiv an der Live-Position (Badge „TIMESHIFT“, Spulen ±10 s, Pause); Button **LIVE** springt zurück
   zu Live. Voraussetzung: Sender mit Catch-up/Archiv (`tv_archive`); sonst Hinweis „Live-Pause wird von diesem
   Sender nicht unterstützt.“
-- **Suche**: Lupe oben links durchsucht Live-Sender, Filme und Serien gleichzeitig (auch über alle Kategorien).
+- **Suche**: Lupe oben durchsucht Live-Sender, Filme und Serien gleichzeitig (auch über alle Kategorien). Enter bzw. die Suchtaste der Tastatur/Fernbedienung startet die Suche sofort und springt zum ersten Treffer. Mit **„Land: …“** neben dem Suchfeld lassen sich ein oder mehrere Länder für die Suche wählen (nur Länder, die im Konto erlaubt sind; nichts wählen = Konto-Länder bzw. alle).
 - **Filme / Serien**: Poster, Bewertung, Staffel-/Folgen-Auswahl; **Weiterschauen** (Fortschritt wird automatisch
   gespeichert, Fortschrittsbalken auf der Kachel) und **Merkliste** (Film/Serie lange OK drücken).
 - **TV-Guide (EPG)**: Senderliste links mit „Jetzt“-Titel, Tagesleiste (gestern bis +6 Tage), Sendungsliste mit
@@ -165,7 +169,9 @@ Der Server- und App-Code ist neu geschrieben.
   Weiterschauen/Merkliste und beim Senderwechsel –, bis die PIN in der Sitzung eingegeben wurde. „Jetzt sperren“
   in Konto; „Kategorien ausblenden“ wählt die ausgeblendeten Kategorien.
 - **Konto**: Status, Ablaufdatum, Kindersicherung, Anbieter-/Server-Adresse ändern, Status aktualisieren,
-  „Zappen nur durch Favoriten“ (An/Aus), Erinnerungen verwalten, **Daten sichern (Export)** und
+  **„Länder / Sprachen“** (mehrere Länderkürzel wie `DE`, `ES`, `POR` auswählen; gilt für Live TV, Filme, Serien,
+  Kategorien, Guide, Favoriten, Weiterschauen/Merkliste, Suche und Zappen; Kategorien ohne Treffer werden ausgeblendet,
+  Einträge ohne Kürzel verschwinden bei aktivem Filter), „Zappen nur durch Favoriten“ (An/Aus), Erinnerungen verwalten, **Daten sichern (Export)** und
   **Daten wiederherstellen (Import)**, im direkten Zugang zusätzlich **Update-Adresse ändern** und
   **Nach Update suchen**. Im direkten Zugang zeigt die Karte **Liste & TV-Guide** den Zeitpunkt der letzten lokalen
   Speicherung und bietet **„Liste & TV-Guide aktualisieren“** (lädt Live, Filme, Serien und den Guide sofort neu).
@@ -177,6 +183,11 @@ Der Server- und App-Code ist neu geschrieben.
   In Konto → „Update-Adresse ändern“ eine Adresse zu einer `version.json` eintragen (z. B. GitHub Releases,
   die APK liegt im selben Ordner); „Nach Update suchen“ prüft dann dort. Die App lädt die neue APK und startet
   die Installation (Android fragt beim ersten Mal nach „Unbekannte Apps installieren“ für NovaTV). Daten bleiben erhalten.
+- **Bedienung am TV (D-Pad)**: Fokus ist mit einem weißen Ring klar sichtbar (Kategorien, aktiver Tab, Kacheln, Buttons,
+  Dialog-Schaltflächen). In Kategorien und im Guide markiert D-Pad-Bewegen nur die Zeile; die Liste öffnet erst mit **OK**
+  (bzw. Tippen am Handy). **Zurück** setzt den Fokus auf den aktiven Tab (Live TV/Filme/Serien/Guide/Konto) und merkt sich
+  die Rubrik; dabei erscheint „Noch einmal Zurück drücken, um die App zu beenden.“ – erst zweimal Zurück (innerhalb von
+  etwa 2 Sekunden) beendet die App. In der Suche beendet Zurück zuerst die Suche.
 - Optimiert für Android-TV-Fernbedienung (D-Pad) und Touch; Hoch- und Querformat werden unterstützt.
 
 ## Server installieren
@@ -203,7 +214,7 @@ APK-Download und die neueste Versionsinfo.
 
 ## App installieren und verbinden
 
-1. `dist/NovaTV-2.4.0.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
+1. `dist/NovaTV-2.5.0.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
    („Unbekannte Quellen“ bzw. „Dieser Quelle vertrauen“ erlauben). Voraussetzung: Android 5.0 oder neuer.
 2. App starten. Beim ersten Start erscheint **IPTV-Zugang (Xtream Codes)**: Anbieter-Adresse (z. B. `http://anbieter.de:8080`),
    Benutzername und Passwort eingeben und „Anmelden & speichern“ drücken. Mit der Fernbedienung: Nach der Eingabe mit
@@ -292,7 +303,67 @@ eigenen Server (Stream-Weiterleitung, EPG-Abruf) weniger zuverlässig.
 Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`, `blocked`, `expired`, `xtream_not_configured`,
 `xtream_unreachable`, `bad_upstream`, `bad_action`, `bad_request`; bei zu vielen Versuchen HTTP 429 `rate_limited`.
 
-## Geprüft / nicht geprüft (Version 2.4.0)
+## Geprüft / nicht geprüft (Version 2.5.0)
+
+- **Gebaut (2.5.0)**: APK erfolgreich kompiliert, verlinkt, mit v1/v2/v3 und demselben Zertifikat wie 2.1.0/2.2.0/2.2.1/2.2.2/2.3.0
+  signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 16,
+  versionName 2.5.0, `sdkVersion 21`, `targetSdkVersion 34`, Label NovaTV. `dist/NovaTV-2.5.0.apk` (1.875.946 Bytes, sha256
+  `e24b4a058bcac07aeae714135d2a60d3e0e5aa6363e764e7f55c44f85f6923d6`) ist identisch mit `dist/NovaTV-2.5.0-armv7.apk`,
+  `server/download/novatv.apk` und `server/download/version.json` (code 16, name 2.5.0, apk `novatv.apk`).
+- **Änderungen 2.5.0:**
+  - Suche mit Enter/Suchtaste: Das Suchfeld behandelt `IME_ACTION_SEARCH`/`IME_ACTION_DONE`/`IME_ACTION_GO`/`IME_ACTION_SEND`
+    und die Tasten ENTER/NUMPAD_ENTER selbst (`OnEditorActionListener` + `OnKeyListener`): Suche startet sofort, die
+    Bildschirmtastatur schließt, der Fokus springt auf den ersten Treffer. Bisher lief die Suchtaste ins Leere: Auf dem
+    TV-Launcher beendete die unbehandelte Aktion die App (vermutete Absturzursache beim Enter-Drücken).
+  - Länder-Auswahl in der Suche: Knopf „Land: Alle“/„Land: DE, ES“ neben dem Suchfeld; Dialog mit Mehrfachauswahl der
+    Länder aus den Listen (auf den Konto-Filter beschränkt); die Auswahl gilt nur für die laufende Suche, bei Änderung
+    startet die Suche neu; nichts wählen = Konto-Länder bzw. alle.
+  - Konto „Länder / Sprachen“: Mehrfachauswahl der erkannten Länderkürzel mit Anzahl der Einträge. Als Kürzel gilt ein
+    Präfix aus zwei oder drei Buchstaben vor `|` am Namensanfang (`DE|…`, `POR|…`, `^\s*([A-Za-z]{2,3})\s*\|`, Großschreibung);
+    Namen ohne Kürzel haben kein Land und werden bei aktivem Filter ausgeblendet. Der Filter gilt global für Live TV,
+    Filme, Serien, Kategorienliste (Rubriken ohne Treffer werden ausgeblendet), Favoriten, Weiterschauen/Merkliste,
+    Guide, Guide-Suche, Suche und das Zappen im Player (nur Sender der erlaubten Länder).
+  - Datenbank-Schema v2: Spalte `country` in `items` samt Indizes (`idx_items_country`, `idx_items_type_country_cat`,
+    `idx_items_type_country_ord`). Bestehende Datenbanken der 2.4.0 werden beim ersten Start automatisch migriert
+    (Länderkürzel aus den gespeicherten Namen); neue Importe speichern das Kürzel direkt mit.
+  - Fokus am TV: Kategorie- und Guide-Zeilen zeigen bei D-Pad-Fokus einen weißen 3-dp-Ring auf blauem Grund
+    (`bg_cat_focus_selected`); der aktive Tab mit Fokus ist grün mit weißem Ring, nicht fokussierte Tabs mit Fokus dunkel
+    mit weißem Ring; Kacheln, Buttons und Dialog-Schaltflächen haben einen weißen Fokusring, Dialog-Zeilen eine helle
+    Hervorhebung, der Text von Tabs wird bei Fokus hell. Die Zeilenmarkierung folgt wieder der wirklich geöffneten Rubrik,
+    sobald der Fokus die Liste verlässt.
+  - Kategorien und Guide nur per OK: D-Pad-Bewegen in der linken Liste markiert nur noch (Fokusring) und lädt nichts;
+    erst OK (TV) bzw. Tippen (Handy) öffnet die Rubrik bzw. lädt die Sendungen des Senders. Die gemerkte Rubrik bzw. der
+    gemerkte Guide-Sender wird beim Öffnen eines Tabs weiterhin automatisch geladen.
+  - Zurück: In der Suche beendet Zurück die Suche. Sonst setzt das erste Zurück den Fokus auf den aktiven Tab
+    (Live TV, Filme, Serien, Guide oder Konto), ohne Tab oder Rubrik zu wechseln, und zeigt den Hinweis „Noch einmal
+    Zurück drücken, um die App zu beenden.“; ein zweites Zurück innerhalb von 2,2 Sekunden beendet die App.
+  - Version auf 2.5.0 / versionCode 16 erhöht; Server-PHP unverändert.
+- **Android-TV-Test 2.5.0** (AOSP-TV-Emulator **Android 11 / API 30, 64-Bit x86**, 1920×1080, 2 GB RAM, Mock-Xtream-Anbieter
+  mit 800.000 Live-Sendern in 8 Rubriken à 100.000, 60 Filmen und 40 Serien; Namen mit DE/ES/FR/IT/UK/POR/ohne Kürzel):
+  - Upgrade 2.4.0 → 2.5.0 per `adb install -r` über die vorhandene 800.000er-Datenbank: Migration lief durch, App startete
+    sofort mit der lokalen Liste, Rubrik „Filme“ (Live) blieb geöffnet.
+  - Konto → „Länder / Sprachen“: Dialog listete `DE · 320.040`, `ES · 160.008`, `FR · 120.000`, `IT · 80.000`, `UK · 40.000`,
+    `POR · 40.004` Einträge; DE und ES per D-Pad markiert, „Speichern“ → Konto zeigt „Länder / Sprachen: DE, ES“.
+  - Filterwirkung: Live-Liste/Rubrik „Filme“ nur `DE|`/`ES|`-Sender; Filme-Tab nur `DE|Testfilm …`/`ES|Testfilm …`;
+    Serien-Tab nur `DE|Testserie …`; Guide nur DE/ES-Sender; Player-Zappen „DE|Sender 3-000001“ → „…000002“ mit
+    „Sender 2 / 60000“ (gefilterte Gesamtzahl statt 100.000).
+  - Suche: „Sender“ + Enter → Tastatur schloss, Treffer nur DE/ES, Fokus auf dem ersten Treffer (weißer Ring), App blieb
+    im Vordergrund, kein Absturz (`logcat -b crash` leer); „Test“ + Enter → nur `DE|`/`ES|`-Filme. Such-Landknopf
+    „Land: DE, ES“ öffnete die Länderauswahl (nur DE/ES), ES abgewählt → „Land: DE“, Treffer nur DE.
+  - Fokus sichtbar: Kategorie „Filme“ mit weißem Ring auf blauem Grund, Tabs „Live TV“/„Guide“ mit weißem Ring auf Grün,
+    Suchtreffer, Guide-Sendung und Dialog-Schaltflächen („Abbrechen“/„Speichern“) mit Ring.
+  - Liste nur per OK: D-Pad-Bewegung in Kategorien (Sport → Filme) zeigte nur den Ring, Liste blieb bei Sport; OK lud
+    „Filme“. Im Guide markierte D-Pad Sender 2 und 3, Sendungsliste blieb bei Sender 1; OK lud Sender 3 („Sportschau“).
+  - Zurück: aus der Liste → Fokus auf aktiven Tab (Guide bzw. Live TV, weißer Ring auf Grün) + Hinweis „Noch einmal
+    Zurück drücken, um die App zu beenden.“, Rubrik blieb erhalten; zweimal Zurück → TV-Launcher (App beendet);
+    in der Suche beendete ein Zurück nur die Suche.
+  - Bildschirmfotos: `screenshots/2.5.0/` (01–08); kein `FATAL EXCEPTION`/`OutOfMemoryError` im `logcat`.
+- **Nicht geprüft (2.5.0):** echtes Fire-TV-/Android-TV-Gerät und Handy des Nutzers sowie ein echter IPTV-Anbieter;
+  getestet mit lokalem Mock-Anbieter. Der gemeldete Absturz beim Enter-Drücken ließ sich mit 2.4.0 im Emulator nicht
+  nachstellen (die unbehandelte Suchtaste beendete die App aber auf dem TV-Launcher); die Ursache ist jetzt abgefangen.
+  Der Server-Modus/PHP ist unverändert; `tools/test_server.py` (148 Prüfungen) wurde nicht erneut ausgeführt.
+
+**Bisherige Fassung 2.4.0 (durch 2.5.0 ersetzt):**
 
 - **Gebaut (2.4.0)**: APK erfolgreich kompiliert, verlinkt, mit v1/v2/v3 und demselben Zertifikat wie 2.1.0/2.2.0/2.2.1/2.2.2/2.3.0
   signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 15,

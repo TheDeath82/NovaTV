@@ -131,6 +131,7 @@ public class PlayerActivity extends Activity {
     private boolean zapDb = false;
     private String zapCatId = null;
     private List<String> zapHiddenCats = Collections.emptyList();
+    private List<String> zapCountries = Collections.emptyList();
     private int zapTotal = 0;
     private int zapOrd = 0;
     private Models.LiveChannel currentCh = null;
@@ -390,13 +391,15 @@ public class PlayerActivity extends Activity {
         final String wantedTitle = title;
         final String wantedCat = catId;
         final List<String> hidden = lockHidden ? prefs.getHiddenCats() : Collections.emptyList();
+        final List<String> countries = prefs.getCountryFilter();
         exec.execute(() -> {
             ArrayList<Models.LiveChannel> list = null;
             boolean useFav = FAV_ID.equals(wantedCat);
             // Optional comfort setting: zap only through the favourites when the current channel is one.
             if (!useFav && prefs.isZapFavorites()) {
                 for (Models.LiveChannel ch : prefs.getFavorites()) {
-                    if (ch.id.equals(wantedId) && !hiddenForPlayback(hidden, ch.catId)) { useFav = true; break; }
+                    if (ch.id.equals(wantedId) && !hiddenForPlayback(hidden, ch.catId)
+                            && (countries.isEmpty() || countries.contains(Catalog.countryOf(ch.name)))) { useFav = true; break; }
                 }
             }
             boolean useDb = false;
@@ -406,12 +409,12 @@ public class PlayerActivity extends Activity {
             int dbOrd = 0;
             Models.LiveChannel dbFirst = null;
             if (useFav) {
-                list = favoritesForPlayback(hidden);
+                list = favoritesForPlayback(hidden, countries);
             } else {
                 try {
                     dbCat = (CAT_ALL.equals(wantedCat) || wantedCat == null || wantedCat.isEmpty()) ? null : wantedCat;
-                    int total = Catalog.countItems(PlayerActivity.this, Catalog.TYPE_LIVE, dbCat, hidden);
-                    int[] loc = Catalog.locateLive(PlayerActivity.this, dbCat, hidden, wantedId);
+                    int total = Catalog.countItems(PlayerActivity.this, Catalog.TYPE_LIVE, dbCat, hidden, countries);
+                    int[] loc = Catalog.locateLive(PlayerActivity.this, dbCat, hidden, wantedId, countries);
                     Models.LiveChannel lc = loc == null ? null : Catalog.liveById(PlayerActivity.this, wantedId);
                     if (total > 0 && loc != null && lc != null) {
                         useDb = true;
@@ -435,6 +438,7 @@ public class PlayerActivity extends Activity {
                 zapDb = fUseDb;
                 zapCatId = fDbCat;
                 zapHiddenCats = hidden;
+                zapCountries = countries;
                 zapTotal = fDbTotal;
                 zapOrd = fDbOrd;
                 currentCh = fDbFirst;
@@ -480,11 +484,12 @@ public class PlayerActivity extends Activity {
     }
 
     /** Playable favourites (visible categories) with their catch-up days filled in. */
-    private ArrayList<Models.LiveChannel> favoritesForPlayback(List<String> hidden) {
+    private ArrayList<Models.LiveChannel> favoritesForPlayback(List<String> hidden, List<String> countries) {
         ArrayList<Models.LiveChannel> favs = new ArrayList<>();
         boolean needArchive = false;
         for (Models.LiveChannel ch : prefs.getFavorites()) {
             if (hiddenForPlayback(hidden, ch.catId)) continue;
+            if (countries != null && !countries.isEmpty() && !countries.contains(Catalog.countryOf(ch.name))) continue;
             if (ch.archiveDays < 0) needArchive = true;
             favs.add(ch);
         }
@@ -716,14 +721,14 @@ public class PlayerActivity extends Activity {
             if (newIndex >= total) newIndex = 0;
             Models.LiveChannel ch;
             if (newIndex == 0) {
-                ch = Catalog.liveEdge(this, zapCatId, zapHiddenCats, false);
+                ch = Catalog.liveEdge(this, zapCatId, zapHiddenCats, false, zapCountries);
             } else if (newIndex == total - 1) {
-                ch = Catalog.liveEdge(this, zapCatId, zapHiddenCats, true);
+                ch = Catalog.liveEdge(this, zapCatId, zapHiddenCats, true, zapCountries);
             } else {
                 // Fast keyset lookup: next/previous channel by order number (no full list in memory).
-                ch = Catalog.liveNeighbor(this, zapCatId, zapHiddenCats, zapOrd, step);
+                ch = Catalog.liveNeighbor(this, zapCatId, zapHiddenCats, zapOrd, step, zapCountries);
             }
-            if (ch == null) ch = Catalog.liveAt(this, zapCatId, zapHiddenCats, newIndex);
+            if (ch == null) ch = Catalog.liveAt(this, zapCatId, zapHiddenCats, newIndex, zapCountries);
             if (ch == null) return;
             switchToDbChannel(newIndex, ch);
             return;
@@ -752,11 +757,11 @@ public class PlayerActivity extends Activity {
             }
             Models.LiveChannel ch;
             if (newIndex == 0) {
-                ch = Catalog.liveEdge(this, zapCatId, zapHiddenCats, false);
+                ch = Catalog.liveEdge(this, zapCatId, zapHiddenCats, false, zapCountries);
             } else if (newIndex == total - 1) {
-                ch = Catalog.liveEdge(this, zapCatId, zapHiddenCats, true);
+                ch = Catalog.liveEdge(this, zapCatId, zapHiddenCats, true, zapCountries);
             } else {
-                ch = Catalog.liveAt(this, zapCatId, zapHiddenCats, newIndex);
+                ch = Catalog.liveAt(this, zapCatId, zapHiddenCats, newIndex, zapCountries);
             }
             if (ch == null) return;
             switchToDbChannel(newIndex, ch);
