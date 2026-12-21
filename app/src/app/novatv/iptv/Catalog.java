@@ -132,6 +132,28 @@ final class Catalog {
         return db;
     }
 
+    /**
+     * Read-only connection for queries. Android runs a WAL checkpoint/truncate on every
+     * read-write open when the -wal file is large; with an 800,000-channel import that
+     * checkpoint blocks until the writer commits. A read-only connection skips it, so
+     * lists and search stay usable on the old snapshot while the new list is written.
+     */
+    private static SQLiteDatabase openRead(Context ctx) {
+        File f = dbFile(ctx);
+        if (f.exists() && f.length() > 0) {
+            SQLiteDatabase db = null;
+            try {
+                db = SQLiteDatabase.openDatabase(f.getPath(), null, SQLiteDatabase.OPEN_READONLY);
+                try { db.execSQL("PRAGMA busy_timeout=10000"); } catch (Throwable ignored) { }
+                if (db.getVersion() >= 2) return db;
+            } catch (Exception ignored) {
+            }
+            if (db != null) try { db.close(); } catch (Exception ignored) { }
+        }
+        // No database yet, old schema or recovery: use the normal read-write open.
+        return open(ctx);
+    }
+
     private static void upgradeSchema(SQLiteDatabase db) {
         synchronized (SCHEMA_LOCK) {
             int v = db.getVersion();
@@ -153,7 +175,7 @@ final class Catalog {
                 db.execSQL("ALTER TABLE items ADD COLUMN country TEXT NOT NULL DEFAULT ''");
             }
             // Fill the country code for rows stored by version 1 (2-3 letters followed by '|').
-            db.beginTransaction();
+            db.beginTransactionNonExclusive();
             try {
                 db.execSQL("UPDATE items SET country=upper(substr(name,1,2)) WHERE country='' AND substr(name,3,1)='|' AND substr(name,1,2) GLOB '[A-Za-z][A-Za-z]'");
                 db.execSQL("UPDATE items SET country=upper(substr(name,1,3)) WHERE country='' AND substr(name,4,1)='|' AND substr(name,1,3) GLOB '[A-Za-z][A-Za-z][A-Za-z]'");
@@ -422,10 +444,12 @@ final class Catalog {
         db = open(ctx);
         try {
             // Bulk import: one transaction, journal still protects a process crash, faster commit.
+            // Non-exclusive (IMMEDIATE) keeps WAL readers running: old list and search stay usable
+            // while a large list (e.g. 800,000 channels) is imported for 30 seconds or more.
             try { db.execSQL("PRAGMA synchronous=OFF"); } catch (Throwable ignored) { }
             try { db.execSQL("PRAGMA temp_store=MEMORY"); } catch (Throwable ignored) { }
             try { db.execSQL("PRAGMA cache_size=-16384"); } catch (Throwable ignored) { }
-            db.beginTransaction();
+            db.beginTransactionNonExclusive();
             try {
                 db.execSQL("DROP INDEX IF EXISTS idx_items_type_cat");
                 db.execSQL("DROP INDEX IF EXISTS idx_items_type_ord");
@@ -775,7 +799,7 @@ final class Catalog {
     private static boolean hasTypeInternal(Context ctx, int type) {
         SQLiteDatabase db = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             return meta(db, typeKey(type)) != null;
         } catch (Exception e) {
             return false;
@@ -787,7 +811,7 @@ final class Catalog {
     private static boolean isTypeFreshInternal(Context ctx, int type) {
         SQLiteDatabase db = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             long at = metaLong(db, typeKey(type));
             return at > 0 && System.currentTimeMillis() - at < REFRESH_MS;
         } catch (Exception e) {
@@ -801,7 +825,7 @@ final class Catalog {
         SQLiteDatabase db = null;
         Cursor c = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             c = db.rawQuery("SELECT COUNT(*) FROM items WHERE type=?", new String[]{String.valueOf(type)});
             return c.moveToFirst() ? c.getInt(0) : 0;
         } catch (Exception e) {
@@ -829,7 +853,7 @@ final class Catalog {
     static long lastUpdated(Context ctx) {
         SQLiteDatabase db = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             long at = metaLong(db, "lists_at");
             if (at > 0) return at;
             long newest = 0;
@@ -846,7 +870,7 @@ final class Catalog {
         long listMs;
         SQLiteDatabase db = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             long oldest = -1;
             for (int t = 0; t < 3; t++) {
                 long at = metaLong(db, typeKey(t));
@@ -873,7 +897,7 @@ final class Catalog {
         SQLiteDatabase db = null;
         Cursor c = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             if (countries == null || countries.isEmpty()) {
                 c = db.rawQuery("SELECT id, name FROM categories WHERE type=? ORDER BY ord", new String[]{String.valueOf(type)});
             } else {
@@ -904,7 +928,7 @@ final class Catalog {
         SQLiteDatabase db = null;
         Cursor c = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             c = db.rawQuery("SELECT country, COUNT(*) FROM items WHERE country<>'' GROUP BY country ORDER BY country", null);
             while (c.moveToNext()) out.put(c.getString(0), c.getInt(1));
         } catch (Exception ignored) {
@@ -1016,7 +1040,7 @@ final class Catalog {
         SQLiteDatabase db = null;
         Cursor c = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM items WHERE ");
             ArrayList<String> args = new ArrayList<>();
             appendFilter(sql, args, type, catId, hiddenCats, countries);
@@ -1050,7 +1074,7 @@ final class Catalog {
     static List<Models.Tile> loadItems(Context ctx, int type, String catId, List<String> countries) {
         SQLiteDatabase db = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
             ArrayList<String> args = new ArrayList<>();
             appendFilter(sql, args, type, catId, null, countries);
@@ -1075,7 +1099,7 @@ final class Catalog {
         SQLiteDatabase db = null;
         Cursor c = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
             ArrayList<String> args = new ArrayList<>();
             appendFilter(sql, args, type, catId, hiddenCats, countries);
@@ -1103,7 +1127,7 @@ final class Catalog {
         SQLiteDatabase db = null;
         Cursor c = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
             ArrayList<String> args = new ArrayList<>();
             appendFilter(sql, args, type, catId, hiddenCats, countries);
@@ -1126,7 +1150,7 @@ final class Catalog {
         SQLiteDatabase db = null;
         Cursor c = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
             ArrayList<String> args = new ArrayList<>();
             appendFilter(sql, args, TYPE_LIVE, null, hiddenCats, countries);
@@ -1151,7 +1175,7 @@ final class Catalog {
         SQLiteDatabase db = null;
         Cursor c = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             int ord;
             c = db.rawQuery("SELECT ord, cat, country FROM items WHERE type=0 AND id=?", new String[]{id});
             if (!c.moveToFirst()) return -1;
@@ -1204,7 +1228,7 @@ final class Catalog {
         SQLiteDatabase db = null;
         Cursor c = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             Models.Tile t = null;
             c = db.rawQuery("SELECT " + ITEM_COLUMNS + " FROM items WHERE type=0 AND id=?", new String[]{id});
             if (c.moveToFirst()) t = tileFromCursor(TYPE_LIVE, c);
@@ -1245,7 +1269,7 @@ final class Catalog {
     static Models.LiveChannel liveById(Context ctx, String id) {
         SQLiteDatabase db = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             return queryOneLive(db, "SELECT " + ITEM_COLUMNS + " FROM items WHERE type=0 AND id=?", new String[]{id});
         } catch (Exception e) {
             return null;
@@ -1262,7 +1286,7 @@ final class Catalog {
     static Models.LiveChannel liveAt(Context ctx, String catId, List<String> hiddenCats, int position, List<String> countries) {
         SQLiteDatabase db = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
             ArrayList<String> args = new ArrayList<>();
             appendFilter(sql, args, TYPE_LIVE, catId, hiddenCats, countries);
@@ -1283,7 +1307,7 @@ final class Catalog {
     static Models.LiveChannel liveNeighbor(Context ctx, String catId, List<String> hiddenCats, int ord, int delta, List<String> countries) {
         SQLiteDatabase db = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
             ArrayList<String> args = new ArrayList<>();
             appendFilter(sql, args, TYPE_LIVE, catId, hiddenCats, countries);
@@ -1308,7 +1332,7 @@ final class Catalog {
     static Models.LiveChannel liveEdge(Context ctx, String catId, List<String> hiddenCats, boolean last, List<String> countries) {
         SQLiteDatabase db = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE ");
             ArrayList<String> args = new ArrayList<>();
             appendFilter(sql, args, TYPE_LIVE, catId, hiddenCats, countries);
@@ -1327,7 +1351,7 @@ final class Catalog {
         if (ids == null || ids.isEmpty()) return out;
         SQLiteDatabase db = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             for (int start = 0; start < ids.size(); start += 400) {
                 int end = Math.min(ids.size(), start + 400);
                 StringBuilder sql = new StringBuilder("SELECT id, epg_id FROM items WHERE type=0 AND epg_id<>'' AND id IN (");
@@ -1359,7 +1383,7 @@ final class Catalog {
         if (ids == null || ids.isEmpty()) return out;
         SQLiteDatabase db = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             for (int start = 0; start < ids.size(); start += 400) {
                 int end = Math.min(ids.size(), start + 400);
                 StringBuilder sql = new StringBuilder("SELECT id, arch FROM items WHERE type=0 AND id IN (");
@@ -1400,7 +1424,7 @@ final class Catalog {
             SQLiteDatabase d = null;
             SQLiteStatement s = null;
             try {
-                d = open(ctx);
+                d = openRead(ctx);
                 s = d.compileStatement("SELECT COUNT(*) FROM epg_ids WHERE epg=?");
             } catch (Exception e) {
                 if (s != null) try { s.close(); } catch (Exception ignored) { }
@@ -1448,7 +1472,7 @@ final class Catalog {
         SQLiteDatabase db = null;
         Cursor c = null;
         try {
-            db = open(ctx);
+            db = openRead(ctx);
             StringBuilder sql = new StringBuilder("SELECT " + ITEM_COLUMNS + " FROM items WHERE type=?");
             ArrayList<String> args = new ArrayList<>();
             args.add(String.valueOf(type));

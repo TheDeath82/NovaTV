@@ -6,7 +6,7 @@ NovaTV ist eine eigenständige Android-IPTV-App (APK, kein PWA) auf Basis der Xt
 Sie übernimmt den direkten Zugang mit einmaliger Eingabe der Zugangsdaten von **TiviMate** und die
 Geräte-Bindung per MAC-Adresse von **Smart IPTV** – ohne Code oder Grafiken dieser Apps zu kopieren.
 
-**Neu in 2.6.2:** Der TV-Guide (XMLTV) wird jetzt im Hintergrund geladen und eingelesen. Listen, Suche und Guide warten nicht mehr darauf: Vorhandene oder alte Guide-Daten werden sofort benutzt und danach automatisch aktualisiert; fehlen sie beim ersten Start, zeigen Guide und Guide-Suche einen Wartehinweis und starten von selbst, sobald der Guide fertig ist. Unter der Kopfzeile zeigt ein schmaler Fortschrittsbalken die Listen (Rubrik, Prozent, Datenmenge) und den TV-Guide (KB von MB, Prozent, Sendungen); auch Kategorien, Sender und Suche nutzen den horizontalen Balken statt endloser Kreisel. Die Suche blockiert nicht mehr an der Katalog-Sperre: fehlende Listen werden während des Ladens übersprungen und die Suche startet automatisch neu, sobald die Daten da sind. Schlägt der XMLTV-Download fehl, bleiben Listen und Suche nutzbar; nach einer Pause versucht die App es erneut und nutzt so lange die Ersatz-EPG-Abfragen. Leere EPG-Zwischenstände während des ersten Downloads werden nicht mehr als „Kein Programm“ gespeichert.
+**Neu in 2.6.2:** Der TV-Guide (XMLTV) wird jetzt im Hintergrund geladen und eingelesen. Listen, Suche und Guide warten nicht mehr darauf: Vorhandene oder alte Guide-Daten werden sofort benutzt und danach automatisch aktualisiert; fehlen sie beim ersten Start, zeigen Guide und Guide-Suche einen Wartehinweis und starten von selbst, sobald der Guide fertig ist. Unter der Kopfzeile zeigt ein schmaler Fortschrittsbalken die Listen (Rubrik, Prozent, Datenmenge) und den TV-Guide (KB von MB, Prozent, Sendungen); auch Kategorien, Sender und Suche nutzen den horizontalen Balken statt endloser Kreisel. Die Suche blockiert nicht mehr an der Katalog-Sperre: fehlende Listen werden während des Ladens übersprungen und die Suche startet automatisch neu, sobald die Daten da sind. Schlägt der XMLTV-Download fehl, bleiben Listen und Suche nutzbar; nach einer Pause versucht die App es erneut und nutzt so lange die Ersatz-EPG-Abfragen. Leere EPG-Zwischenstände während des ersten Downloads werden nicht mehr als „Kein Programm“ gespeichert. Bei sehr großen Listen (800.000 Sender) blockieren Abfragen nicht mehr am WAL-Checkpoint des Imports: Live-Liste, Kategorien und Suche bleiben während der Aktualisierung bedienbar und lösen keinen ANR mehr aus.
 
 **Neu in 2.6.1:** Die **Guide-Suche** durchsucht jetzt alle Live-Sender mit TV-Guide statt nur die ersten 200 (in 100er-Blöcken, mit Konto-Länderfilter, Such-Landfilter und ausgeblendeten Kategorien; höchstens 300 Treffer, dann Hinweis „Es werden die ersten 300 Treffer angezeigt. Bitte die Suche eingrenzen.“). **„Letzten Sender fortsetzen“** merkt sich den Zusammenhang: Wer aus den Favoriten oder einer Kategorie gestartet ist, landet nach dem Kaltstart wieder in Favoriten bzw. derselben Kategorie und zappt nur innerhalb des aktiven Filters; passt der letzte Sender nicht mehr zum Länderfilter, startet die App normal. Im direkten Zugang fragt der TV-Guide bei vorhandenen XMLTV-Daten kein `get_simple_data_table` mehr pro Sender ab. Außerdem ist toter Code entfernt; Guide-Suche, Konto-Länderfilter, Länderbezeichnungen, Ablauf-Erkennung und das Zappen im Player sind übersichtlicher aufgebaut.
 
@@ -51,7 +51,7 @@ Der bisherige Wartungsserver mit Geräte-Freigabe bleibt als zweite Option erhal
 |---|---|
 | `dist/NovaTV-2.6.2.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
 | `dist/NovaTV-2.6.2-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.6.2.apk` (die App enthält keine nativen Bibliotheken) |
-| `screenshots/2.6.2/` | 6 Bildschirmfotos aus den Android-11-Tests: Live-Liste mit EPG-Fortschritt, Guide wartet auf EPG, Guide-Suche wartet auf EPG und automatische Treffer, Suche wartet auf Listen (TV), Guide-Suche (Handy) |
+| `screenshots/2.6.2/` | 9 Bildschirmfotos aus den Android-11-Tests: Live-Liste mit EPG-Fortschritt, Guide wartet auf EPG, Guide-Suche wartet auf EPG und automatische Treffer, Suche wartet auf Listen (TV), Guide-Suche (Handy); 07–09: 800.000 Sender (Live-Liste und Suche bleiben während der Aktualisierung bedienbar, Suchergebnis während des ersten Ladens) |
 | `screenshots/2.6.1/` | 5 Bildschirmfotos aus den Android-11-Tests der Vorversion 2.6.1: Guide-Suche mit 2 Treffern (TV/Handy), Favoriten-Player, Resume aus Favoriten nach Kaltstart, Konto-Länderdialog (Handy) |
 | `screenshots/2.6.0/` | 15 Bildschirmfotos aus den Android-11-Tests der Vorversion 2.6.0 (TV 01–08, Handy 09–15) |
 | `screenshots/2.5.0/` | 8 Bildschirmfotos aus dem Android-11-TV-Test der Vorversion 2.5.0 |
@@ -345,8 +345,8 @@ Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`,
 
 - **Gebaut (2.6.2)**: APK erfolgreich kompiliert, verlinkt, mit v1/v2/v3 und demselben Zertifikat wie 2.6.1
   signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 19,
-  versionName 2.6.2, `sdkVersion 21`, `targetSdkVersion 34`, Label NovaTV. `dist/NovaTV-2.6.2.apk` (1.888.234 Bytes, sha256
-  `3f7658da4187d7dafd72f33389df966ae2a8173e7cb22bf2517107728ad22b42`) ist identisch mit `dist/NovaTV-2.6.2-armv7.apk`,
+  versionName 2.6.2, `sdkVersion 21`, `targetSdkVersion 34`, Label NovaTV. `dist/NovaTV-2.6.2.apk` (1.884.138 Bytes, sha256
+  `e857223c023b4e76e9aa6ecad5f5657636cea8b97d9e85c4e52d48d011324883`) ist identisch mit `dist/NovaTV-2.6.2-armv7.apk`,
   `server/download/novatv.apk` und `server/download/version.json` (code 19, name 2.6.2, apk `novatv.apk`).
 - **Änderungen 2.6.2:**
   - EPG im Hintergrund: `DirectEpg.refreshInBackground(ctx, force)` startet einen eigenen Daemon-Thread (`BG_POOL`) mit
@@ -371,6 +371,11 @@ Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`,
     starten automatisch neu; alte Guide-Daten werden sofort angezeigt (stale-while-revalidate). `mergeEpg` und `ensureLiveEpgRange`
     speichern während des ersten XMLTV-Downloads keine leeren Listen mehr zwischen (sonst zeigte der Guide fälschlich
     „Kein Programm“ statt Fortschritt).
+  - Große Listen (800.000 Sender): `Catalog.openRead` nutzt für alle Abfragen eine schreibgeschützte SQLite-Verbindung
+    (`OPEN_READONLY`; Android überspringt dabei den WAL-Checkpoint/Truncate beim Öffnen), `Catalog.storeFile` und
+    `upgradeSchema` laufen mit `beginTransactionNonExclusive()`. Dadurch bleiben Live-Liste, Kategorien, Suche und
+    EPG-Ersatz während des 30–40 s langen Imports auf dem alten Stand nutzbar; der Hauptthread blockiert nicht mehr in
+    `SQLiteConnection.maybeTruncateWalFile` (ANR behoben), und die Suche zeigt beim ersten Laden wieder den Wartestatus.
   - Version auf 2.6.2 / versionCode 19 erhöht; Server-PHP unverändert.
 - **Android-TV-Test 2.6.2** (AOSP-TV-Emulator **Android 11 / API 30, 64-Bit x86**, 1920×1080, 2 GB RAM, Mock-Xtream-Anbieter
   mit 240 Live-Sendern, 70 Filmen, 28 Serien und 1,4 MB XMLTV; XMLTV künstlich langsam, Listen künstlich verzögert):
@@ -392,6 +397,31 @@ Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`,
     fehlgeschlagenem XMLTV nutzte den Ersatzweg (`get_simple_data_table`): Live-Zeilen „Jetzt: Mittagsshow · 12:00–14:00“,
     Guide zeigte Sendungen, Guide-Suche „Zauberberg“ fand `Zauberberg 201`/`Zauberberg 235`; erneuter manueller Lauf nach Zurücksetzen
     des Fehlers lud XMLTV wieder normal (Pause verhindert Dauerabfragen).
+  - 800.000 Sender (Mock 8 Rubriken × 100.000, 177,7 MB JSON, leeres XMLTV, `epg_channel_id` leer):
+    - Erster Start: Kopfzeile „Liste 1/3 · Live-Liste: 60,7 MB geladen“, dann „Live wird eingelesen: 28,8 MB von 177,7 MB (16 %) ·
+      130.048 Einträge“; Suche „000042“ währenddessen mit Wartestatus „Die Listen werden noch geladen … / Die Suche startet
+      automatisch.“ und Fortschrittsbalken; nach ca. 34 s war Live eingelesen, die Suche lieferte automatisch `ES|Sender 1-000042`,
+      `FR|Sender 2-000042` … `ES|Sender 8-000042` (8 Treffer), während Filme/Serien noch liefen („Liste 3/3 · Serien wird
+      eingelesen …“).
+    - Liste: Rubriken `Gruppe 1`–`8`; `Gruppe 2` → `IT|Sender 2-000001`, `POR|Sender 2-000002` …; Scrollen bis `…2-000119`–`000122`
+      (Paging über 100 hinaus); jede Zeile mit „Jetzt: Sportschau · 14:00–17:00“ bzw. „Mittagsshow“ (Ersatz-EPG). Suche
+      „000042“ auf der geladenen Liste fand die 8 Treffer in wenigen Sekunden; App-Speicher (PSS) ca. 91 MB.
+    - Aktualisierung bei vorhandenen 800k-Daten („Liste & TV-Guide aktualisieren“): Live-Liste blieb sichtbar und bedienbar
+      (`Gruppe 2`, `IT|Sender 2-000001` …), Kopfzeile „Liste 1/3 · Live-Liste: 34,0 MB geladen“ → „77,3 MB“ → „133,7 MB“;
+      Suche „000042“ lieferte währenddessen sofort die 8 Treffer.
+    - EPG im Hintergrund: leeres XMLTV (`<tv …></tv>`) beendete den XMLTV-Lauf als Fehler (5-Minuten-Pause), danach Ersatz-EPG
+      über `get_simple_data_table` für die sichtbaren Sender (100 Aufrufe beim ersten Live-Bild, 60 beim Scrollen bis
+      `…2-000122`); Live-Liste und Guide zeigten „Jetzt: Sportschau“/„Mittagsshow“, Guide öffnete sofort mit
+      `FR|Sender 1-000001` …, Guide-Suche „Zauberberg“ meldete in wenigen Sekunden „Keine Sendungen gefunden“ (keine
+      `epg_channel_id`), ohne Hänger; keine weitere Serverabfrage beim Guide. Der XMLTV-Lauf blockierte weder Listen noch Suche.
+    - Gefundener und behobener Fehler: Beim manuellen Aktualisieren blockierte der 800k-Import (ca. 30–34 s) alle Lesezugriffe;
+      die Suche blieb auf „Suche läuft …“ hängen, statt alte Daten zu nutzen, und der Hauptthread lief in
+      `SQLiteConnection.maybeTruncateWalFile` (ANR in `MainActivity`). Nach Umstellung der Abfragen auf `openRead`
+      (schreibgeschützt, ohne WAL-Truncate) und `beginTransactionNonExclusive()` erneut geprüft: kein ANR, Liste und Suche
+      blieben während der gesamten Aktualisierung nutzbar, der erste Start zeigte wieder den Wartestatus und startete die Suche
+      automatisch.
+    - Bildschirmfotos: `screenshots/2.6.2/07-tv-800k-liste-waehrend-aktualisierung.png`,
+      `08-tv-800k-suche-waehrend-aktualisierung.png`, `09-tv-800k-suche-ergebnis-waehrend-restladung.png`.
   - Kein `FATAL EXCEPTION`, `ANR` oder `OutOfMemoryError` im `logcat`/Crash-Puffer.
 - **Handy-Test 2.6.2** (Pixel-5-Emulator **Android 11 / API 30**, 1080×2340):
   - Direkter Zugang mit Mock: Live-Liste mit „Jetzt: Mittagsshow · 12:00–14:00“, Guide mit Sendern und Programmen, Guide-Suche
@@ -399,10 +429,11 @@ Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`,
   - Bildschirmfotos: `screenshots/2.6.2/` (01 TV Live-Liste mit EPG-Fortschritt, 02 TV Guide wartet auf EPG, 03 TV Guide-Suche
     wartet auf EPG, 04 TV Guide-Suche automatisch nach EPG, 05 TV Suche wartet auf Listen, 06 Handy Guide-Suche).
 - **Nicht geprüft (2.6.2):** echtes Fire-TV-/Android-TV-Gerät und Handy des Nutzers sowie echter IPTV-Anbieter (Test mit lokalem
-  Mock); das 800.000-Sender-Profil wurde nicht erneut durchlaufen; Servermodus/PHP ist unverändert und `tools/test_server.py`
-  wurde nicht erneut ausgeführt; Player, Aufnahme/Timeshift, Länderfilter, Kindersicherung, Resume, Update-Dialog und Backup
-  wurden in 2.6.2 nicht erneut vollständig durchgeklickt (Regressionstests dazu stehen im 2.6.1-Bericht); Android 12+/13+
-  weiterhin nicht auslösbar (API-30-Emulator). Bekannte Grenzen: viele Texte sind im Code statt in `strings.xml` fest verdrahtet,
+  Mock); das 800.000-Sender-Profil lief in 2.6.2 nur im TV-Emulator (mit leerem XMLTV, nicht auf dem Handy und nicht mit echtem
+  800k-Anbieter); Servermodus/PHP ist unverändert und `tools/test_server.py` wurde nicht erneut ausgeführt; Player,
+  Aufnahme/Timeshift, Länderfilter, Kindersicherung, Resume, Update-Dialog und Backup wurden in 2.6.2 nicht erneut vollständig
+  durchgeklickt (Regressionstests dazu stehen im 2.6.1-Bericht); Android 5–10 sowie Android 12+/13+ wurden nicht ausprobiert
+  (nur API-30-Emulator). Bekannte Grenzen: viele Texte sind im Code statt in `strings.xml` fest verdrahtet,
   das Update lädt die APK immer vollständig (kein Delta).
 
 **Bisherige Fassung 2.6.1 (durch 2.6.2 ersetzt):**
