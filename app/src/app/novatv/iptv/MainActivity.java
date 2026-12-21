@@ -88,6 +88,8 @@ public class MainActivity extends Activity {
     private static final int TAB_GUIDE = 3;
     private static final int TAB_ACCOUNT = 4;
     private static final long DAY_MS = 24L * 60L * 60L * 1000L;
+    /** Account expiry: show a reminder at start and in Konto from this many days before the end. */
+    private static final long EXPIRY_WARN_DAYS = 7;
     /** Per-tab lookup tables (index 0 = Live, 1 = Filme, 2 = Serien). */
     private static final String[] TAB_PREFIX = {"live", "vod", "series"};
     private static final String[] TAB_KIND = {"live", "movie", "series"};
@@ -158,6 +160,7 @@ public class MainActivity extends Activity {
     private Button btnAccHideCats;
     private Button btnAccRemovePin;
     private Button btnAccZapFav;
+    private Button btnAccResumeLast;
     private Button btnAccCountries;
     private Button btnAccReminders;
     private Button btnAccExport;
@@ -216,6 +219,16 @@ public class MainActivity extends Activity {
     private boolean initialFocusDone = false;
     private String pendingExport = null;
 
+    // lifecycle / startup checks (last channel, expiry reminder, update check)
+    private boolean resumed = false;
+    private boolean startupChecksDone = false;
+    private boolean expiryDialogShowing = false;
+    private boolean updateDialogShowing = false;
+    private boolean resumeTried = false;
+    /** True only for a real cold start of this Activity instance (never after rotation/recreation). */
+    private boolean resumeOnStart = false;
+    private Runnable expiryDialogAfter = null;
+
     // local catalog refresh
     private boolean catalogRefreshing = false;
     private long lastAutoRefreshTry = 0;
@@ -251,6 +264,16 @@ public class MainActivity extends Activity {
         GuideHit(Models.Tile ch, Models.Programme p) {
             this.ch = ch;
             this.p = p;
+        }
+    }
+
+    /** Parsed account expiry date; daysLeft is negative when the date is in the past. */
+    private static class ExpiryInfo {
+        final String displayDate;
+        final long daysLeft;
+        ExpiryInfo(String displayDate, long daysLeft) {
+            this.displayDate = displayDate;
+            this.daysLeft = daysLeft;
         }
     }
 
@@ -343,6 +366,7 @@ public class MainActivity extends Activity {
         btnAccHideCats = findViewById(R.id.btnAccHideCats);
         btnAccRemovePin = findViewById(R.id.btnAccRemovePin);
         btnAccZapFav = findViewById(R.id.btnAccZapFav);
+        btnAccResumeLast = findViewById(R.id.btnAccResumeLast);
         btnAccCountries = findViewById(R.id.btnAccCountries);
         btnAccReminders = findViewById(R.id.btnAccReminders);
         btnAccExport = findViewById(R.id.btnAccExport);
@@ -440,6 +464,13 @@ public class MainActivity extends Activity {
             prefs.setZapFavorites(!prefs.isZapFavorites());
             updateComfortLabels();
             Toast.makeText(this, prefs.isZapFavorites() ? "Zappen nutzt jetzt die Favoriten." : "Zappen nutzt wieder alle Sender der Kategorie.", Toast.LENGTH_SHORT).show();
+        });
+        btnAccResumeLast.setOnClickListener(v -> {
+            prefs.setResumeLastChannel(!prefs.isResumeLastChannel());
+            updateComfortLabels();
+            Toast.makeText(this, prefs.isResumeLastChannel()
+                    ? "Beim nächsten Start wird der letzte Sender fortgesetzt."
+                    : "Der letzte Sender wird beim Start nicht mehr fortgesetzt.", Toast.LENGTH_SHORT).show();
         });
         btnAccCountries.setOnClickListener(v -> chooseCountryFilterDialog());
         btnAccReminders.setOnClickListener(v -> openRemindersDialog());
@@ -666,9 +697,8 @@ public class MainActivity extends Activity {
         refreshPing(false);
         scheduleAutoRefresh();
         if (!Catalog.hasAnyData(this)) startCatalogRefresh(false);
-        ui.postDelayed(() -> {
-            if (!destroyed) checkForUpdate(false);
-        }, 1500);
+        resumeOnStart = savedInstanceState == null && prefs.isResumeLastChannel();
+        scheduleStartupChecks(1500);
     }
 
     @Override
@@ -2132,9 +2162,7 @@ public class MainActivity extends Activity {
                     ScheduledRecordings.remove(MainActivity.this, ch.id, p.s);
                     Toast.makeText(MainActivity.this, "Geplante Aufnahme gelöscht.", Toast.LENGTH_SHORT).show();
                 } else {
-                    ScheduledRecordings.add(MainActivity.this, ch.id, ch.name, p.title, p.s, p.e);
-                    Toast.makeText(MainActivity.this, "Aufnahme geplant: " + hhmm.format(new Date(p.s)) + " Uhr.", Toast.LENGTH_LONG).show();
-                    requestNotifPermission();
+                    scheduleRecording(ch, p);
                 }
             });
         }
@@ -2147,6 +2175,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Es läuft bereits eine Aufnahme.", Toast.LENGTH_LONG).show();
             return;
         }
+        requestNotifPermission();
         try {
             String title = p != null && p.title != null && !p.title.isEmpty() ? ch.name + " – " + p.title : ch.name;
             RecordingService.start(this, api.streamUrl("live", ch.id, "ts"), api.streamUrl("live", ch.id, "m3u8"),
@@ -2154,6 +2183,21 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Aufnahme gestartet: " + ch.name, Toast.LENGTH_SHORT).show();
         } catch (Throwable t) {
             Toast.makeText(this, "Aufnahme konnte nicht gestartet werden.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Stores a planned recording and hints to the exact-alarm permission needed on Android 12+. */
+    private void scheduleRecording(Models.Tile ch, Models.Programme p) {
+        ScheduledRecordings.add(this, ch.id, ch.name, p.title, p.s, p.e);
+        Toast.makeText(this, "Aufnahme geplant: " + hhmm.format(new Date(p.s)) + " Uhr.", Toast.LENGTH_LONG).show();
+        requestNotifPermission();
+        if (ScheduledRecordings.needsExactAlarmPermission(this)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Pünktlicher Aufnahmestart")
+                    .setMessage("Android erlaubt pünktliche Aufnahmen nur mit der Berechtigung „Wecker und Erinnerungen“. Ohne sie kann die Aufnahme später beginnen.\n\nBitte in den Einstellungen „Wecker und Erinnerungen“ (oder „Alarme und Erinnerungen“) für NovaTV erlauben.")
+                    .setPositiveButton("Einstellungen öffnen", (d, w) -> ScheduledRecordings.openExactAlarmSettings(MainActivity.this))
+                    .setNegativeButton("Später", null)
+                    .show();
         }
     }
 
@@ -2512,6 +2556,7 @@ public class MainActivity extends Activity {
                 }
                 updateCatalogLabel();
                 updateCatalogProgressViews();
+                tryResumeLastChannel();
                 if (manual) {
                     if (!res.error.isEmpty()) {
                         Toast.makeText(MainActivity.this, "Aktualisiert, mit Hinweis: " + res.error, Toast.LENGTH_LONG).show();
@@ -2535,6 +2580,7 @@ public class MainActivity extends Activity {
 
     private void updateComfortLabels() {
         if (btnAccZapFav != null) btnAccZapFav.setText("Zappen nur durch Favoriten: " + (prefs.isZapFavorites() ? "An" : "Aus"));
+        if (btnAccResumeLast != null) btnAccResumeLast.setText("Letzten Sender beim Start fortsetzen: " + (prefs.isResumeLastChannel() ? "An" : "Aus"));
         if (btnAccCountries != null) btnAccCountries.setText("Länder / Sprachen: " + (countryFilter.isEmpty() ? "Alle" : joinCodes(countryFilter)));
     }
 
@@ -2544,7 +2590,17 @@ public class MainActivity extends Activity {
         if (name.isEmpty() && prefs.isDirect()) name = prefs.getDirectUser();
         tvAccName.setText(name.isEmpty() ? "—" : name);
         String exp = prefs.getExpires();
-        tvAccExpires.setText(exp.isEmpty() || "null".equals(exp) ? "Unbegrenzt" : exp);
+        ExpiryInfo expInfo = parseExpiry(exp);
+        if (exp.isEmpty() || "null".equals(exp) || "unbegrenzt".equalsIgnoreCase(exp)) {
+            tvAccExpires.setText("Unbegrenzt");
+            tvAccExpires.setTextColor(getResources().getColor(R.color.text));
+        } else if (expInfo != null && expInfo.daysLeft <= EXPIRY_WARN_DAYS) {
+            tvAccExpires.setText(expInfo.displayDate + " · " + relativeExpiry(expInfo.daysLeft));
+            tvAccExpires.setTextColor(getResources().getColor(expInfo.daysLeft < 0 ? R.color.danger : R.color.warn));
+        } else {
+            tvAccExpires.setText(expInfo != null ? expInfo.displayDate : exp);
+            tvAccExpires.setTextColor(getResources().getColor(R.color.text));
+        }
         String status = prefs.getStatus();
         String label;
         int color;
@@ -2628,6 +2684,7 @@ public class MainActivity extends Activity {
                             else if (tab <= TAB_SERIES && !searchMode) rebuildSideCategories(tab);
                         }
                         applyAccountLabels();
+                        maybeShowExpiryWarning(null);
                     });
                 } else {
                     final String msg = r.optString("message", "Die Freigabe für dieses Gerät ist nicht mehr aktiv.");
@@ -3212,10 +3269,9 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Full URL of version.json for the direct mode, or "" when no update address is set. */
+    /** Full URL of version.json for the direct mode, or "" when the update check is switched off. */
     private String directUpdateJsonUrl() {
-        String raw = prefs.getUpdateUrl();
-        if (raw == null || raw.trim().isEmpty()) raw = Config.UPDATE_URL;
+        String raw = prefs.hasUpdateUrlSetting() ? prefs.getUpdateUrl() : Config.UPDATE_URL;
         if (raw == null || raw.trim().isEmpty()) return "";
         raw = raw.trim();
         if (!raw.matches("(?i)^https?://.*")) raw = "https://" + raw;
@@ -3233,8 +3289,7 @@ public class MainActivity extends Activity {
         et.setSingleLine(true);
         et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         et.setHint("https://…/version.json");
-        String cur = prefs.getUpdateUrl();
-        if (cur.isEmpty()) cur = Config.UPDATE_URL;
+        String cur = prefs.hasUpdateUrlSetting() ? prefs.getUpdateUrl() : Config.UPDATE_URL;
         et.setText(cur);
         et.setSelection(et.getText().length());
         int pad = Math.round(20 * getResources().getDisplayMetrics().density);
@@ -3243,18 +3298,23 @@ public class MainActivity extends Activity {
         box.addView(et, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("Update-Adresse")
-                .setMessage("Adresse der version.json für Updates ohne Server, z. B. https://…/releases/latest/download/version.json. Die APK muss im selben Ordner liegen. Leer lassen löscht die Adresse.")
+                .setMessage("Adresse der version.json für Updates ohne Server, z. B. https://…/releases/latest/download/version.json. Die APK muss im selben Ordner liegen. Leer lassen schaltet die Update-Prüfung aus.")
                 .setView(box)
                 .setPositiveButton("Speichern", (d, w) -> {
                     String v = et.getText().toString().trim();
                     if (v.isEmpty()) {
                         prefs.setUpdateUrl("");
-                        Toast.makeText(this, "Update-Adresse gelöscht.", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Update-Prüfung ausgeschaltet.", Toast.LENGTH_SHORT).show();
                         return;
                     }
                     if (!v.matches("(?i)^https?://.*")) v = "https://" + v;
                     prefs.setUpdateUrl(v);
                     Toast.makeText(this, "Update-Adresse gespeichert.", Toast.LENGTH_SHORT).show();
+                    if (thenCheck) checkForUpdate(true);
+                })
+                .setNeutralButton("Standard", (d, w) -> {
+                    prefs.clearUpdateUrl();
+                    Toast.makeText(this, "Standard-Adresse wiederhergestellt.", Toast.LENGTH_SHORT).show();
                     if (thenCheck) checkForUpdate(true);
                 })
                 .setNegativeButton("Abbrechen", null)
@@ -3264,6 +3324,7 @@ public class MainActivity extends Activity {
 
     private void checkForUpdate(final boolean manual) {
         if (updateBusy) return;
+        if (!manual && !resumed) return;
         final String jsonUrl;
         if (prefs.isDirect()) {
             jsonUrl = directUpdateJsonUrl();
@@ -3289,6 +3350,7 @@ public class MainActivity extends Activity {
             ui.post(() -> {
                 updateBusy = false;
                 if (destroyed) return;
+                if (!manual && !resumed) return;
                 int cur = currentVersionCode();
                 if (finfo == null) {
                     if (manual) Toast.makeText(MainActivity.this, "Update-Server nicht erreichbar. (" + ferr + ")", Toast.LENGTH_LONG).show();
@@ -3304,14 +3366,177 @@ public class MainActivity extends Activity {
                 }
                 if (!manual && prefs.getSkippedUpdate() >= code) return;
                 final String baseDir = jsonUrl.substring(0, jsonUrl.lastIndexOf('/') + 1);
+                updateDialogShowing = true;
                 new AlertDialog.Builder(MainActivity.this)
                         .setTitle("Update verfügbar")
                         .setMessage("Version " + name + " ist verfügbar (du hast " + Config.VERSION_NAME + ").\nJetzt installieren?")
                         .setPositiveButton("Installieren", (d, w) -> UpdateManager.downloadAndInstall(MainActivity.this, baseDir + apk, sha))
                         .setNegativeButton("Später", (d, w) -> prefs.setSkippedUpdate(code))
+                        .setOnDismissListener(d -> updateDialogShowing = false)
                         .show();
             });
         });
+    }
+
+    // ---------------------------------------------------------------- startup checks
+
+    private final Runnable startupChecksTask = new Runnable() {
+        @Override
+        public void run() {
+            runStartupChecks();
+        }
+    };
+    private final Runnable resumeTask = new Runnable() {
+        @Override
+        public void run() {
+            tryResumeLastChannel();
+        }
+    };
+
+    private void scheduleStartupChecks(long delay) {
+        ui.removeCallbacks(startupChecksTask);
+        ui.postDelayed(startupChecksTask, delay);
+    }
+
+    /** Runs once per start while the screen is in front: expiry reminder first, then the update check. */
+    private void runStartupChecks() {
+        if (destroyed || isFinishing() || !ready || startupChecksDone || !resumed) return;
+        startupChecksDone = true;
+        maybeShowExpiryWarning(() -> {
+            if (!destroyed && !isFinishing()) checkForUpdate(false);
+        });
+    }
+
+    /**
+     * Opens the last watched live channel when "Letzten Sender beim Start fortsetzen" is on.
+     * Runs once per cold start after the local live list is available. Falls back silently to
+     * the normal start when the channel is gone, filtered out by country or hidden by the PIN lock.
+     */
+    private void tryResumeLastChannel() {
+        if (!resumeOnStart || resumeTried || destroyed || isFinishing() || !ready || !resumed) return;
+        if (!prefs.isResumeLastChannel()) {
+            resumeTried = true;
+            return;
+        }
+        final JSONObject saved = prefs.getLastChannel();
+        if (saved == null) {
+            resumeTried = true;
+            return;
+        }
+        if (!Catalog.hasType(this, Catalog.TYPE_LIVE)) return; // first catalog download still running
+        resumeTried = true;
+        Models.LiveChannel ch = Catalog.liveById(this, saved.optString("id", ""));
+        if (ch == null) return;
+        if (isHidden("live", ch.catId)) return;
+        if (!countryAllows(ch.name)) return;
+        String cat = saved.optString("cat", "");
+        if (cat.isEmpty() || isHidden("live", cat)) cat = (ch.catId == null || ch.catId.isEmpty()) ? CAT_ALL : ch.catId;
+        startPlayer("live", ch.id, "ts", ch.name, cat, ch.logo);
+    }
+
+    /** Parses "dd.MM.yyyy" (direct mode) and "yyyy-MM-dd" (server mode); null when unreadable. */
+    private static ExpiryInfo parseExpiry(String raw) {
+        if (raw == null) return null;
+        String s = raw.trim();
+        if (s.isEmpty() || "null".equalsIgnoreCase(s) || "unbegrenzt".equalsIgnoreCase(s) || s.equals("—")) return null;
+        try {
+            java.util.regex.Matcher iso = java.util.regex.Pattern.compile("(\\d{4})-(\\d{1,2})-(\\d{1,2})").matcher(s);
+            java.util.regex.Matcher de = java.util.regex.Pattern.compile("(\\d{1,2})[./](\\d{1,2})[./](\\d{4})").matcher(s);
+            int y, mo, d;
+            if (iso.find()) {
+                y = Integer.parseInt(iso.group(1));
+                mo = Integer.parseInt(iso.group(2));
+                d = Integer.parseInt(iso.group(3));
+            } else if (de.find()) {
+                d = Integer.parseInt(de.group(1));
+                mo = Integer.parseInt(de.group(2));
+                y = Integer.parseInt(de.group(3));
+            } else {
+                return null;
+            }
+            Calendar exp = Calendar.getInstance();
+            exp.setLenient(false);
+            exp.set(y, mo - 1, d, 0, 0, 0);
+            exp.set(Calendar.MILLISECOND, 0);
+            long expMs = exp.getTimeInMillis();
+            Calendar today = Calendar.getInstance();
+            today.set(Calendar.HOUR_OF_DAY, 0);
+            today.set(Calendar.MINUTE, 0);
+            today.set(Calendar.SECOND, 0);
+            today.set(Calendar.MILLISECOND, 0);
+            long days = Math.round((expMs - today.getTimeInMillis()) / (double) DAY_MS);
+            return new ExpiryInfo(String.format(Locale.GERMANY, "%02d.%02d.%04d", d, mo, y), days);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String relativeExpiry(long daysLeft) {
+        if (daysLeft < 0) return "abgelaufen";
+        if (daysLeft == 0) return "läuft heute ab";
+        if (daysLeft == 1) return "läuft morgen ab";
+        return "läuft in " + daysLeft + " Tagen ab";
+    }
+
+    private static String expiryWarningMessage(ExpiryInfo ei) {
+        if (ei.daysLeft < 0) {
+            return "Dein IPTV-Zugang ist am " + ei.displayDate + " abgelaufen.\nBitte verlängere ihn bei deinem Anbieter.";
+        }
+        if (ei.daysLeft == 0) {
+            return "Dein IPTV-Zugang läuft heute (" + ei.displayDate + ") ab.\nBitte verlängere ihn rechtzeitig bei deinem Anbieter.";
+        }
+        if (ei.daysLeft == 1) {
+            return "Dein IPTV-Zugang läuft morgen (" + ei.displayDate + ") ab.\nBitte verlängere ihn rechtzeitig bei deinem Anbieter.";
+        }
+        return "Dein IPTV-Zugang läuft am " + ei.displayDate + " ab (in " + ei.daysLeft + " Tagen).\nBitte verlängere ihn rechtzeitig bei deinem Anbieter.";
+    }
+
+    private static Runnable chain(Runnable first, Runnable second) {
+        if (first == null) return second;
+        if (second == null) return first;
+        return () -> {
+            first.run();
+            second.run();
+        };
+    }
+
+    /** Shows one reminder per day when the account expires within 7 days (or has expired). */
+    private void maybeShowExpiryWarning(final Runnable after) {
+        // Never stack dialogs: chain the follow-up work to the end of the dialog that is already open.
+        if (updateDialogShowing) return;
+        if (expiryDialogShowing) {
+            expiryDialogAfter = chain(expiryDialogAfter, after);
+            return;
+        }
+        final ExpiryInfo ei = parseExpiry(prefs.getExpires());
+        final boolean due = ei != null && ei.daysLeft <= EXPIRY_WARN_DAYS;
+        final String today = new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date());
+        if (!due || today.equals(prefs.getExpiryWarnDay())) {
+            if (after != null) after.run();
+            return;
+        }
+        if (destroyed || isFinishing() || !resumed) return;
+        expiryDialogShowing = true;
+        expiryDialogAfter = after;
+        final boolean expired = ei.daysLeft < 0;
+        try {
+            new AlertDialog.Builder(this)
+                    .setTitle(expired ? "Zugang abgelaufen" : "Zugang läuft bald ab")
+                    .setMessage(expiryWarningMessage(ei))
+                    .setPositiveButton("OK", null)
+                    .setOnDismissListener(d -> {
+                        expiryDialogShowing = false;
+                        Runnable next = expiryDialogAfter;
+                        expiryDialogAfter = null;
+                        if (next != null && !destroyed && !isFinishing()) next.run();
+                    })
+                    .show();
+            prefs.setExpiryWarnDay(today);
+        } catch (Throwable t) {
+            expiryDialogShowing = false;
+            expiryDialogAfter = null;
+            if (after != null) after.run();
+        }
     }
 
     // ---------------------------------------------------------------- lifecycle
@@ -3319,7 +3544,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         if (!ready || prefs == null) return;
+        // Re-arms planned recordings, e.g. after the exact-alarm permission was granted in the settings.
+        try { ScheduledRecordings.rescheduleAll(this); } catch (Throwable ignored) { }
         if (tab <= TAB_SERIES && !searchMode) {
             // Progress / watchlist / favorites may have changed in the player: refresh the side list too.
             rebuildSideCategories(tab);
@@ -3337,6 +3565,17 @@ public class MainActivity extends Activity {
             maybeAutoRefresh();
             scheduleAutoRefresh();
         }
+        if (!startupChecksDone) scheduleStartupChecks(600);
+        if (resumeOnStart && !resumeTried) {
+            ui.removeCallbacks(resumeTask);
+            ui.postDelayed(resumeTask, 450);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        super.onPause();
     }
 
     @Override

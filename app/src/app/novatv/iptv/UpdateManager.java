@@ -158,8 +158,9 @@ public final class UpdateManager {
                     }
                 };
                 IntentFilter f = new IntentFilter(ACTION_RESULT);
-                if (Build.VERSION.SDK_INT >= 33) act.registerReceiver(recv, f, Context.RECEIVER_NOT_EXPORTED);
-                else act.registerReceiver(recv, f);
+                // Registered on the application context: the install result also arrives after a rotation.
+                if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(recv, f, Context.RECEIVER_NOT_EXPORTED);
+                else app.registerReceiver(recv, f);
 
                 Intent res = new Intent(ACTION_RESULT).setPackage(app.getPackageName());
                 int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;

@@ -741,6 +741,12 @@
                     android:text="Zappen nur durch Favoriten: Aus" />
 
                 <Button
+                    android:id="@+id/btnAccResumeLast"
+                    style="@style/BtnGhost"
+                    android:layout_marginTop="10dp"
+                    android:text="Letzten Sender beim Start fortsetzen: Aus" />
+
+                <Button
                     android:id="@+id/btnAccReminders"
                     style="@style/BtnGhost"
                     android:layout_marginTop="10dp"

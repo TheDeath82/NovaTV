@@ -3,6 +3,7 @@ package app.novatv.iptv;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -391,9 +392,21 @@ public class PlayerActivity extends Activity {
         final String wantedTitle = title;
         final String wantedCat = catId;
         final List<String> hidden = lockHidden ? prefs.getHiddenCats() : Collections.emptyList();
-        final List<String> countries = prefs.getCountryFilter();
+                    final List<String> countries = prefs.getCountryFilter();
         exec.execute(() -> {
             ArrayList<Models.LiveChannel> list = null;
+            // Never start a channel of a locked (hidden) category, e.g. from a reminder notification.
+            Models.LiveChannel wantedCh = null;
+            try { wantedCh = Catalog.liveById(PlayerActivity.this, wantedId); } catch (Throwable ignored) { }
+            if (wantedCh != null && hiddenForPlayback(hidden, wantedCh.catId)) {
+                ui.post(() -> {
+                    if (!destroyed) {
+                        Toast.makeText(PlayerActivity.this, "Dieser Sender ist durch die Kindersicherung ausgeblendet.", Toast.LENGTH_LONG).show();
+                        finish();
+                    }
+                });
+                return;
+            }
             boolean useFav = FAV_ID.equals(wantedCat);
             // Optional comfort setting: zap only through the favourites when the current channel is one.
             if (!useFav && prefs.isZapFavorites()) {
@@ -478,6 +491,14 @@ public class PlayerActivity extends Activity {
         return index >= 0 && index < channels.size() ? channels.get(index) : null;
     }
 
+    /** Remembers the running live channel so the next app start can continue with it. */
+    private void rememberLastChannel(Models.LiveChannel ch) {
+        if (ch == null || ch.id == null || ch.id.isEmpty()) return;
+        String c = ch.catId;
+        if (c == null || c.isEmpty()) c = (zapDb && zapCatId != null) ? zapCatId : catId;
+        prefs.setLastChannel(ch.id, ch.name, ch.logo, c);
+    }
+
     /** True when this live category is hidden by the parental lock (no zapping into it). */
     private static boolean hiddenForPlayback(List<String> hidden, String channelCat) {
         return channelCat != null && !channelCat.isEmpty() && hidden.contains("live:" + channelCat);
@@ -522,6 +543,7 @@ public class PlayerActivity extends Activity {
         Models.LiveChannel ch = currentChannel();
         if (destroyed || index < 0 || ch == null) return;
         curId = ch.id;
+        rememberLastChannel(ch);
         timeshift = false;
         tsPending = false;
         tsGen++;
@@ -979,6 +1001,7 @@ public class PlayerActivity extends Activity {
         } else {
             Models.LiveChannel ch = currentChannel();
             if (ch == null) return;
+            requestNotifPermission();
             try {
                 RecordingService.start(this, api.streamUrl("live", ch.id, "ts"), api.streamUrl("live", ch.id, "m3u8"),
                         ch.name, 0);
@@ -990,6 +1013,17 @@ public class PlayerActivity extends Activity {
         ui.removeCallbacks(recIconTask);
         ui.postDelayed(recIconTask, 400);
         ui.postDelayed(recIconTask, 1500);
+    }
+
+    /** Android 13+: ask for the notification permission so the recording notification with "Stopp" is visible. */
+    private void requestNotifPermission() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 78);
+                }
+            } catch (Throwable ignored) { }
+        }
     }
 
     // ------------------------------------------------------------- EPG in OSD

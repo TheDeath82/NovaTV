@@ -480,6 +480,8 @@ final class DirectEpg {
         Map<String, Integer> counts = new HashMap<>();
         Set<String> written = new HashSet<>();
         ChannelWriter writer = new ChannelWriter(dir);
+        boolean complete = false;
+        boolean sawTvEnd = false;
         try {
             XmlPullParser p = Xml.newPullParser();
             p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false);
@@ -538,13 +540,26 @@ final class DirectEpg {
                             }
                         }
                     }
+                } else if (event == XmlPullParser.END_TAG && "tv".equals(p.getName())) {
+                    sawTvEnd = true;
                 }
                 event = p.next();
             }
+            complete = sawTvEnd;
         } catch (Throwable ignored) {
-            // Keep what was parsed so far; if nothing was parsed the old cache stays.
+            // Document broke off: keep what was parsed so far, but do not replace the old cache.
         } finally {
             writer.close();
+        }
+        if (!complete) {
+            // Connection drop or malformed XML: drop the partial files and keep the previous guide.
+            File[] partial = dir.listFiles();
+            if (partial != null) {
+                for (File f : partial) {
+                    if (f.getName().endsWith(".new")) f.delete();
+                }
+            }
+            return false;
         }
         if (written.isEmpty()) {
             File[] after = dir.listFiles();

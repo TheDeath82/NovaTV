@@ -1,10 +1,12 @@
-# NovaTV 2.5.0 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
+# NovaTV 2.6.0 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
 
 Repository: <https://github.com/TheDeath82/NovaTV>
 
 NovaTV ist eine eigenständige Android-IPTV-App (APK, kein PWA) auf Basis der Xtream-Codes-API.
 Sie übernimmt den direkten Zugang mit einmaliger Eingabe der Zugangsdaten von **TiviMate** und die
 Geräte-Bindung per MAC-Adresse von **Smart IPTV** – ohne Code oder Grafiken dieser Apps zu kopieren.
+
+**Neu in 2.6.0:** Drei Punkte aus der Vorschlagsliste sind umgesetzt. **Update-Adresse:** Im direkten Zugang gilt jetzt standardmäßig `https://github.com/TheDeath82/NovaTV/releases/latest/download/version.json`; die App prüft beim Start automatisch auf Updates. Der Dialog „Update-Adresse ändern“ hat die neue Taste **Standard**; ein leeres Feld schaltet die Update-Prüfung aus. **Letzten Sender fortsetzen:** In Konto → „Letzten Sender beim Start fortsetzen: An/Aus“ (Standard: Aus). Ist die Option an, öffnet die App beim nächsten Kaltstart direkt den zuletzt gesehenen Live-Sender; fehlt er, ist er ausgeblendet oder passt er nicht zum Länderfilter, startet die App normal. **Ablauf-Warnung:** Läuft der Zugang in höchstens 7 Tagen ab oder ist er abgelaufen, zeigt Konto die Zeile „Gültig bis“ orange bzw. rot („läuft in X Tagen ab“, „heute“, „morgen“, „abgelaufen“) und beim Start erscheint einmal pro Tag ein Hinweis-Dialog (danach wie gewohnt die Update-Prüfung). Dazu kamen Korrekturen aus dem Code-Review: Erinnerungen achten jetzt auf die Kindersicherung (ausgeblendete Kategorie bleibt gesperrt), unvollständige XMLTV-Antworten ersetzen den Teil-Cache nicht mehr, Ablauf- und Update-Dialog überlagern sich nicht, Update-Ergebnisse kommen auch nach dem Drehen des Geräts an, fehlgeschlagene Logos werden nur 5 Minuten zwischengespeichert, die Benachrichtigungs-Berechtigung wird vor Aufnahmen angefragt und an Android 12+ erinnert die App an „Wecker und Erinnerungen“ für pünktliche geplante Aufnahmen.
 
 **Neu in 2.5.0:** Suche mit **Enter/Suchtaste** startet jetzt sofort (Tastatur schließt, Fokus springt auf den ersten Treffer) und stürzt nicht mehr ab bzw. landet nicht mehr auf dem TV-Launcher. In der Suche gibt es einen Knopf **„Land: …“** für die Länder-Auswahl der Treffer. Im Konto wählt man unter **„Länder / Sprachen“** ein oder mehrere Länderkürzel (z. B. `DE`, `ES`, `POR` – die ersten zwei oder drei Buchstaben vor `|` am Namensanfang); Live TV, Filme, Serien, Kategorien, Guide, Favoriten, Weiterschauen/Merkliste, Suche und Zappen zeigen dann nur noch passende Einträge. Am TV ist der Fokus jetzt deutlich sichtbar (weißer Ring auf Kategorien, Tabs, Kacheln, Buttons und Dialog-Schaltflächen), Kategorien und Guide-Sender öffnen erst per **OK** (D-Pad-Bewegen markiert nur; am Handy öffnet Tippen wie bisher). **Zurück** setzt zuerst den Fokus auf den aktiven Tab (Live TV/Filme/Serien/Guide/Konto) und merkt sich die Rubrik; ein Hinweis erscheint, und erst **zweimal Zurück** innerhalb von etwa 2 Sekunden beendet die App.
 
@@ -43,9 +45,10 @@ Der bisherige Wartungsserver mit Geräte-Freigabe bleibt als zweite Option erhal
 
 | Pfad | Inhalt |
 |---|---|
-| `dist/NovaTV-2.5.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
-| `dist/NovaTV-2.5.0-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.5.0.apk` (die App enthält keine nativen Bibliotheken) |
-| `screenshots/2.5.0/` | 8 Bildschirmfotos aus dem Android-11-TV-Test: Suche mit Enter und Länder-Auswahl (nur DE/ES), Konto „Länder / Sprachen“, Fokusring auf Kategorie/Guide/Tab, Hinweis bei Zurück, gefilterte Filme |
+| `dist/NovaTV-2.6.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
+| `dist/NovaTV-2.6.0-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.6.0.apk` (die App enthält keine nativen Bibliotheken) |
+| `screenshots/2.6.0/` | 15 Bildschirmfotos aus den Android-11-Tests (TV 01–08, Handy 09–15): Update-Dialog und Update-Adresse, Ablauf-Warnung (bald/abgelaufen), letzter Sender (Resume), Aufnahmen, Handy-Player im Querformat, Suche, 800.000-Sender-Liste und -Suche |
+| `screenshots/2.5.0/` | 8 Bildschirmfotos aus dem Android-11-TV-Test der Vorversion 2.5.0 |
 | `backup/beste-version-2.4.0/` | unveränderte Sicherung der Vorversion 2.4.0 (APK, `version.json`, README, Quellcode-Tar) |
 | `screenshots/2.4.0/` | 8 Bildschirmfotos aus dem Android-11-TV-Test mit 800.000 Kanälen: Fortschrittsbalken mit Datenmenge (Download, Einlesen, Konto), große Liste, gemerkte Rubrik, Sender 100.000, Zappen mit Sprung zum ersten Sender, TV-Guide |
 | `backup/beste-version-2.1.0/` | unveränderte Sicherung der Vorversion 2.1.0 (APK, `version.json`, README; der Quellcode-Tar mit dem Signaturschlüssel ist nicht im Repository) |
@@ -168,10 +171,10 @@ Der Server- und App-Code ist neu geschrieben.
   30 Sekunden Pause) und blendet markierte Kategorien aus – in Kategorienliste, Suche, Guide, Favoriten,
   Weiterschauen/Merkliste und beim Senderwechsel –, bis die PIN in der Sitzung eingegeben wurde. „Jetzt sperren“
   in Konto; „Kategorien ausblenden“ wählt die ausgeblendeten Kategorien.
-- **Konto**: Status, Ablaufdatum, Kindersicherung, Anbieter-/Server-Adresse ändern, Status aktualisieren,
+- **Konto**: Status, Ablaufdatum (bei höchstens 7 Tagen Restlaufzeit oder abgelaufen farbig mit Hinweis; zusätzlich einmal pro Tag ein Start-Dialog), Kindersicherung, Anbieter-/Server-Adresse ändern, Status aktualisieren,
   **„Länder / Sprachen“** (mehrere Länderkürzel wie `DE`, `ES`, `POR` auswählen; gilt für Live TV, Filme, Serien,
   Kategorien, Guide, Favoriten, Weiterschauen/Merkliste, Suche und Zappen; Kategorien ohne Treffer werden ausgeblendet,
-  Einträge ohne Kürzel verschwinden bei aktivem Filter), „Zappen nur durch Favoriten“ (An/Aus), Erinnerungen verwalten, **Daten sichern (Export)** und
+  Einträge ohne Kürzel verschwinden bei aktivem Filter), „Zappen nur durch Favoriten“ (An/Aus), „Letzten Sender beim Start fortsetzen“ (An/Aus, Standard Aus), Erinnerungen verwalten, **Daten sichern (Export)** und
   **Daten wiederherstellen (Import)**, im direkten Zugang zusätzlich **Update-Adresse ändern** und
   **Nach Update suchen**. Im direkten Zugang zeigt die Karte **Liste & TV-Guide** den Zeitpunkt der letzten lokalen
   Speicherung und bietet **„Liste & TV-Guide aktualisieren“** (lädt Live, Filme, Serien und den Guide sofort neu).
@@ -180,8 +183,10 @@ Der Server- und App-Code ist neu geschrieben.
   auf Android-TV-Geräten ohne Dateidialog legt der Export die Datei `novatv-backup.json` im App-Ordner
   `Android/data/app.novatv.iptv/files/backup/` ab, und der Import liest sie von dort.
 - **In-App-Update**: Servermodus: Die App liest `download/version.json` vom eigenen Server. Direkter Zugang:
-  In Konto → „Update-Adresse ändern“ eine Adresse zu einer `version.json` eintragen (z. B. GitHub Releases,
-  die APK liegt im selben Ordner); „Nach Update suchen“ prüft dann dort. Die App lädt die neue APK und startet
+  Standardmäßig gilt `https://github.com/TheDeath82/NovaTV/releases/latest/download/version.json` und wird beim Start
+  automatisch geprüft. In Konto → „Update-Adresse ändern“ lässt sich eine andere Adresse zu einer `version.json`
+  eintragen (die APK `novatv.apk` liegt im selben Ordner); **Standard** stellt die Standard-Adresse wieder her, ein leeres
+  Feld schaltet die Prüfung aus. Die App lädt die neue APK und startet
   die Installation (Android fragt beim ersten Mal nach „Unbekannte Apps installieren“ für NovaTV). Daten bleiben erhalten.
 - **Bedienung am TV (D-Pad)**: Fokus ist mit einem weißen Ring klar sichtbar (Kategorien, aktiver Tab, Kacheln, Buttons,
   Dialog-Schaltflächen). In Kategorien und im Guide markiert D-Pad-Bewegen nur die Zeile; die Liste öffnet erst mit **OK**
@@ -214,7 +219,7 @@ APK-Download und die neueste Versionsinfo.
 
 ## App installieren und verbinden
 
-1. `dist/NovaTV-2.5.0.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
+1. `dist/NovaTV-2.6.0.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
    („Unbekannte Quellen“ bzw. „Dieser Quelle vertrauen“ erlauben). Voraussetzung: Android 5.0 oder neuer.
 2. App starten. Beim ersten Start erscheint **IPTV-Zugang (Xtream Codes)**: Anbieter-Adresse (z. B. `http://anbieter.de:8080`),
    Benutzername und Passwort eingeben und „Anmelden & speichern“ drücken. Mit der Fernbedienung: Nach der Eingabe mit
@@ -240,11 +245,11 @@ APK-Download und die neueste Versionsinfo.
 - Voraussetzung: Die neue APK ist mit **demselben Schlüssel** (`keystore/novatv.jks`) signiert und hat einen höheren
   `versionCode`. Beim ersten Update fragt Android einmalig nach der Erlaubnis „Unbekannte Apps installieren“ für NovaTV.
 - Ohne In-App-Update geht auch: APK über die Download-Seite des Servers oder per USB installieren (drüberinstallieren).
-- **Ohne eigenen Server (direkter Zugang):** `version.json` und die neue APK in einen Ordner legen, der per HTTPS erreichbar ist
-  (z. B. ein GitHub-Release: `version.json` und `novatv.apk` als Anhang), und in Konto → „Update-Adresse ändern“ die Adresse
-  eintragen (z. B. `https://github.com/TheDeath82/NovaTV/releases/latest/download/version.json`; die Adresse endet auf
-  `version.json`, die APK `novatv.apk` liegt im selben Ordner).
-  „Nach Update suchen“ lädt dann von dort; die Adresse lässt sich leer lassen (aus) oder jederzeit ändern.
+- **Ohne eigenen Server (direkter Zugang):** Standard-Adresse ist das GitHub-Release
+  `https://github.com/TheDeath82/NovaTV/releases/latest/download/version.json` (APK `novatv.apk` im selben Release).
+  Beim Start und unter „Nach Update suchen“ prüft die App diese Adresse. In Konto → „Update-Adresse ändern“ kann man
+  eine andere `version.json`-Adresse eintragen; **Standard** stellt die GitHub-Adresse wieder her, ein leeres Feld
+  schaltet die Prüfung aus.
   Alternativ die neue APK einfach über die alte installieren (gleicher Schlüssel, Daten bleiben erhalten).
 - **Für 32-Bit-Geräte (ARMv7):** Die App hat keine nativen Bibliotheken; dieselbe APK läuft auf 32- und 64-Bit-Geräten.
   Auf dem GitHub-Release liegt sie zusätzlich als `novatv-armv7.apk` (Inhalt identisch mit `novatv.apk`).
@@ -303,7 +308,105 @@ eigenen Server (Stream-Weiterleitung, EPG-Abruf) weniger zuverlässig.
 Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`, `blocked`, `expired`, `xtream_not_configured`,
 `xtream_unreachable`, `bad_upstream`, `bad_action`, `bad_request`; bei zu vielen Versuchen HTTP 429 `rate_limited`.
 
-## Geprüft / nicht geprüft (Version 2.5.0)
+## Ausblick: Windows-App und LG webOS (Plan, noch nicht umgesetzt)
+
+### LG webOS: machbar – aber nur als neue Web-App
+
+- **Machbarkeit:** Ja, technisch möglich. LG-Fernseher führen Apps in ihrer Web-Engine aus (HTML/CSS/JavaScript, Paket `.ipk`). Der Android-Code (Java, ExoPlayer, SQLite, Android-TV-Dienste) lässt sich nicht weiterverwenden; Oberfläche und Ablauflogik werden neu in JavaScript geschrieben. Xtream-Codes-API (JSON), XMLTV-Guide, direkter Zugang und Backup-Format lassen sich inhaltlich übernehmen.
+- **Engine:** Chromium 53 (webOS 4, 2018/19) bis Chromium 132 (webOS 26, 2026). Ziel sollte webOS 4+ sein; webOS 3.x (2016/17, Chromium 38) ist zu alt für moderne Frameworks. Empfehlung: schlanker Kern ohne schweres Framework oder React/Enact mit Fallbacks für alte Engines.
+- **Wiedergabe:** webOS spielt HLS nativ im `<video>`-Element ab (Hardware-Decoder). Rohe MPEG-TS-URLs (`.ts`) sind im Web-Engine in der Regel nicht abspielbar; die App muss deshalb die HLS-Adresse des Anbieters nutzen (`…/live/benutzer/passwort/ID.m3u8`) oder ein kleiner eigener Server/Proxy remuxt den TS-Strom. Native HLS-Wiedergabe umgeht CORS; hls.js/MSE braucht CORS-Header des Anbieters.
+- **Grenzen:** Keine Aufnahme von IPTV-Streams oder USB-Speicher für Drittanbieter-Apps (LG bietet dafür keine API); nur ein Video-Element gleichzeitig; Timeshift/Catch-up nur, wenn der Anbieter HLS-Catch-up liefert (rohe TS-Archiv-URLs gehen nicht); kein Hintergrund-Player; Speicher über IndexedDB/localStorage statt SQLite (800.000 Sender nur mit Paging); Fernbedienung: eigene räumliche Navigation mit Pfeiltasten.
+- **Installation und Verteilung:**
+  - *LG Apps (Content Store):* offizieller Weg über LG Seller Lounge mit Entwickler-/Partnerkonto und Prüfung (UX-Szenario, Selbstcheck, Rechte an den Inhalten). Ob eine reine IPTV-Client-App zugelassen wird, entscheidet LG im Einzelfall; nur dieser Weg funktioniert ohne Entwicklerkonto auf jedem LG-TV.
+  - *Developer Mode:* kostenloses LG-Entwicklerkonto, App „Developer Mode“ auf dem TV, PC mit `@webos-tools/cli` (`ares-package`, `ares-install`) oder webOS Studio. Die Sitzung läuft höchstens 1000 Stunden; vor Ablauf im Developer-Mode-Fenster **EXTEND** drücken, sonst werden die so installierten Apps entfernt.
+  - *Homebrew Channel:* komfortabel, setzt aber je nach Modell/Firmware RootMyTV voraus (nicht überall möglich) oder läuft ebenfalls im Developer-Mode-Zeitfenster.
+- **Fazit:** Als Web-App mit HLS gut machbar (Live, Filme, Serien, Guide, Suche, Favoriten, Länderfilter, Resume, Ablauf-Hinweis; ohne Aufnahmen). Für „einfach installieren“ auf fremden LG-Fernsehern braucht es den LG Store; sonst bleibt Developer Mode/Homebrew mit Zeitlimit. Test im webOS-Simulator (webOS Studio) und auf einem echten Gerät mit webOS 4–26.
+
+### Windows-App: Plan
+
+- **Empfohlener Weg:** .NET 10 + WinUI 3 (C#, selbstenthaltene EXE/MSIX) mit **libmpv** oder **LibVLCSharp** als Player. Beide spielen MPEG-TS, HLS, Timeshift-/Catch-up-Adressen und lokale Aufnahmen mit Hardware-Decodierung. Xtream-API, XMLTV, DirectEpg, Favoriten, Einstellungen und Backup-Format werden aus dem Java-Code nach C# portiert; Katalog und Guide liegen wieder in SQLite.
+- **Alternativen:** Tauri 2 (Rust + Web-Oberfläche, klein, Oberfläche teilbar mit der webOS-App) + libmpv als Sidecar; oder Electron + React + mpv/ffmpeg (schnell entwickelt, aber groß und mehr RAM).
+- **Etappen:**
+  1. Datenlogik: Xtream-Client, direkter Zugang, SQLite-Katalog (Live/Filme/Serien, Paging, Länderfilter), XMLTV/Ersatz-EPG, Einstellungen und Backup (JSON), Update-Prüfung über `version.json`.
+  2. Oberfläche: Tabs Live TV, Filme, Serien, Guide, Suche, Konto; Tastatur-/Fernbedienungs-Navigation (Pfeile, Enter, Zurück, Ziffern), Maus/Touch.
+  3. Player: libmpv (Live, Zappen, OSD, Timeshift, Catch-up, Filme/Serien/Weiterschauen, Aufnahmen als `.ts`/`.mp4`), Fehlerdialog/Retry.
+  4. Komfort wie 2.6.0: letzten Sender fortsetzen, Ablauf-Warnung, Update-Suche, Export/Import der Sicherung, Länderfilter, Kindersicherung (PIN).
+  5. Verpackung: selbstenthaltenes Setup (MSIX oder NSIS/Inno Setup), signierte EXE, Update über GitHub-`version.json` + Setup-Download; Tests in einer Windows-10/11-VM (x64, ARM64 optional).
+- **Aufwand:** Datenlogik und Oberfläche sind der Hauptteil; mit libmpv/LibVLCSharp ist der Player der kleinste Teil. Grobe Schätzung: 4–8 Wochen Nebenarbeit bis zur ersten stabilen Version. Lizenzen beachten: libmpv = GPL (Quellen/Nots mitliefern), LibVLCSharp = LGPL.
+- **Gemeinsam nutzbar:** Backup-Datei (`novatv-backup.json`), Update-Format (`version.json`) und Xtream-Zugang bleiben identisch; Android, Windows und webOS können dieselben Zugangsdaten und Sicherungen verwenden.
+
+## Geprüft / nicht geprüft (Version 2.6.0)
+
+- **Gebaut (2.6.0)**: APK erfolgreich kompiliert, verlinkt, mit v1/v2/v3 und demselben Zertifikat wie 2.1.0/2.2.0/2.2.1/2.2.2/2.3.0
+  signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 17,
+  versionName 2.6.0, `sdkVersion 21`, `targetSdkVersion 34`, Label NovaTV. `dist/NovaTV-2.6.0.apk` (1.880.042 Bytes, sha256
+  `4980d831d848aae1d9f1d7c89bcafb0e88a1869ae3cc7c6cd9d69e7b778ba4fe`) ist identisch mit `dist/NovaTV-2.6.0-armv7.apk`,
+  `server/download/novatv.apk` und `server/download/version.json` (code 17, name 2.6.0, apk `novatv.apk`).
+- **Änderungen 2.6.0:**
+  - Update-Adresse: `Config.UPDATE_URL` = `https://github.com/TheDeath82/NovaTV/releases/latest/download/version.json`; `Prefs`
+    unterscheidet „nie gesetzt“ (`hasUpdateUrlSetting`) von „leer“ (Prüfung aus, `clearUpdateUrl`); Dialog „Update-Adresse ändern“
+    mit neuer Taste **Standard**; automatische Prüfung beim Start (war schon vorhanden, nutzt jetzt die Standard-Adresse);
+    ohne Schema wird `https://` ergänzt.
+  - Letzten Sender fortsetzen: Option `resume_last` (Standard Aus), letzter Live-Sender in `Prefs` (`last_ch`: id/name/logo/cat);
+    gespeichert in `PlayerActivity.playCurrent()`, gelöscht bei neuem Login/Zugang; Autostart nur bei echtem Kaltstart, nur wenn
+    der Sender existiert, nicht ausgeblendet ist und der Länderfilter passt; sonst startet die App normal.
+  - Ablauf-Warnung: Ablaufdatum aus `Prefs.getExpires()` (`dd.MM.yyyy` und `yyyy-MM-dd`) wird gelesen; ab ≤ 7 Tagen bzw.
+    abgelaufen zeigt Konto „Gültig bis“ orange/rot mit „läuft in X Tagen ab“ / „heute“ / „morgen“ / „abgelaufen“; beim Start
+    einmal pro Tag ein Dialog (`expiry_warn_day`), danach die Update-Prüfung; Ablauf- und Update-Dialog überlagern sich nicht.
+  - Code-Review (frischer Blick + unabhängiger Auditor): Erinnerungen senden `EXTRA_LOCKED=true`, der Player verweigert
+    ausgeblendete Kategorien beim Öffnen eines Erinnerungs-Senders (H1); Resume nur im Vordergrund und einmal pro Kaltstart (H2);
+    Hinweis auf „Wecker und Erinnerungen“ beim Planen von Aufnahmen auf Android 12+ samt `needsExactAlarmPermission` /
+    `openExactAlarmSettings` und `rescheduleAll` in `onResume` (H3); XMLTV-Teil-Cache wird nur durch vollständige Daten ersetzt (M2);
+    Update-Empfänger am App-Context überlebt Drehen (M3); Benachrichtigungs-Berechtigung vor Sofortaufnahme (M5); ImageLoader
+    speichert Fehler nur 5 Minuten (L2); „Standard“-Taste im Update-Adress-Dialog (L1).
+  - Version auf 2.6.0 / versionCode 17 erhöht; Server-PHP unverändert.
+- **Android-TV-Test 2.6.0** (AOSP-TV-Emulator **Android 11 / API 30, 64-Bit x86**, 1920×1080, 2 GB RAM, Mock-Xtream-Anbieter
+  mit 240 Live-Sendern in 8 Rubriken, 36 Filmen, 8 Serien, XMLTV und Ersatz-EPG):
+  - Update: Standard-Adresse gegen das echte GitHub-Release (dort v2.5.0, `version.json` code 16) → Toasts „Du hast die neueste
+    Version (2.6.0).“; lokale Testadresse `…/upd/version.json` mit code 99/2.7.0-test → Start-Dialog „Update verfügbar“
+    („Version 2.7.0-test ist verfügbar (du hast 2.6.0)“); „Später“ merkt die Version, Neustart zeigt keinen Dialog, aber der
+    Mock-Log enthält den Abruf; „Nach Update suchen“ zeigt den Dialog erneut; Feld leeren + Speichern → „Nach Update suchen“
+    öffnet direkt den Update-Adresse-Dialog (Prüfung aus); **Standard** stellt die GitHub-Adresse wieder her
+    („Standard-Adresse wiederhergestellt.“) und die Prüfung läuft wieder.
+  - Ablauf: `exp_days=5` → Start-Dialog „Zugang läuft bald ab“ („… läuft am 26.12.2026 ab (in 5 Tagen)…“), Konto
+    „26.12.2026 · läuft in 5 Tagen ab“ (orange); zweiter Kaltstart am selben Tag ohne Dialog; `exp_days=-1` → Konto
+    „20.12.2026 · abgelaufen“ (rot), kein zweiter Dialog; zurück auf 30 Tage → normale Anzeige.
+  - Letzten Sender: Option in Konto eingeschaltet; Kaltstart öffnete direkt den Player mit dem zuletzt gesehenen Sender
+    („Sport 06“, Sender 6 / 30, OSD mit Jetzt/Danach); Ziffern **5**, dann **0** sprangen zurück zu Sender 6; Option aus →
+    Kaltstart bleibt auf der Live-Liste.
+  - Suche: Lupe per D-Pad links von „Live TV“, „Testfilm“ + Enter → Tastatur zu, Fokus auf dem Treffer-Grid, Treffer
+    `DE|Testfilm 01`, `ES|Testfilm Zwei`, … mit Bewertungen; Länder-Dialog in der Suche listete `DE · 57`, `ES · 58`,
+    `FR · 28`, `IT · 29`, `POR · 28`, `UK · 28`, `US · 28` Einträge, Auswahl per OK toggelte (ES markiert), danach mit
+    Abbrechen geschlossen.
+  - Guide: Tageswechsel Heute 21.12. ↔ Gestern 20.12.; Sendungsdialog „Sportschau“ mit ANSEHEN/AUFNEHMEN/SCHLIESSEN, bei
+    künftiger Sendung „Late Night Show“ mit ERINNERN/AUFNEHMEN/SCHLIESSEN (Erinnerung gesetzt).
+  - Filme/Serien: Filme-Raster, Film per OK → direkte Wiedergabe im Player (OSD „Film“, Spulen ±10 s); Serien-Raster,
+    Serien-Dialog mit „Staffel 1 · Folge 1 …“ und SCHLIESSEN.
+  - Aufnahme/Timeshift: Aufnahme im Player per Medientaste gestartet/gestoppt (2 Dateien à 2,1 MB), Liste Live TV →
+    Aufnahmen zeigte beide; Wiedergabe einer Aufnahme öffnete den Player mit Titel und OSD „Aufnahme“. Play/Pause auf
+    Sendung 5 (Archiv) startete Live-Pause (OSD „Live-Pause · Sender 5 / 30“, Mock-Log `/timeshift/…/1105.ts`).
+  - Kein `FATAL EXCEPTION`, `ANR` oder `OutOfMemoryError` im `logcat`/Crash-Puffer.
+- **Handy-Test 2.6.0** (Pixel-5-Emulator **Android 11 / API 30**, 1080×2340):
+  - Anmeldung per Touch (`10.0.2.2:18080`, `demo`/`demo`) → Live-Liste; Sender antippen → Player mit OSD „Sender 1 / 30“;
+    Drehen ins Querformat → Vollbild; Zurück → Live-Liste.
+  - Suche per Lupe/Touch: „Testfilm“ + Enter → Tastatur zu, Treffer-Grid (Fokusring auf `DE|Testfilm 01`); Film antippen →
+    Player; Zurück; „Abbrechen“ schließt die Suche.
+  - Konto: „Gültig bis 20.01.2027“; mit `exp_days=-1` und frischer Installation zeigte der Start den Dialog „Zugang abgelaufen“
+    („… ist am 20.12.2026 abgelaufen …“), Konto danach „20.12.2026 · abgelaufen“; zurück auf 30 Tage → kein Dialog mehr.
+  - 800.000 Sender (Mock 8 Rubriken × 100.000, ca. 186 MB JSON): nach ca. 33 s war „Alle Sender“ mit `ES|Sender 1-000001` …
+    sichtbar, App-Speicher (PSS) ca. 114 MB, Scrollen blätterte bis `…1-000033` ff.; Suche „000042“ fand `FR|Sender 1-000042`
+    bis `FR|Sender 6-000042` aus mehreren Rubriken; Hauptbildschirm auch im Querformat; kein Crash/ANR.
+  - Bildschirmfotos: `screenshots/2.6.0/` (TV 01–08, Handy 09–15; 13 zeigt den Ablauf-Dialog im Querformat).
+- **Nicht geprüft (2.6.0):** echte Geräte und echter IPTV-Anbieter (getestet mit lokalem Mock-Anbieter); Android 12+/13+
+  (Dialoge für Benachrichtigungs-Berechtigung und „Wecker und Erinnerungen“, exakte Alarme) – im API-30-Emulator nicht
+  auslösbar, nur per Code geprüft; die Erinnerungs-Sperre (H1) wurde nicht per UI ausgelöst (keine passende Senderzeit), nur per
+  Code geprüft; Länderfilter-Dialog im Konto und dessen Zusammenspiel mit Suche/Zappen in 2.6.0 nicht erneut komplett
+  durchgespielt (in 2.5.0 getestet; Resume bei aktivem Länderfilter/ausgeblendeter Kategorie nur per Code). Servermodus/PHP ist
+  unverändert; `tools/test_server.py` wurde nicht erneut ausgeführt. Windows-App und webOS-App sind nur geplant, nichts umgesetzt.
+  Bekannte Grenzen: Guide-Suche durchsucht nur die ersten 200 Sender (M4), viele Texte sind im Code statt in `strings.xml`
+  fest verdrahtet, das Update lädt die APK immer vollständig (kein Delta).
+
+**Bisherige Fassung 2.5.0 (durch 2.6.0 ersetzt):**
 
 - **Gebaut (2.5.0)**: APK erfolgreich kompiliert, verlinkt, mit v1/v2/v3 und demselben Zertifikat wie 2.1.0/2.2.0/2.2.1/2.2.2/2.3.0
   signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 16,

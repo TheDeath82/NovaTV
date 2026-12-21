@@ -45,6 +45,8 @@ public class ReminderReceiver extends BroadcastReceiver {
         open.putExtra(PlayerActivity.EXTRA_TITLE, cname);
         open.putExtra(PlayerActivity.EXTRA_EXT, "ts");
         open.putExtra(PlayerActivity.EXTRA_CAT, PlayerActivity.CAT_ALL);
+        // A reminder opens outside MainActivity, so the parental lock must stay active while zapping.
+        open.putExtra(PlayerActivity.EXTRA_LOCKED, true);
         open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         int req = 7000 + ((cid + s).hashCode() & 0xFFFF);
         PendingIntent pi = PendingIntent.getActivity(context, req, open,

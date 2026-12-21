@@ -57,6 +57,7 @@ public class Prefs {
                 .putString("hidden", "[]")
                 .putString("devname", "")
                 .putString("expires", "")
+                .remove("last_ch")
                 .apply();
     }
 
@@ -67,6 +68,7 @@ public class Prefs {
                 .putString("status", "")
                 .putString("devname", "")
                 .putString("expires", "")
+                .remove("last_ch")
                 .apply();
     }
 
@@ -107,6 +109,7 @@ public class Prefs {
                 .putString("xt_host", "")
                 .putString("xt_user", "")
                 .putString("xt_pass", "")
+                .remove("last_ch")
                 .apply();
     }
 
@@ -531,5 +534,51 @@ public class Prefs {
 
     /** Update address for the direct mode (version.json or base folder). */
     public String getUpdateUrl() { return sp.getString("update_url", ""); }
+
+    /** True once the user saved or cleared the update address; missing = use Config.UPDATE_URL. */
+    public boolean hasUpdateUrlSetting() { return sp.contains("update_url"); }
+
+    /** Empty string saved explicitly switches the automatic update check off. */
     public void setUpdateUrl(String v) { sp.edit().putString("update_url", v == null ? "" : v).apply(); }
+
+    /** Restores the built-in default update address (Config.UPDATE_URL). */
+    public void clearUpdateUrl() { sp.edit().remove("update_url").apply(); }
+
+    /** When true, the app opens the last watched live channel when it starts. */
+    public boolean isResumeLastChannel() { return sp.getBoolean("resume_last", false); }
+    public void setResumeLastChannel(boolean v) { sp.edit().putBoolean("resume_last", v).apply(); }
+
+    /** Last watched live channel (id, name, logo, cat) or null. */
+    public JSONObject getLastChannel() {
+        String raw = sp.getString("last_ch", "");
+        if (raw.isEmpty()) return null;
+        try {
+            JSONObject o = new JSONObject(raw);
+            return o.optString("id", "").isEmpty() ? null : o;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public void setLastChannel(String id, String name, String logo, String cat) {
+        if (id == null || id.isEmpty()) return;
+        String n = name == null ? "" : name;
+        String l = logo == null ? "" : logo;
+        String c = cat == null ? "" : cat;
+        JSONObject old = getLastChannel();
+        if (old != null && id.equals(old.optString("id", "")) && n.equals(old.optString("name", ""))
+                && l.equals(old.optString("logo", "")) && c.equals(old.optString("cat", ""))) return;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("id", id);
+            o.put("name", n);
+            o.put("logo", l);
+            o.put("cat", c);
+            sp.edit().putString("last_ch", o.toString()).apply();
+        } catch (Exception ignored) { }
+    }
+
+    /** Day (yyyyMMdd) on which the expiry warning was last shown. */
+    public String getExpiryWarnDay() { return sp.getString("expiry_warn_day", ""); }
+    public void setExpiryWarnDay(String day) { sp.edit().putString("expiry_warn_day", day == null ? "" : day).apply(); }
 }

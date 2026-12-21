@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
+import android.provider.Settings;
 
 import org.json.JSONObject;
 
@@ -62,6 +63,27 @@ public final class ScheduledRecordings {
                 am.set(AlarmManager.RTC_WAKEUP, trigger, pi);
             } catch (Throwable ignored) { }
         }
+    }
+
+    /** Android 12+: true while the user has not yet allowed exact alarms for NovaTV. */
+    public static boolean needsExactAlarmPermission(Context ctx) {
+        if (Build.VERSION.SDK_INT < 31) return false;
+        try {
+            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            return am != null && !am.canScheduleExactAlarms();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Opens the system page where exact alarms ("Wecker und Erinnerungen") can be allowed. */
+    public static void openExactAlarmSettings(Context ctx) {
+        if (Build.VERSION.SDK_INT < 31) return;
+        try {
+            Intent i = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + ctx.getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+        } catch (Throwable ignored) { }
     }
 
     public static void cancel(Context ctx, String channelId, long s) {

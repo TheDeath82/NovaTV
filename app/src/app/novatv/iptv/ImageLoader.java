@@ -29,6 +29,9 @@ public final class ImageLoader {
     };
     private static final ExecutorService POOL = Executors.newFixedThreadPool(2);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    /** URLs that failed recently (ms timestamp); avoids endless retries of dead logo hosts while scrolling. */
+    private static final java.util.concurrent.ConcurrentHashMap<String, Long> FAILED = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long FAIL_TTL_MS = 5 * 60 * 1000L;
     private static File dir;
 
     private ImageLoader() { }
@@ -54,10 +57,16 @@ public final class ImageLoader {
         }
         iv.setImageResource(R.drawable.ic_tv);
         iv.setAlpha(0.28f);
+        Long failedAt = FAILED.get(u);
+        if (failedAt != null) {
+            if (System.currentTimeMillis() - failedAt < FAIL_TTL_MS) return;
+            FAILED.remove(u);
+        }
         final Context app = iv.getContext().getApplicationContext();
         POOL.execute(() -> {
             final Bitmap bm = fetch(u, app);
             if (bm != null) {
+                FAILED.remove(u);
                 MEM.put(u, bm);
                 MAIN.post(() -> {
                     if (u.equals(iv.getTag())) {
@@ -65,6 +74,9 @@ public final class ImageLoader {
                         iv.setAlpha(1f);
                     }
                 });
+            } else {
+                if (FAILED.size() > 2000) FAILED.clear();
+                FAILED.put(u, System.currentTimeMillis());
             }
         });
     }
