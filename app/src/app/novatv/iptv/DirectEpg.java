@@ -61,6 +61,56 @@ final class DirectEpg {
     private static final int MAX_CAT_CHARS = 80;
     private static final int META_FORMAT = 2;
     private static final Object XML_LOCK = new Object();
+
+    /** Progress of the background XMLTV refresh (shown in the main progress bar). */
+    static final int PROGRESS_IDLE = 0;
+    static final int PROGRESS_PREPARE = 1;
+    static final int PROGRESS_LOAD = 2;
+
+    static final class Progress {
+        final boolean active;
+        final int phase;
+        final long bytes;
+        final long total;
+        final long items;
+
+        Progress(boolean active, int phase, long bytes, long total, long items) {
+            this.active = active;
+            this.phase = phase;
+            this.bytes = bytes;
+            this.total = total;
+            this.items = items;
+        }
+    }
+
+    private static volatile Progress progress = new Progress(false, PROGRESS_IDLE, 0, -1, 0);
+    private static volatile boolean refreshing = false;
+    private static volatile long completedGen = 0;
+    private static volatile boolean lastOk = false;
+    private static final Object BG_LOCK = new Object();
+    private static boolean bgScheduled = false;
+    private static boolean bgForce = false;
+    private static final ExecutorService BG_POOL = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "novatv-epg");
+        t.setDaemon(true);
+        return t;
+    });
+
+    static Progress progress() { return progress; }
+
+    /** True while the background XMLTV refresh is running. */
+    static boolean isRefreshing() { return refreshing; }
+
+    /** Increments after each finished background refresh; lets the UI react without busy waiting. */
+    static long completedGen() { return completedGen; }
+
+    /** Result of the last finished background refresh. */
+    static boolean lastOk() { return lastOk; }
+
+    /** True when a complete XMLTV cache exists (fresh or stale). */
+    static boolean hasData(Context ctx) {
+        return hasXmltv(epgDir(ctx));
+    }
     private static final Pattern XMLTV_TIME = Pattern.compile(
             "^(\\d{4})(\\d{2})(\\d{2})(\\d{2})(\\d{2})(\\d{2})?(?:\\s*([+-])(\\d{2})(\\d{2}))?$");
     private DirectEpg() { }
@@ -113,7 +163,14 @@ final class DirectEpg {
         // Only resolve the visible/requested stream ids instead of loading all 800,000 mappings.
         Map<String, String> epgIds = Catalog.epgIdsForStreams(ctx, ids);
 
-        boolean xmlOk = ensureXmltv(ctx, dir);
+        // Never download or parse XMLTV in a request thread: serve the existing cache and refresh
+        // in the background. While the very first XMLTV load runs, skip the per-channel fallback
+        // calls so lists and the guide open at once instead of waiting minutes for EPG data.
+        boolean fresh = isFresh(ctx);
+        boolean xmlOk = fresh || hasXmltv(dir);
+        boolean refreshBusy = false;
+        if (!fresh) refreshBusy = refreshInBackground(ctx, false);
+        boolean skipSimple = skipSimpleWhenXml || (refreshBusy && !xmlOk);
         Map<String, List<Item>> resolved = new HashMap<>();
         List<String> needSimple = new ArrayList<>();
         for (String id : ids) {
@@ -125,7 +182,7 @@ final class DirectEpg {
                 }
             }
             if (xmlItems != null) resolved.put(id, xmlItems);
-            else if (!(skipSimpleWhenXml && xmlOk)) needSimple.add(id);
+            else if (!(skipSimple && xmlOk) && !(refreshBusy && !xmlOk)) needSimple.add(id);
         }
 
         if (!needSimple.isEmpty()) {
@@ -193,51 +250,86 @@ final class DirectEpg {
                 && meta.optLong("fetched_at", 0) > 0 && "xmltv".equals(meta.optString("source", ""));
     }
 
+    private static boolean retryPending(Context ctx) {
+        JSONObject fail = readJson(new File(epgDir(ctx), "fail.json"));
+        return fail != null && fail.optLong("retry_at", 0) > System.currentTimeMillis() / 1000L;
+    }
+
     /**
-     * Refreshes the XMLTV cache when it is stale (force=true always).
-     * Returns null when nothing had to be done, otherwise true/false for success.
-     * The old cache stays in place when the download or parsing fails.
+     * Starts the XMLTV refresh in the background (single worker, never blocks lists or search).
+     * Returns true when a refresh is now running or was scheduled. Fresh data and the retry
+     * backoff after a failure return false. force=true ignores both and queues another run.
      */
-    static Boolean refreshIfNeeded(Context ctx, boolean force) {
-        File dir = epgDir(ctx);
-        if (!dir.exists()) dir.mkdirs();
-        long nowMs = System.currentTimeMillis();
-        if (!force) {
-            if (isFresh(ctx)) return null;
-            JSONObject fail = readJson(new File(dir, "fail.json"));
-            if (fail != null && fail.optLong("retry_at", 0) > nowMs / 1000L) return null;
-        }
-        synchronized (XML_LOCK) {
-            if (!force && isFresh(ctx)) return null;
-            if (refreshXmltv(ctx, dir)) {
-                new File(dir, "fail.json").delete();
-                Api.clearEpgCache(ctx);
-                return Boolean.TRUE;
+    static boolean refreshInBackground(Context ctx, boolean force) {
+        if (ctx == null) return false;
+        final Context app = ctx.getApplicationContext();
+        if (!new Prefs(app).isDirect()) return false;
+        synchronized (BG_LOCK) {
+            if (bgScheduled) {
+                if (force) bgForce = true;
+                return true;
             }
+            if (!force && (isFresh(app) || retryPending(app))) return false;
+            bgScheduled = true;
+            bgForce = force;
+            refreshing = true;
+            progress = new Progress(true, PROGRESS_PREPARE, 0, -1, 0);
             try {
-                writeJson(new File(dir, "fail.json"), new JSONObject().put("retry_at", nowMs / 1000L + FAIL_BACKOFF_MS / 1000L));
-            } catch (Exception ignored) { }
-            return Boolean.FALSE;
+                BG_POOL.execute(() -> bgWorker(app));
+            } catch (Throwable t) {
+                bgScheduled = false;
+                bgForce = false;
+                refreshing = false;
+                return false;
+            }
+            return true;
         }
     }
 
-    /** One XMLTV download at a time: guide and overview start in parallel on the first visit. */
-    private static boolean ensureXmltv(Context ctx, File dir) {
-        synchronized (XML_LOCK) {
-            if (isFresh(ctx)) return true;
-            boolean hasXml = hasXmltv(dir);
-            long nowSec = System.currentTimeMillis() / 1000L;
-            JSONObject fail = readJson(new File(dir, "fail.json"));
-            if (fail != null && fail.optLong("retry_at", 0) > nowSec) return hasXml;
-            if (refreshXmltv(ctx, dir)) {
-                new File(dir, "fail.json").delete();
-                Api.clearEpgCache(ctx);
-                return true;
+    private static void bgWorker(Context app) {
+        boolean result = true;
+        for (;;) {
+            boolean force;
+            synchronized (BG_LOCK) {
+                force = bgForce;
+                bgForce = false;
             }
-            try {
-                writeJson(new File(dir, "fail.json"), new JSONObject().put("retry_at", nowSec + FAIL_BACKOFF_MS / 1000L));
-            } catch (Exception ignored) { }
-            return hasXml;
+            boolean ok = false;
+            boolean didWork = false;
+            File dir = epgDir(app);
+            if (!dir.exists()) dir.mkdirs();
+            synchronized (XML_LOCK) {
+                boolean skip = false;
+                if (!force) {
+                    if (isFresh(app)) skip = true;
+                    else if (retryPending(app)) skip = true;
+                }
+                if (!skip) {
+                    didWork = true;
+                    progress = new Progress(true, PROGRESS_PREPARE, 0, -1, 0);
+                    ok = refreshXmltv(app, dir);
+                    if (ok) {
+                        try { new File(dir, "fail.json").delete(); } catch (Throwable ignored) { }
+                    } else {
+                        try {
+                            writeJson(new File(dir, "fail.json"), new JSONObject().put("retry_at",
+                                    System.currentTimeMillis() / 1000L + FAIL_BACKOFF_MS / 1000L));
+                        } catch (Exception ignored) { }
+                    }
+                    // Request caches may contain the empty result returned while XMLTV was loading.
+                    Api.clearEpgCache(app);
+                }
+            }
+            if (didWork) result = ok;
+            synchronized (BG_LOCK) {
+                if (bgForce) continue; // a forced refresh arrived while this run was active
+                bgScheduled = false;
+                refreshing = false;
+                lastOk = result;
+                completedGen++;
+                progress = new Progress(false, PROGRESS_IDLE, 0, -1, 0);
+                return;
+            }
         }
     }
 
@@ -382,6 +474,8 @@ final class DirectEpg {
             this.max = max;
         }
 
+        long count() { return count; }
+
         @Override
         public int read() throws IOException {
             int b = in.read();
@@ -431,19 +525,24 @@ final class DirectEpg {
             c.setRequestProperty("User-Agent", Config.APP_NAME + "/" + Config.VERSION_NAME);
             int code = c.getResponseCode();
             if (code < 200 || code >= 300) return false;
+            long total = -1;
             String len = parseContentLength(c.getHeaderField("Content-Length"));
             if (len != null && !len.isEmpty()) {
                 try {
-                    if (Long.parseLong(len) > Catalog.MAX_DOWNLOAD_BYTES) return false;
+                    long l = Long.parseLong(len.trim());
+                    if (l > Catalog.MAX_DOWNLOAD_BYTES) return false;
+                    if (l > 0) total = l;
                 } catch (Exception ignored) { }
             }
-            in = c.getInputStream();
+            InputStream raw = c.getInputStream();
             String enc = c.getContentEncoding();
-            if (enc != null && enc.toLowerCase(Locale.US).contains("gzip")) in = new GZIPInputStream(in);
-            CountingInputStream counting = new CountingInputStream(in, Catalog.MAX_DOWNLOAD_BYTES);
+            // Count the bytes received from the network (before gzip), so the progress bar matches Content-Length.
+            CountingInputStream counting = new CountingInputStream(raw, Catalog.MAX_DOWNLOAD_BYTES);
+            in = enc != null && enc.toLowerCase(Locale.US).contains("gzip") ? new GZIPInputStream(counting) : counting;
+            progress = new Progress(true, PROGRESS_LOAD, 0, total, 0);
             long nowSec = System.currentTimeMillis() / 1000L;
             matcher = new Catalog.EpgMatcher(ctx);
-            boolean ok = parseXmltvToFiles(counting, dir, matcher, nowSec - MIN_START_SKEW_S, nowSec + MAX_START_AHEAD_S);
+            boolean ok = parseXmltvToFiles(counting, dir, matcher, nowSec - MIN_START_SKEW_S, nowSec + MAX_START_AHEAD_S, total);
             try { counting.close(); } catch (Throwable ignored) { }
             in = null;
             if (!ok) return false;
@@ -478,7 +577,8 @@ final class DirectEpg {
      * small even for very large XMLTV lists. Files are swapped in only when
      * at least one programme was parsed.
      */
-    private static boolean parseXmltvToFiles(InputStream in, File dir, Catalog.EpgMatcher wanted, long minStart, long maxStart) {
+    private static boolean parseXmltvToFiles(CountingInputStream net, File dir, Catalog.EpgMatcher wanted,
+                                             long minStart, long maxStart, long totalBytes) {
         if (wanted == null) return false;
         File[] before = dir.listFiles();
         if (before != null) {
@@ -491,10 +591,16 @@ final class DirectEpg {
         ChannelWriter writer = new ChannelWriter(dir);
         boolean complete = false;
         boolean sawTvEnd = false;
+        int items = 0;
+        int seenProgrammes = 0;
+        long lastReportMs = 0;
+        long lastReportBytes = 0;
+        String lastChan = "";
+        String lastHash = "";
         try {
             XmlPullParser p = Xml.newPullParser();
             p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false);
-            p.setInput(in, null);
+            p.setInput(net, null);
             int event = p.getEventType();
             while (event != XmlPullParser.END_DOCUMENT) {
                 if (event == XmlPullParser.START_TAG && "programme".equals(p.getName())) {
@@ -541,12 +647,25 @@ final class DirectEpg {
                                 if (n < MAX_PER_CHANNEL) {
                                     if (title.isEmpty()) title = "Ohne Titel";
                                     Item it = new Item(s, e, clean(title), clean(desc), clean(cat));
-                                    String hash = md5(chan);
+                                    String hash = chan.equals(lastChan) ? lastHash : md5(chan);
+                                    lastChan = chan;
+                                    lastHash = hash;
                                     writer.write(hash, it);
                                     written.add(hash);
                                     counts.put(chan, n + 1);
+                                    items++;
                                 }
                             }
+                        }
+                    }
+                    seenProgrammes++;
+                    if ((seenProgrammes & 15) == 0) {
+                        long now = System.currentTimeMillis();
+                        long bytes = net.count();
+                        if (now - lastReportMs >= 200 || bytes - lastReportBytes >= 131072) {
+                            progress = new Progress(true, PROGRESS_LOAD, bytes, totalBytes > 0 ? totalBytes : -1, items);
+                            lastReportMs = now;
+                            lastReportBytes = bytes;
                         }
                     }
                 } else if (event == XmlPullParser.END_TAG && "tv".equals(p.getName())) {

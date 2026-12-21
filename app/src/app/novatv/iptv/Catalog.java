@@ -54,7 +54,6 @@ final class Catalog {
     static final int PHASE_PREPARE = 1;
     static final int PHASE_DOWNLOAD = 2;
     static final int PHASE_PARSE = 3;
-    static final int PHASE_EPG = 4;
 
     private static final String[] CAT_ACTIONS = {"get_live_categories", "get_vod_categories", "get_series_categories"};
     private static final String[] LIST_ACTIONS = {"get_live_streams", "get_vod_streams", "get_series"};
@@ -93,8 +92,12 @@ final class Catalog {
     }
 
     private static volatile Progress progress = new Progress(false, 0, PHASE_IDLE, 0, -1, 0);
+    private static volatile boolean refreshing = false;
 
     static Progress progress() { return progress; }
+
+    /** True while a list refresh or single-list download is running. */
+    static boolean isRefreshing() { return refreshing; }
 
     private static void setProgress(boolean active, int type, int phase, long bytes, long total, long items) {
         progress = new Progress(active, type, phase, bytes, total, items);
@@ -104,10 +107,14 @@ final class Catalog {
 
     static final class RefreshResult {
         boolean listsChanged;
-        boolean epgChanged;
         String error = "";
         Api.ApiException sessionError;
         int[] counts = new int[3];
+    }
+
+    /** Called from the refresh worker after one list (Live, Filme, Serien) was stored. */
+    interface RefreshListener {
+        void onTypeFinished(int type);
     }
 
     private static File dbFile(Context ctx) {
@@ -204,24 +211,32 @@ final class Catalog {
 
     /** Downloads one type only when it has never been stored on this device. */
     static void ensureType(Context ctx, Api api, int type) throws IOException, JSONException {
+        // Fast path without the refresh lock: searches and the guide must never wait for a
+        // running list/EPG refresh when the local data is already there.
+        if (hasTypeInternal(ctx, type)) return;
         synchronized (REFRESH_LOCK) {
             if (hasTypeInternal(ctx, type)) return;
+            refreshing = true;
             setProgress(true, type, PHASE_PREPARE, 0, -1, 0);
             try {
                 refreshTypeInternal(ctx, api, type);
             } finally {
+                refreshing = false;
                 setProgress(false, 0, PHASE_IDLE, 0, -1, 0);
             }
         }
     }
 
     /**
-     * Refreshes Live, Filme and Serien separately and then the TV guide.
-     * With force=false only stale or missing parts are refreshed.
+     * Refreshes Live, Filme and Serien separately. With force=false only stale or missing parts
+     * are refreshed. The TV guide is NOT part of this job: in direct mode its XMLTV download
+     * runs separately in the background (DirectEpg) so lists, search and the guide stay usable.
+     * The listener is called from the worker thread after each stored list.
      */
-    static RefreshResult refreshAll(Context ctx, Api api, boolean force) {
+    static RefreshResult refreshAll(Context ctx, Api api, boolean force, RefreshListener listener) {
         RefreshResult res = new RefreshResult();
         synchronized (REFRESH_LOCK) {
+            refreshing = true;
             setProgress(true, 0, PHASE_PREPARE, 0, -1, 0);
             try {
                 boolean allOk = true;
@@ -235,6 +250,9 @@ final class Catalog {
                     try {
                         res.counts[t] = refreshTypeInternal(ctx, api, t);
                         res.listsChanged = true;
+                        if (listener != null) {
+                            try { listener.onTypeFinished(t); } catch (Throwable ignored) { }
+                        }
                     } catch (Api.ApiException ae) {
                         if (Api.isSessionError(ae.code)) {
                             res.sessionError = ae;
@@ -261,30 +279,20 @@ final class Catalog {
                         if (db != null) db.close();
                     }
                 }
-                // TV guide: direct mode refreshes its local XMLTV cache, server mode clears local EPG windows.
-                setProgress(true, TYPE_LIVE, PHASE_EPG, 0, -1, 0);
-                try {
-                    if (new Prefs(ctx).isDirect()) {
-                        Boolean ok = DirectEpg.refreshIfNeeded(ctx, force);
-                        if (ok == null) {
-                            // still fresh; nothing to do
-                        } else if (ok) {
-                            res.epgChanged = true;
-                        } else {
-                            res.error = addError(res.error, "TV-Guide: Aktualisierung fehlgeschlagen.");
-                        }
-                    } else if (force || res.listsChanged) {
-                        Api.clearEpgCache(ctx);
-                        res.epgChanged = true;
-                    }
-                } catch (Throwable t) {
-                    res.error = addError(res.error, "TV-Guide: " + safeMessage(t));
+                // Server mode: the maintenance server builds EPG windows on demand; drop old ones.
+                if (!new Prefs(ctx).isDirect() && (force || res.listsChanged)) {
+                    Api.clearEpgCache(ctx);
                 }
                 return res;
             } finally {
+                refreshing = false;
                 setProgress(false, 0, PHASE_IDLE, 0, -1, 0);
             }
         }
+    }
+
+    static RefreshResult refreshAll(Context ctx, Api api, boolean force) {
+        return refreshAll(ctx, api, force, null);
     }
 
     private static String addError(String old, String msg) {
@@ -815,8 +823,7 @@ final class Catalog {
         for (int t = 0; t < 3; t++) {
             if (!isTypeFreshInternal(ctx, t)) return true;
         }
-        // Direct mode stores the TV guide locally too: it reloads after 12 hours even when the lists are fresh.
-        return new Prefs(ctx).isDirect() && DirectEpg.millisUntilRefresh(ctx) <= 0;
+        return false;
     }
 
     static long lastUpdated(Context ctx) {
@@ -852,9 +859,6 @@ final class Catalog {
             return 0;
         } finally {
             if (db != null) db.close();
-        }
-        if (new Prefs(ctx).isDirect()) {
-            listMs = Math.min(listMs, DirectEpg.millisUntilRefresh(ctx));
         }
         return listMs;
     }

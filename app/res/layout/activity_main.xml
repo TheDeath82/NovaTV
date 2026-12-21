@@ -83,6 +83,39 @@
         android:layout_height="1dp"
         android:background="#142033" />
 
+    <!-- Slim progress strip: list download/import and background TV guide refresh -->
+    <LinearLayout
+        android:id="@+id/progressStrip"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/bg3"
+        android:orientation="vertical"
+        android:paddingStart="18dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="18dp"
+        android:paddingBottom="7dp"
+        android:visibility="gone">
+
+        <ProgressBar
+            android:id="@+id/stripProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="8dp"
+            android:max="1000"
+            android:progressBackgroundTint="#1E2C45"
+            android:progressTint="@color/accent" />
+
+        <TextView
+            android:id="@+id/tvStripProgress"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:ellipsize="end"
+            android:singleLine="true"
+            android:textColor="@color/accent_light"
+            android:textSize="13sp" />
+    </LinearLayout>
+
     <LinearLayout
         android:id="@+id/searchRow"
         android:layout_width="match_parent"

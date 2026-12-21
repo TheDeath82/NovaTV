@@ -1,10 +1,12 @@
-# NovaTV 2.6.1 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
+# NovaTV 2.6.2 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
 
 Repository: <https://github.com/TheDeath82/NovaTV>
 
 NovaTV ist eine eigenständige Android-IPTV-App (APK, kein PWA) auf Basis der Xtream-Codes-API.
 Sie übernimmt den direkten Zugang mit einmaliger Eingabe der Zugangsdaten von **TiviMate** und die
 Geräte-Bindung per MAC-Adresse von **Smart IPTV** – ohne Code oder Grafiken dieser Apps zu kopieren.
+
+**Neu in 2.6.2:** Der TV-Guide (XMLTV) wird jetzt im Hintergrund geladen und eingelesen. Listen, Suche und Guide warten nicht mehr darauf: Vorhandene oder alte Guide-Daten werden sofort benutzt und danach automatisch aktualisiert; fehlen sie beim ersten Start, zeigen Guide und Guide-Suche einen Wartehinweis und starten von selbst, sobald der Guide fertig ist. Unter der Kopfzeile zeigt ein schmaler Fortschrittsbalken die Listen (Rubrik, Prozent, Datenmenge) und den TV-Guide (KB von MB, Prozent, Sendungen); auch Kategorien, Sender und Suche nutzen den horizontalen Balken statt endloser Kreisel. Die Suche blockiert nicht mehr an der Katalog-Sperre: fehlende Listen werden während des Ladens übersprungen und die Suche startet automatisch neu, sobald die Daten da sind. Schlägt der XMLTV-Download fehl, bleiben Listen und Suche nutzbar; nach einer Pause versucht die App es erneut und nutzt so lange die Ersatz-EPG-Abfragen. Leere EPG-Zwischenstände während des ersten Downloads werden nicht mehr als „Kein Programm“ gespeichert.
 
 **Neu in 2.6.1:** Die **Guide-Suche** durchsucht jetzt alle Live-Sender mit TV-Guide statt nur die ersten 200 (in 100er-Blöcken, mit Konto-Länderfilter, Such-Landfilter und ausgeblendeten Kategorien; höchstens 300 Treffer, dann Hinweis „Es werden die ersten 300 Treffer angezeigt. Bitte die Suche eingrenzen.“). **„Letzten Sender fortsetzen“** merkt sich den Zusammenhang: Wer aus den Favoriten oder einer Kategorie gestartet ist, landet nach dem Kaltstart wieder in Favoriten bzw. derselben Kategorie und zappt nur innerhalb des aktiven Filters; passt der letzte Sender nicht mehr zum Länderfilter, startet die App normal. Im direkten Zugang fragt der TV-Guide bei vorhandenen XMLTV-Daten kein `get_simple_data_table` mehr pro Sender ab. Außerdem ist toter Code entfernt; Guide-Suche, Konto-Länderfilter, Länderbezeichnungen, Ablauf-Erkennung und das Zappen im Player sind übersichtlicher aufgebaut.
 
@@ -47,9 +49,10 @@ Der bisherige Wartungsserver mit Geräte-Freigabe bleibt als zweite Option erhal
 
 | Pfad | Inhalt |
 |---|---|
-| `dist/NovaTV-2.6.1.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
-| `dist/NovaTV-2.6.1-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.6.1.apk` (die App enthält keine nativen Bibliotheken) |
-| `screenshots/2.6.1/` | 5 Bildschirmfotos aus den Android-11-Tests: Guide-Suche mit 2 Treffern (TV/Handy), Favoriten-Player, Resume aus Favoriten nach Kaltstart, Konto-Länderdialog (Handy) |
+| `dist/NovaTV-2.6.2.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
+| `dist/NovaTV-2.6.2-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.6.2.apk` (die App enthält keine nativen Bibliotheken) |
+| `screenshots/2.6.2/` | 6 Bildschirmfotos aus den Android-11-Tests: Live-Liste mit EPG-Fortschritt, Guide wartet auf EPG, Guide-Suche wartet auf EPG und automatische Treffer, Suche wartet auf Listen (TV), Guide-Suche (Handy) |
+| `screenshots/2.6.1/` | 5 Bildschirmfotos aus den Android-11-Tests der Vorversion 2.6.1: Guide-Suche mit 2 Treffern (TV/Handy), Favoriten-Player, Resume aus Favoriten nach Kaltstart, Konto-Länderdialog (Handy) |
 | `screenshots/2.6.0/` | 15 Bildschirmfotos aus den Android-11-Tests der Vorversion 2.6.0 (TV 01–08, Handy 09–15) |
 | `screenshots/2.5.0/` | 8 Bildschirmfotos aus dem Android-11-TV-Test der Vorversion 2.5.0 |
 | `backup/beste-version-2.4.0/` | unveränderte Sicherung der Vorversion 2.4.0 (APK, `version.json`, README, Quellcode-Tar) |
@@ -222,7 +225,7 @@ APK-Download und die neueste Versionsinfo.
 
 ## App installieren und verbinden
 
-1. `dist/NovaTV-2.6.1.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
+1. `dist/NovaTV-2.6.2.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
    („Unbekannte Quellen“ bzw. „Dieser Quelle vertrauen“ erlauben). Voraussetzung: Android 5.0 oder neuer.
 2. App starten. Beim ersten Start erscheint **IPTV-Zugang (Xtream Codes)**: Anbieter-Adresse (z. B. `http://anbieter.de:8080`),
    Benutzername und Passwort eingeben und „Anmelden & speichern“ drücken. Mit der Fernbedienung: Nach der Eingabe mit
@@ -333,12 +336,76 @@ Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`,
   1. Datenlogik: Xtream-Client, direkter Zugang, SQLite-Katalog (Live/Filme/Serien, Paging, Länderfilter), XMLTV/Ersatz-EPG, Einstellungen und Backup (JSON), Update-Prüfung über `version.json`.
   2. Oberfläche: Tabs Live TV, Filme, Serien, Guide, Suche, Konto; Tastatur-/Fernbedienungs-Navigation (Pfeile, Enter, Zurück, Ziffern), Maus/Touch.
   3. Player: libmpv (Live, Zappen, OSD, Timeshift, Catch-up, Filme/Serien/Weiterschauen, Aufnahmen als `.ts`/`.mp4`), Fehlerdialog/Retry.
-  4. Komfort wie 2.6.1: letzten Sender fortsetzen, Ablauf-Warnung, Update-Suche, Export/Import der Sicherung, Länderfilter, Kindersicherung (PIN).
+  4. Komfort wie 2.6.2: letzten Sender fortsetzen, Ablauf-Warnung, Update-Suche, Export/Import der Sicherung, Länderfilter, Kindersicherung (PIN).
   5. Verpackung: selbstenthaltenes Setup (MSIX oder NSIS/Inno Setup), signierte EXE, Update über GitHub-`version.json` + Setup-Download; Tests in einer Windows-10/11-VM (x64, ARM64 optional).
 - **Aufwand:** Datenlogik und Oberfläche sind der Hauptteil; mit libmpv/LibVLCSharp ist der Player der kleinste Teil. Grobe Schätzung: 4–8 Wochen Nebenarbeit bis zur ersten stabilen Version. Lizenzen beachten: libmpv = GPL (Quellen/Nots mitliefern), LibVLCSharp = LGPL.
 - **Gemeinsam nutzbar:** Backup-Datei (`novatv-backup.json`), Update-Format (`version.json`) und Xtream-Zugang bleiben identisch; Android, Windows und webOS können dieselben Zugangsdaten und Sicherungen verwenden.
 
-## Geprüft / nicht geprüft (Version 2.6.1)
+## Geprüft / nicht geprüft (Version 2.6.2)
+
+- **Gebaut (2.6.2)**: APK erfolgreich kompiliert, verlinkt, mit v1/v2/v3 und demselben Zertifikat wie 2.6.1
+  signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 19,
+  versionName 2.6.2, `sdkVersion 21`, `targetSdkVersion 34`, Label NovaTV. `dist/NovaTV-2.6.2.apk` (1.888.234 Bytes, sha256
+  `3f7658da4187d7dafd72f33389df966ae2a8173e7cb22bf2517107728ad22b42`) ist identisch mit `dist/NovaTV-2.6.2-armv7.apk`,
+  `server/download/novatv.apk` und `server/download/version.json` (code 19, name 2.6.2, apk `novatv.apk`).
+- **Änderungen 2.6.2:**
+  - EPG im Hintergrund: `DirectEpg.refreshInBackground(ctx, force)` startet einen eigenen Daemon-Thread (`BG_POOL`) mit
+    `BG_LOCK`/`XML_LOCK`; `refreshXmltv` zählt Netzbytes vor Gzip gegen `Content-Length` und meldet Fortschritt (`Progress`:
+    PREPARE/LOAD/IDLE, Bytes, Sendungen) über `CountingInputStream`; `parseXmltvToFiles` meldet alle 16 Programme, 200 ms oder
+    128 KB und merkt sich das zuletzt benutzte Kanal-Hash. Fehler schreiben `fail.json` mit 5 Minuten Pause; `force` überspringt
+    Pause/frische Daten und reiht einen zweiten Lauf ein; `Api.clearEpgCache` räumt veraltete Request-Caches ab.
+  - `DirectEpg.window` blockiert nicht mehr: vorhandene XMLTV-Dateien werden sofort gelesen, ein Refresh läuft im Hintergrund;
+    beim ersten Download werden keine `get_simple_data_table`-Massenabfragen für fehlende Sender gemacht, nach Fehler und Pause
+    greift der Ersatzweg wieder. `hasData`, `isRefreshing`, `completedGen`, `lastOk` für die Oberfläche.
+  - Katalog getrennt: `Catalog.refreshAll(ctx, api, force, RefreshListener)` lädt nur noch Live/Filme/Serien (plus Server-EPG-Cache)
+    und meldet über `onTypeFinished(type)` jede gespeicherte Liste; `ensureType` hat einen schnellen Weg ohne `REFRESH_LOCK`;
+    statisches `refreshing`/`isRefreshing()`.
+  - Oberfläche: schmaler `progressStrip` mit horizontalem `stripProgress` unter der Kopfzeile (`tvStripProgress`: Liste x/3 bzw.
+    „TV-Guide wird geladen: KB von MB (Prozent) · Sendungen“); 300-ms-Ticker `progressTask` nur bei sichtbarer Activity. Pro Liste
+    aktualisiert `onCatalogTypeReady` sofort den passenden Tab (Live erscheint, bevor Filme/Serien/Guide fertig sind) und startet
+    danach den EPG-Hintergrundlauf. Guide, Guide-Suche, Listen-Suche, Kategorien und Sender nutzen Wartestatus mit horizontalem
+    Fortschrittsbalken (unbestimmt ohne Zähler) statt Kreisel; „Suche läuft …“, „Die Listen werden noch geladen …“,
+    „TV-Guide wird geladen …“ mit automatischem Neustart (`rerunPendingSearchIfNeeded`, `onEpgRefreshFinished`).
+  - Suche/Guide ohne Blockade: `searchOneType` überspringt fehlende Listen während `Catalog.isRefreshing()` und startet die Suche
+    nach der letzten Liste neu; `performGuideSearch` und `showGuideForSelection` warten bei fehlendem XMLTV mit Fortschritt und
+    starten automatisch neu; alte Guide-Daten werden sofort angezeigt (stale-while-revalidate). `mergeEpg` und `ensureLiveEpgRange`
+    speichern während des ersten XMLTV-Downloads keine leeren Listen mehr zwischen (sonst zeigte der Guide fälschlich
+    „Kein Programm“ statt Fortschritt).
+  - Version auf 2.6.2 / versionCode 19 erhöht; Server-PHP unverändert.
+- **Android-TV-Test 2.6.2** (AOSP-TV-Emulator **Android 11 / API 30, 64-Bit x86**, 1920×1080, 2 GB RAM, Mock-Xtream-Anbieter
+  mit 240 Live-Sendern, 70 Filmen, 28 Serien und 1,4 MB XMLTV; XMLTV künstlich langsam, Listen künstlich verzögert):
+  - Erster Start mit langsamem XMLTV (64 KB alle 2 s): Nach der Anmeldung war die Live-Liste sofort sichtbar, während die
+    Kopfzeile „TV-Guide wird geladen: 449 KB von 1,4 MB (31 %) · 2.016 Sendungen“ zeigte; kein Kreisel, kein Neustart nötig.
+  - Guide erster Start: „TV-Guide wird geladen … Die Sendungen erscheinen automatisch.“ mit horizontalem Balken und Detail
+    449 KB (31 %) · 2.016 Sendungen; nach Ende des Downloads erschienen „Mittagsshow“/„Nachrichten“ automatisch, der Balken
+    verschwand.
+  - Guide-Suche erster Start „Zauberberg“: Wartehinweis „TV-Guide wird geladen … Die Suche startet automatisch.“ mit Balken
+    und „705 KB von 1,4 MB (50 %) · 3.216 Sendungen“; nach Ende automatisch die Treffer `Zauberberg 201` und `Zauberberg 235`.
+  - EPG-Aktualisierung bei vorhandenen Daten (Liste & TV-Guide aktualisieren, XMLTV langsam): Live-Liste blieb bedienbar;
+    Listen-Suche „Testfilm“ lieferte sofort Filme (DE|Testfilm 1 …), Guide-Suche „Sportschau“ sofort Treffer, während der Balken
+    bei 63 % stand; kein Blockieren, kein Kreisel.
+  - Listen-Fortschritt (Listen-Endpunkte je 8 s verzögert): Kopfzeile „Liste 1/3 · Live: Kategorien werden geladen …“, Statebox
+    „Lokale Listen werden geladen …“ mit Balken; Reihenfolge Live → EPG-Start → Filme → Serien; Suche „Testsaga“ während des
+    Ladens: „Die Listen werden noch geladen … Die Suche startet automatisch.“ mit „Liste 2/3 · Filme: Kategorien werden geladen …“;
+    nach der letzten Liste erschienen `DE|Testsaga 1` … automatisch, Balken verschwand.
+  - EPG-Fehler: XMLTV-Antwort HTTP 500 → Balken verschwand, Live-Liste blieb voll nutzbar, kein Absturz/ANR. Frischer Start mit
+    fehlgeschlagenem XMLTV nutzte den Ersatzweg (`get_simple_data_table`): Live-Zeilen „Jetzt: Mittagsshow · 12:00–14:00“,
+    Guide zeigte Sendungen, Guide-Suche „Zauberberg“ fand `Zauberberg 201`/`Zauberberg 235`; erneuter manueller Lauf nach Zurücksetzen
+    des Fehlers lud XMLTV wieder normal (Pause verhindert Dauerabfragen).
+  - Kein `FATAL EXCEPTION`, `ANR` oder `OutOfMemoryError` im `logcat`/Crash-Puffer.
+- **Handy-Test 2.6.2** (Pixel-5-Emulator **Android 11 / API 30**, 1080×2340):
+  - Direkter Zugang mit Mock: Live-Liste mit „Jetzt: Mittagsshow · 12:00–14:00“, Guide mit Sendern und Programmen, Guide-Suche
+    „Sportschau“ mit Treffer-Raster, Listen-Suche „Testfilm“ mit Filmen (DE|Testfilm 1 …); kein Absturz/ANR.
+  - Bildschirmfotos: `screenshots/2.6.2/` (01 TV Live-Liste mit EPG-Fortschritt, 02 TV Guide wartet auf EPG, 03 TV Guide-Suche
+    wartet auf EPG, 04 TV Guide-Suche automatisch nach EPG, 05 TV Suche wartet auf Listen, 06 Handy Guide-Suche).
+- **Nicht geprüft (2.6.2):** echtes Fire-TV-/Android-TV-Gerät und Handy des Nutzers sowie echter IPTV-Anbieter (Test mit lokalem
+  Mock); das 800.000-Sender-Profil wurde nicht erneut durchlaufen; Servermodus/PHP ist unverändert und `tools/test_server.py`
+  wurde nicht erneut ausgeführt; Player, Aufnahme/Timeshift, Länderfilter, Kindersicherung, Resume, Update-Dialog und Backup
+  wurden in 2.6.2 nicht erneut vollständig durchgeklickt (Regressionstests dazu stehen im 2.6.1-Bericht); Android 12+/13+
+  weiterhin nicht auslösbar (API-30-Emulator). Bekannte Grenzen: viele Texte sind im Code statt in `strings.xml` fest verdrahtet,
+  das Update lädt die APK immer vollständig (kein Delta).
+
+**Bisherige Fassung 2.6.1 (durch 2.6.2 ersetzt):**
 
 - **Gebaut (2.6.1)**: APK erfolgreich kompiliert, verlinkt, mit v1/v2/v3 und demselben Zertifikat wie 2.6.0
   signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 18,

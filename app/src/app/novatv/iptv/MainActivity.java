@@ -130,6 +130,9 @@ public class MainActivity extends Activity {
     private TextView btnGuideReminders;
     private ListView guideList;
     private TextView tvGuideEmpty;
+    private LinearLayout progressStrip;
+    private ProgressBar stripProgress;
+    private TextView tvStripProgress;
     private LinearLayout stateBox;
     private ProgressBar loading;
     private TextView tvState;
@@ -234,9 +237,18 @@ public class MainActivity extends Activity {
     private boolean resumeOnStart = false;
     private Runnable expiryDialogAfter = null;
 
-    // local catalog refresh
-    private boolean catalogRefreshing = false;
+    // local catalog refresh and background TV guide (EPG) refresh
+    private volatile boolean catalogRefreshing = false;
     private long lastAutoRefreshTry = 0;
+    private long epgSeenGen = -1;
+    private boolean epgForceRequested = false;
+    private boolean manualEpgPending = false;
+    private boolean epgStartedForRefresh = false;
+    private boolean epgDoneForRefresh = false;
+    private boolean guideWaitingForEpg = false;
+    private boolean guideSearchWaiting = false;
+    private boolean searchWaitingForLists = false;
+    private String pendingGuideSearchQuery = "";
     private final Runnable autoRefreshTask = new Runnable() {
         @Override
         public void run() {
@@ -245,14 +257,21 @@ public class MainActivity extends Activity {
             scheduleAutoRefresh();
         }
     };
-    private final Runnable catalogProgressTask = new Runnable() {
+    /** Updates every progress bar (list download/import, background EPG) and detects a finished EPG refresh. */
+    private final Runnable progressTask = new Runnable() {
         @Override
         public void run() {
-            if (destroyed) return;
-            updateCatalogProgressViews();
-            if (catalogRefreshing) ui.postDelayed(this, 200);
+            if (destroyed || !resumed) return;
+            updateProgressUi();
+            ui.postDelayed(this, 300);
         }
     };
+
+    private void startProgressTicker() {
+        if (destroyed) return;
+        ui.removeCallbacks(progressTask);
+        ui.post(progressTask);
+    }
 
     // live channel list: EPG only for the visible range of channels
     private int liveEpgGen = 0;
@@ -302,6 +321,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = new Prefs(this);
+        epgSeenGen = DirectEpg.completedGen();
         if (!prefs.isLoggedIn()) {
             startActivity(new Intent(this, ActivationActivity.class));
             finish();
@@ -336,6 +356,9 @@ public class MainActivity extends Activity {
         btnGuideReminders = findViewById(R.id.btnGuideReminders);
         guideList = findViewById(R.id.guideList);
         tvGuideEmpty = findViewById(R.id.tvGuideEmpty);
+        progressStrip = findViewById(R.id.progressStrip);
+        stripProgress = findViewById(R.id.stripProgress);
+        tvStripProgress = findViewById(R.id.tvStripProgress);
         stateBox = findViewById(R.id.stateBox);
         loading = findViewById(R.id.loading);
         tvState = findViewById(R.id.tvState);
@@ -906,7 +929,7 @@ public class MainActivity extends Activity {
     private void loadCategories(final int t) {
         final int req = gen;
         final List<String> cf = new ArrayList<>(countryFilter);
-        showLoading(true);
+        showAutoWaitState("Kategorien werden gelesen …");
         exec.execute(() -> {
             try {
                 if (!Catalog.hasType(MainActivity.this, t)) {
@@ -1076,7 +1099,7 @@ public class MainActivity extends Activity {
         }
 
         final List<String> cf = new ArrayList<>(countryFilter);
-        showLoading(true);
+        showAutoWaitState(t == TAB_LIVE ? "Sender werden geladen …" : (t == TAB_VOD ? "Filme werden geladen …" : "Serien werden geladen …"));
         exec.execute(() -> {
             try {
                 final int total = Catalog.countItems(MainActivity.this, t, c.id, null, cf);
@@ -1195,6 +1218,26 @@ public class MainActivity extends Activity {
         showingCatalogProgress = false;
         catalogProgress.setVisibility(View.GONE);
         tvCatalogProgress.setVisibility(View.GONE);
+    }
+
+    /**
+     * Waiting state with a horizontal progress bar (list download/import or background TV guide)
+     * instead of an endless spinner. Used while the app finishes work in the background.
+     */
+    private void showAutoWaitState(String msg) {
+        loading.setVisibility(View.GONE);
+        pagedMode = false;
+        pagedTiles = null;
+        tiles.clear();
+        notifyTileAdapters();
+        grid.setVisibility(View.INVISIBLE);
+        liveList.setVisibility(View.GONE);
+        guidePane.setVisibility(View.GONE);
+        stateBox.setVisibility(View.VISIBLE);
+        tvState.setText(msg);
+        btnRetry.setVisibility(View.GONE);
+        showingCatalogProgress = true;
+        updateCatalogProgressViews();
     }
 
     /** Both adapters share the tile list; keep them in sync so hidden views never hold stale data. */
@@ -1430,10 +1473,11 @@ public class MainActivity extends Activity {
                         if (destroyed || req != liveEpgGen) return;
                         mergeEpg(fr, today);
                         JSONObject chs = fr.optJSONObject("channels");
+                        boolean firstLoad = prefs.isDirect() && DirectEpg.isRefreshing() && !DirectEpg.hasData(MainActivity.this);
                         for (String cid : fchunk) {
                             String key = cid + "|" + today;
                             liveEpgPending.remove(key);
-                            if (chs == null || !chs.has(cid)) epgCache.put(key, new ArrayList<>());
+                            if ((chs == null || !chs.has(cid)) && !firstLoad) epgCache.put(key, new ArrayList<>());
                         }
                         if (tab == TAB_LIVE && liveList.getVisibility() == View.VISIBLE) liveAdapter.notifyDataSetChanged();
                     });
@@ -1510,6 +1554,9 @@ public class MainActivity extends Activity {
         searchMode = true;
         searchQuery = "";
         focusSearchResults = false;
+        searchWaitingForLists = false;
+        guideSearchWaiting = false;
+        pendingGuideSearchQuery = "";
         searchCountries.clear();
         updateSearchCountryLabel();
         applyFocusMap(tab);
@@ -1538,6 +1585,9 @@ public class MainActivity extends Activity {
         }
         searchMode = false;
         focusSearchResults = false;
+        searchWaitingForLists = false;
+        guideSearchWaiting = false;
+        pendingGuideSearchQuery = "";
         searchCountries.clear();
         searchGen++;
         ui.removeCallbacks(searchTask);
@@ -1579,6 +1629,9 @@ public class MainActivity extends Activity {
         ui.removeCallbacks(searchTask);
         if (searchQuery.length() < 2) {
             searchGen++;
+            searchWaitingForLists = false;
+            guideSearchWaiting = false;
+            pendingGuideSearchQuery = "";
             loading.setVisibility(View.GONE);
             showSearchStartState();
             return;
@@ -1628,8 +1681,10 @@ public class MainActivity extends Activity {
             return;
         }
         final int req = ++searchGen;
-        loading.setVisibility(View.VISIBLE);
-        stateBox.setVisibility(View.GONE);
+        searchWaitingForLists = false;
+        guideSearchWaiting = false;
+        pendingGuideSearchQuery = "";
+        showAutoWaitState("Suche läuft …");
         grid.setVisibility(View.INVISIBLE);
         guidePane.setVisibility(View.GONE);
         final String[] tokens = q.toLowerCase(Locale.GERMANY).split("\\s+");
@@ -1640,35 +1695,42 @@ public class MainActivity extends Activity {
         exec.execute(() -> {
             final ArrayList<Models.Tile> out = new ArrayList<>();
             final Exception[] firstError = new Exception[1];
+            boolean missing = false;
             try {
-                ensureTypeForSearch(Catalog.TYPE_LIVE, firstError);
-                out.addAll(Catalog.search(MainActivity.this, Catalog.TYPE_LIVE, tokens, 30, hiddenSnapshot, hide, countries));
+                missing |= searchOneType(Catalog.TYPE_LIVE, tokens, 30, hiddenSnapshot, hide, countries, out, firstError);
                 if (!locked) {
-                    ensureTypeForSearch(Catalog.TYPE_VOD, firstError);
-                    out.addAll(Catalog.search(MainActivity.this, Catalog.TYPE_VOD, tokens, 40, hiddenSnapshot, hide, countries));
-                    ensureTypeForSearch(Catalog.TYPE_SERIES, firstError);
-                    out.addAll(Catalog.search(MainActivity.this, Catalog.TYPE_SERIES, tokens, 30, hiddenSnapshot, hide, countries));
+                    missing |= searchOneType(Catalog.TYPE_VOD, tokens, 40, hiddenSnapshot, hide, countries, out, firstError);
+                    missing |= searchOneType(Catalog.TYPE_SERIES, tokens, 30, hiddenSnapshot, hide, countries, out, firstError);
                 }
-                if (out.isEmpty() && firstError[0] != null) throw firstError[0];
+                if (out.isEmpty() && firstError[0] != null && !missing) throw firstError[0];
             } catch (final Exception e) {
                 ui.post(() -> {
                     if (destroyed || req != searchGen || !searchMode) return;
                     loading.setVisibility(View.GONE);
+                    searchWaitingForLists = false;
                     if (handleSessionError(e)) return;
                     showState(errorText(e), true);
                 });
                 return;
             }
             final ArrayList<Models.Tile> fout = out;
+            final boolean stillLoading = missing && Catalog.isRefreshing();
             ui.post(() -> {
                 if (destroyed || req != searchGen || !searchMode) return;
                 loading.setVisibility(View.GONE);
+                searchWaitingForLists = stillLoading;
                 if (fout.isEmpty()) {
                     focusSearchResults = false;
-                    showState("Keine Treffer für „" + q + "“.", false);
+                    if (stillLoading) {
+                        showAutoWaitState("Die Listen werden noch geladen …\nDie Suche startet automatisch.");
+                    } else {
+                        showState("Keine Treffer für „" + q + "“.", false);
+                    }
                     return;
                 }
+                showingCatalogProgress = false;
                 stateBox.setVisibility(View.GONE);
+                updateCatalogProgressViews();
                 guidePane.setVisibility(View.GONE);
                 liveList.setVisibility(View.GONE);
                 grid.setVisibility(View.VISIBLE);
@@ -1680,6 +1742,22 @@ public class MainActivity extends Activity {
                 focusSearchGridIfWanted();
             });
         });
+    }
+
+    /**
+     * Searches one list when local data exists. Missing lists are downloaded only when no list
+     * refresh is running; otherwise true is returned so the search can restart when data arrives.
+     */
+    private boolean searchOneType(int type, String[] tokens, int limit, List<String> hidden, boolean hide,
+                                  List<String> countries, List<Models.Tile> out, Exception[] firstError)
+            throws IOException, JSONException {
+        if (!Catalog.hasType(this, type)) {
+            if (Catalog.isRefreshing()) return true;
+            ensureTypeForSearch(type, firstError);
+            if (!Catalog.hasType(this, type)) return true;
+        }
+        out.addAll(Catalog.search(this, type, tokens, limit, hidden, hide, countries));
+        return false;
     }
 
     /** Downloads a missing list for the search, but keeps searching local data when it fails. */
@@ -1714,11 +1792,20 @@ public class MainActivity extends Activity {
      */
     private void performGuideSearch(final String q) {
         final int req = ++searchGen;
-        loading.setVisibility(View.VISIBLE);
-        stateBox.setVisibility(View.GONE);
+        pendingGuideSearchQuery = "";
+        guideSearchWaiting = false;
+        showAutoWaitState("Suche im Guide läuft …");
         grid.setVisibility(View.INVISIBLE);
-        liveList.setVisibility(View.GONE);
         guidePane.setVisibility(View.GONE);
+        startProgressTicker();
+        // Direct mode: wait for the background XMLTV load with a real progress bar instead of
+        // searching an empty guide. The search restarts by itself when the guide is ready.
+        if (prefs.isDirect() && !DirectEpg.hasData(this) && DirectEpg.refreshInBackground(this, false)) {
+            pendingGuideSearchQuery = q;
+            guideSearchWaiting = true;
+            showAutoWaitState("TV-Guide wird geladen …\nDie Suche startet automatisch.");
+            return;
+        }
         final String base = prefs.getServer();
         final String token = prefs.getToken();
         final long today = dayStart(0);
@@ -1730,7 +1817,26 @@ public class MainActivity extends Activity {
         exec.execute(() -> {
             try {
                 if (!Catalog.hasType(MainActivity.this, Catalog.TYPE_LIVE)) {
+                    if (Catalog.isRefreshing()) {
+                        ui.post(() -> {
+                            if (destroyed || req != searchGen || !searchMode || tab != TAB_GUIDE) return;
+                            pendingGuideSearchQuery = q;
+                            guideSearchWaiting = true;
+                            showAutoWaitState("Die Senderliste wird geladen …\nDie Suche startet automatisch.");
+                        });
+                        return;
+                    }
                     Catalog.ensureType(MainActivity.this, api, Catalog.TYPE_LIVE);
+                    if (prefs.isDirect() && !DirectEpg.hasData(MainActivity.this)
+                            && DirectEpg.refreshInBackground(MainActivity.this, false)) {
+                        ui.post(() -> {
+                            if (destroyed || req != searchGen || !searchMode || tab != TAB_GUIDE) return;
+                            pendingGuideSearchQuery = q;
+                            guideSearchWaiting = true;
+                            showAutoWaitState("TV-Guide wird geladen …\nDie Suche startet automatisch.");
+                        });
+                        return;
+                    }
                 }
                 final ArrayList<GuideHit> hits = new ArrayList<>();
                 boolean capped = false;
@@ -1766,6 +1872,8 @@ public class MainActivity extends Activity {
                 final boolean fcapped = capped;
                 ui.post(() -> {
                     if (destroyed || req != searchGen || !searchMode || tab != TAB_GUIDE) return;
+                    pendingGuideSearchQuery = "";
+                    guideSearchWaiting = false;
                     loading.setVisibility(View.GONE);
                     guideSearchProgs.clear();
                     guideSearchChannels.clear();
@@ -1774,7 +1882,9 @@ public class MainActivity extends Activity {
                         showState("Keine Sendungen gefunden für „" + q + "“.", false);
                         return;
                     }
+                    showingCatalogProgress = false;
                     stateBox.setVisibility(View.GONE);
+                    updateCatalogProgressViews();
                     guidePane.setVisibility(View.GONE);
                     liveList.setVisibility(View.GONE);
                     grid.setVisibility(View.VISIBLE);
@@ -1804,6 +1914,8 @@ public class MainActivity extends Activity {
             } catch (final Exception e) {
                 ui.post(() -> {
                     if (destroyed || req != searchGen || !searchMode || tab != TAB_GUIDE) return;
+                    pendingGuideSearchQuery = "";
+                    guideSearchWaiting = false;
                     loading.setVisibility(View.GONE);
                     if (handleSessionError(e)) return;
                     showState(errorText(e), true);
@@ -1892,7 +2004,7 @@ public class MainActivity extends Activity {
                 if (!destroyed && tab == TAB_GUIDE && sel < guideCount()) catList.setSelection(sel);
             });
             showGuideForSelection();
-            if (overviewDayFor != dayStart(0) && !overviewLoading) loadTodayOverview();
+            if (!guideWaitingForEpg && overviewDayFor != dayStart(0) && !overviewLoading) loadTodayOverview();
         }
     }
 
@@ -1906,7 +2018,7 @@ public class MainActivity extends Activity {
                     ui.post(() -> {
                         if (destroyed || req != gen) return;
                         if (catalogRefreshing) {
-                            showState("TV-Guide wird geladen …", false);
+                            showAutoWaitState("Die Senderliste wird geladen …\nDer TV-Guide erscheint automatisch.");
                         } else if (autoRefreshAllowed()) {
                             showCatalogProgressState();
                             startCatalogRefresh(false);
@@ -1946,7 +2058,7 @@ public class MainActivity extends Activity {
                         if (!destroyed && tab == TAB_GUIDE && fsel < guideCount()) catList.setSelection(fsel);
                     });
                     showGuideForSelection();
-                    if (overviewDayFor != dayStart(0) && !overviewLoading) loadTodayOverview();
+                    if (!guideWaitingForEpg && overviewDayFor != dayStart(0) && !overviewLoading) loadTodayOverview();
                 });
             } catch (final Exception e) {
                 ui.post(() -> {
@@ -1986,16 +2098,25 @@ public class MainActivity extends Activity {
         // Remember a focused day button: hiding the guide pane while loading would drop its focus.
         final View dayBtn = getCurrentFocus() == btnDayPrev ? btnDayPrev : (getCurrentFocus() == btnDayNext ? btnDayNext : null);
         final ArrayList<Models.Programme> cached = epgCache.get(key);
-        if (cached != null) {
+        // While the very first XMLTV load runs, live rows may have cached empty lists. Treat them
+        // as "not ready yet" so the guide shows the progress state instead of "Kein Programm".
+        final boolean firstEpgLoad = prefs.isDirect() && !DirectEpg.hasData(this) && DirectEpg.refreshInBackground(this, false);
+        if (cached != null && !(firstEpgLoad && cached.isEmpty())) {
             renderProgrammes(cached);
             restoreGuideDayFocus(dayBtn);
             return;
         }
-        loading.setVisibility(View.VISIBLE);
-        stateBox.setVisibility(View.GONE);
+        guideWaitingForEpg = false;
+        // First direct-mode load: the XMLTV list is still downloading in the background. Show its
+        // progress bar and render the programmes automatically when it is ready.
+        if (firstEpgLoad) {
+            guideWaitingForEpg = true;
+            showAutoWaitState("TV-Guide wird geladen …\nDie Sendungen erscheinen automatisch.");
+            startProgressTicker();
+            return;
+        }
+        showAutoWaitState("Sendungen werden geladen …");
         grid.setVisibility(View.GONE);
-        liveList.setVisibility(View.GONE);
-        guidePane.setVisibility(View.GONE);
         final String base = prefs.getServer();
         final String token = prefs.getToken();
         exec.execute(() -> {
@@ -2038,19 +2159,26 @@ public class MainActivity extends Activity {
     private void mergeEpg(JSONObject r, long dayStart) {
         JSONObject chs = r == null ? null : r.optJSONObject("channels");
         if (chs == null) return;
+        // Do not poison the cache with empty lists while the first XMLTV download is running.
+        boolean firstLoad = prefs.isDirect() && DirectEpg.isRefreshing() && !DirectEpg.hasData(this);
         Iterator<String> it = chs.keys();
         while (it.hasNext()) {
             String cid = it.next();
-            epgCache.put(cid + "|" + dayStart, new ArrayList<>(Models.parseProgrammes(chs, cid)));
+            ArrayList<Models.Programme> parsed = new ArrayList<>(Models.parseProgrammes(chs, cid));
+            if (parsed.isEmpty() && firstLoad) continue;
+            epgCache.put(cid + "|" + dayStart, parsed);
         }
     }
 
     private void renderProgrammes(List<Models.Programme> list) {
+        guideWaitingForEpg = false;
         guideProgrammes.clear();
         guideProgrammes.addAll(list);
         progAdapter.notifyDataSetChanged();
         loading.setVisibility(View.GONE);
+        showingCatalogProgress = false;
         stateBox.setVisibility(View.GONE);
+        updateCatalogProgressViews();
         grid.setVisibility(View.GONE);
         liveList.setVisibility(View.GONE);
         guideList.setVisibility(View.GONE);
@@ -2078,7 +2206,7 @@ public class MainActivity extends Activity {
 
     private void loadTodayOverview() {
         final long today = dayStart(0);
-        if (overviewLoading || overviewDayFor == today) return;
+        if (guideWaitingForEpg || overviewLoading || overviewDayFor == today) return;
         StringBuilder ids = new StringBuilder();
         int count = 0;
         int totalChannels = guideCount();
@@ -2403,15 +2531,25 @@ public class MainActivity extends Activity {
                     + new SimpleDateFormat("dd.MM.yyyy, HH:mm", Locale.GERMANY).format(new Date(at)) + " Uhr";
         }
         text += "\nAutomatische Aktualisierung alle 12 Stunden.";
-        if (catalogRefreshing) text += "\nAktualisierung läuft …";
-        tvAccCatalogInfo.setText(text);
+        if (catalogRefreshing) text += "\nLokale Listen werden aktualisiert …";
+        DirectEpg.Progress ep = prefs != null && prefs.isDirect() ? DirectEpg.progress() : null;
+        if (ep != null && ep.active) text += "\nTV-Guide wird im Hintergrund geladen …";
+        setTextIfChanged(tvAccCatalogInfo, text);
         if (btnAccCatalog != null) {
-            btnAccCatalog.setText(catalogRefreshing ? "Aktualisierung läuft …" : "Liste & TV-Guide aktualisieren");
+            setTextIfChanged(btnAccCatalog, catalogRefreshing ? "Aktualisierung läuft …" : "Liste & TV-Guide aktualisieren");
         }
         updateCatalogProgressViews();
     }
 
-    // ---------------------------------------------------------------- catalog progress UI
+    // ---------------------------------------------------------------- progress UI (lists and background TV guide)
+
+    private static void setVis(View v, int vis) {
+        if (v != null && v.getVisibility() != vis) v.setVisibility(vis);
+    }
+
+    private static void setTextIfChanged(TextView tv, String s) {
+        if (tv != null && s != null && !s.equals(tv.getText().toString())) tv.setText(s);
+    }
 
     private static String fmtData(long bytes) {
         if (bytes < 0) bytes = 0;
@@ -2422,8 +2560,7 @@ public class MainActivity extends Activity {
 
     /** Text with the data amount for the list download / import progress bar. */
     private String catalogProgressText(Catalog.Progress p) {
-        if (p == null || !p.active) return "Aktualisierung läuft …";
-        if (p.phase == Catalog.PHASE_EPG) return "TV-Guide wird geladen …";
+        if (p == null || !p.active) return "Listen werden vorbereitet …";
         String name = p.type >= 0 && p.type < 3 ? new String[]{"Live", "Filme", "Serien"}[p.type] : "Liste";
         String step = "Liste " + (p.type + 1) + "/3";
         if (p.phase == Catalog.PHASE_DOWNLOAD) {
@@ -2444,15 +2581,40 @@ public class MainActivity extends Activity {
         return step + " · " + name + ": Kategorien werden geladen …";
     }
 
+    /** Text for the background XMLTV download/import (direct mode). */
+    private String epgProgressText(DirectEpg.Progress p) {
+        if (p == null || !p.active) return "TV-Guide wird geladen …";
+        if (p.phase == DirectEpg.PROGRESS_PREPARE) return "TV-Guide wird geladen: Verbindung wird aufgebaut …";
+        String data;
+        if (p.total > 0) {
+            int pct = (int) Math.min(100L, Math.max(0L, p.bytes * 100L / p.total));
+            data = fmtData(p.bytes) + " von " + fmtData(p.total) + " (" + pct + " %)";
+        } else {
+            data = fmtData(p.bytes) + " geladen";
+        }
+        String items = p.items > 0 ? " · " + String.format(Locale.GERMANY, "%,d", p.items) + " Sendungen" : "";
+        return "TV-Guide wird geladen: " + data + items;
+    }
+
     private void applyCatalogProgress(ProgressBar bar, Catalog.Progress p) {
         if (bar == null) return;
-        boolean indeterminate = p == null || !p.active || p.total <= 0
-                || p.phase == Catalog.PHASE_PREPARE || p.phase == Catalog.PHASE_EPG;
+        boolean indeterminate = p == null || !p.active || p.total <= 0 || p.phase == Catalog.PHASE_PREPARE;
         if (indeterminate) {
-            if (bar.isIndeterminate()) return;
-            bar.setIndeterminate(true);
+            if (!bar.isIndeterminate()) bar.setIndeterminate(true);
         } else {
-            bar.setIndeterminate(false);
+            if (bar.isIndeterminate()) bar.setIndeterminate(false);
+            int prog = (int) Math.min(1000L, Math.max(0L, p.bytes * 1000L / p.total));
+            bar.setProgress(prog);
+        }
+    }
+
+    private void applyEpgProgress(ProgressBar bar, DirectEpg.Progress p) {
+        if (bar == null) return;
+        boolean indeterminate = p == null || !p.active || p.total <= 0 || p.phase == DirectEpg.PROGRESS_PREPARE;
+        if (indeterminate) {
+            if (!bar.isIndeterminate()) bar.setIndeterminate(true);
+        } else {
+            if (bar.isIndeterminate()) bar.setIndeterminate(false);
             int prog = (int) Math.min(1000L, Math.max(0L, p.bytes * 1000L / p.total));
             bar.setProgress(prog);
         }
@@ -2461,24 +2623,73 @@ public class MainActivity extends Activity {
     private void updateCatalogProgressViews() {
         if (destroyed) return;
         Catalog.Progress p = Catalog.progress();
-        boolean active = catalogRefreshing;
+        DirectEpg.Progress ep = prefs != null && prefs.isDirect() ? DirectEpg.progress() : null;
+        boolean listActive = catalogRefreshing || p.active;
+        boolean epActive = ep != null && ep.active;
+        boolean active = listActive || epActive;
         if (accCatalogProgress != null) {
-            accCatalogProgress.setVisibility(active ? View.VISIBLE : View.GONE);
-            tvAccCatalogProgress.setVisibility(active ? View.VISIBLE : View.GONE);
+            setVis(accCatalogProgress, active ? View.VISIBLE : View.GONE);
+            setVis(tvAccCatalogProgress, active ? View.VISIBLE : View.GONE);
             if (active) {
-                applyCatalogProgress(accCatalogProgress, p);
-                tvAccCatalogProgress.setText(catalogProgressText(p));
+                if (listActive) {
+                    applyCatalogProgress(accCatalogProgress, p);
+                    setTextIfChanged(tvAccCatalogProgress, catalogProgressText(p));
+                } else {
+                    applyEpgProgress(accCatalogProgress, ep);
+                    setTextIfChanged(tvAccCatalogProgress, epgProgressText(ep));
+                }
             }
         }
         if (catalogProgress != null) {
-            boolean showMain = active && showingCatalogProgress && stateBox.getVisibility() == View.VISIBLE;
-            catalogProgress.setVisibility(showMain ? View.VISIBLE : View.GONE);
-            tvCatalogProgress.setVisibility(showMain ? View.VISIBLE : View.GONE);
+            boolean showMain = showingCatalogProgress && stateBox.getVisibility() == View.VISIBLE;
+            setVis(catalogProgress, showMain ? View.VISIBLE : View.GONE);
+            setVis(tvCatalogProgress, (showMain && active) ? View.VISIBLE : View.GONE);
             if (showMain) {
-                applyCatalogProgress(catalogProgress, p);
-                tvCatalogProgress.setText(catalogProgressText(p));
+                if (listActive) {
+                    applyCatalogProgress(catalogProgress, p);
+                    setTextIfChanged(tvCatalogProgress, catalogProgressText(p));
+                } else if (epActive) {
+                    applyEpgProgress(catalogProgress, ep);
+                    setTextIfChanged(tvCatalogProgress, epgProgressText(ep));
+                } else if (!catalogProgress.isIndeterminate()) {
+                    // Local work without byte counter (categories, search): moving bar without spinner.
+                    catalogProgress.setIndeterminate(true);
+                }
             }
         }
+    }
+
+    /** Small progress strip under the header: stays visible while lists or the TV guide load in the background. */
+    private void updateProgressStrip() {
+        if (progressStrip == null) return;
+        Catalog.Progress p = Catalog.progress();
+        DirectEpg.Progress ep = prefs != null && prefs.isDirect() ? DirectEpg.progress() : null;
+        boolean listActive = catalogRefreshing || p.active;
+        boolean epActive = ep != null && ep.active;
+        boolean show = listActive || epActive;
+        setVis(progressStrip, show ? View.VISIBLE : View.GONE);
+        if (!show) return;
+        if (listActive) {
+            applyCatalogProgress(stripProgress, p);
+            setTextIfChanged(tvStripProgress, catalogProgressText(p));
+        } else {
+            applyEpgProgress(stripProgress, ep);
+            setTextIfChanged(tvStripProgress, epgProgressText(ep));
+        }
+    }
+
+    /** Refreshes all progress bars and reacts when the background TV guide refresh has finished. */
+    private void updateProgressUi() {
+        if (destroyed || prefs == null) return;
+        long gen = DirectEpg.completedGen();
+        if (epgSeenGen < 0) {
+            epgSeenGen = gen;
+        } else if (gen != epgSeenGen) {
+            epgSeenGen = gen;
+            onEpgRefreshFinished(DirectEpg.lastOk());
+        }
+        updateCatalogProgressViews();
+        updateProgressStrip();
     }
 
     /** Replaces the spinner on the main screen while the local lists are downloaded and imported. */
@@ -2507,17 +2718,24 @@ public class MainActivity extends Activity {
     private void scheduleAutoRefresh() {
         if (destroyed || !ready) return;
         ui.removeCallbacks(autoRefreshTask);
+        long now = System.currentTimeMillis();
         long delay;
-        if (!Catalog.hasAnyData(this)) {
-            long sinceTry = System.currentTimeMillis() - lastAutoRefreshTry;
-            if (lastAutoRefreshTry > 0 && sinceTry < AUTO_RETRY_MS) delay = AUTO_RETRY_MS - sinceTry;
-            else delay = 1500L;
-        } else if (Catalog.needsRefresh(this)) {
-            long sinceTry = System.currentTimeMillis() - lastAutoRefreshTry;
+        boolean any = Catalog.hasAnyData(this);
+        boolean listDue = Catalog.needsRefresh(this);
+        boolean direct = prefs != null && prefs.isDirect();
+        boolean epgDue = direct && Catalog.hasType(this, Catalog.TYPE_LIVE)
+                && !DirectEpg.isRefreshing() && DirectEpg.millisUntilRefresh(this) <= 0;
+        if (!any || listDue || epgDue) {
+            long sinceTry = now - lastAutoRefreshTry;
             if (lastAutoRefreshTry > 0 && sinceTry < AUTO_RETRY_MS) delay = AUTO_RETRY_MS - sinceTry;
             else delay = 1500L;
         } else {
             delay = Catalog.millisUntilRefresh(this);
+            if (delay <= 0) delay = 1500L;
+            if (direct && Catalog.hasType(this, Catalog.TYPE_LIVE)) {
+                long epgIn = DirectEpg.isRefreshing() ? AUTO_RETRY_MS : DirectEpg.millisUntilRefresh(this);
+                if (epgIn > 0 && epgIn < delay) delay = epgIn;
+            }
             if (delay < 15000L) delay = 15000L;
             if (delay > AUTO_RETRY_MS) delay = AUTO_RETRY_MS;
         }
@@ -2526,9 +2744,119 @@ public class MainActivity extends Activity {
 
     private void maybeAutoRefresh() {
         if (destroyed || catalogRefreshing || prefs == null || !prefs.isLoggedIn()) return;
-        if (!Catalog.needsRefresh(this)) return;
-        if (!autoRefreshAllowed()) return;
-        startCatalogRefresh(false);
+        if (Catalog.needsRefresh(this)) {
+            if (!autoRefreshAllowed()) return;
+            startCatalogRefresh(false);
+            return;
+        }
+        // Lists are fresh: the TV guide refresh (direct mode) runs separately in the background.
+        if (prefs.isDirect()) startEpgBackground(false);
+    }
+
+    /** Starts the background XMLTV refresh (direct mode) once the live list exists. */
+    private boolean startEpgBackground(boolean force) {
+        if (prefs == null || !prefs.isDirect() || !Catalog.hasType(this, Catalog.TYPE_LIVE)) {
+            if (force) {
+                epgForceRequested = false;
+                manualEpgPending = false;
+            }
+            return false;
+        }
+        if (force) {
+            if (epgForceRequested && DirectEpg.isRefreshing()) {
+                manualEpgPending = true;
+                return true;
+            }
+            epgForceRequested = true;
+        }
+        boolean started = DirectEpg.refreshInBackground(this, force);
+        if (started) {
+            if (force) manualEpgPending = true;
+            startProgressTicker();
+            updateCatalogLabel();
+        } else if (force) {
+            epgForceRequested = false;
+            manualEpgPending = false;
+        }
+        return started;
+    }
+
+    /** Called on the UI thread after one list was stored; the app updates that tab right away. */
+    private void onCatalogTypeReady(final int type, final boolean manual) {
+        if (destroyed) return;
+        catsMem.remove(type);
+        if (type == Catalog.TYPE_LIVE) {
+            resetGuide();
+            epgCache.clear();
+            liveEpgGen++;
+            liveEpgPending.clear();
+            liveEpgRetryAt.clear();
+            if (prefs.isDirect()) {
+                boolean started = startEpgBackground(manual);
+                if (started) epgStartedForRefresh = true;
+            }
+            tryResumeLastChannel();
+        }
+        if (searchMode) {
+            rerunPendingSearchIfNeeded();
+            return;
+        }
+        if (tab == TAB_GUIDE && type == Catalog.TYPE_LIVE) {
+            enterGuide();
+        } else if (tab == type) {
+            switchTab(type);
+        }
+    }
+
+    private void rerunPendingSearchIfNeeded() {
+        if (!searchMode) return;
+        if (guideSearchWaiting && tab == TAB_GUIDE && !pendingGuideSearchQuery.isEmpty()) {
+            performSearch(pendingGuideSearchQuery);
+        } else if (searchWaitingForLists && searchQuery.length() >= 2) {
+            performSearch(searchQuery);
+        }
+    }
+
+    /** Clears in-memory EPG data after the background guide refresh (the request caches are cleared too). */
+    private void clearEpgMemory() {
+        epgCache.clear();
+        liveEpgGen++;
+        liveEpgPending.clear();
+        liveEpgRetryAt.clear();
+        overviewGen++;
+        overviewLoading = false;
+        overviewDayFor = -1;
+        guideWantedKey = "";
+        guideWaitingForEpg = false;
+    }
+
+    /** Reacts on the UI thread after a background XMLTV refresh has finished. */
+    private void onEpgRefreshFinished(boolean ok) {
+        if (destroyed) return;
+        boolean manual = manualEpgPending;
+        manualEpgPending = false;
+        epgForceRequested = false;
+        if (epgStartedForRefresh) epgDoneForRefresh = true;
+        clearEpgMemory();
+        if (searchMode) {
+            if (tab == TAB_GUIDE && guideSearchWaiting && !pendingGuideSearchQuery.isEmpty()) {
+                String q = pendingGuideSearchQuery;
+                guideSearchWaiting = false;
+                performSearch(q);
+            }
+        } else if (tab == TAB_GUIDE) {
+            if (guideLoaded) enterGuide();
+        } else if (tab == TAB_LIVE) {
+            if (liveList.getVisibility() == View.VISIBLE) liveAdapter.notifyDataSetChanged();
+        }
+        updateCatalogLabel();
+        updateCatalogProgressViews();
+        updateProgressStrip();
+        if (manual && !catalogRefreshing) {
+            Toast.makeText(MainActivity.this, ok ? "TV-Guide aktualisiert." : "TV-Guide konnte nicht aktualisiert werden.",
+                    ok ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
+        }
+        scheduleAutoRefresh();
     }
 
     private void startCatalogRefresh(final boolean manual) {
@@ -2539,39 +2867,37 @@ public class MainActivity extends Activity {
         if (prefs == null || !prefs.isLoggedIn()) return;
         catalogRefreshing = true;
         lastAutoRefreshTry = System.currentTimeMillis();
+        epgStartedForRefresh = false;
+        epgDoneForRefresh = false;
+        if (!DirectEpg.isRefreshing()) epgForceRequested = false;
+        if (manual) manualEpgPending = false;
         updateCatalogLabel();
-        ui.removeCallbacks(catalogProgressTask);
-        ui.post(catalogProgressTask);
+        startProgressTicker();
+        updateProgressUi();
         if (manual) Toast.makeText(this, "Liste und TV-Guide werden aktualisiert …", Toast.LENGTH_SHORT).show();
         exec.execute(() -> {
-            final Catalog.RefreshResult res = Catalog.refreshAll(MainActivity.this, api, manual);
+            final Catalog.RefreshResult res = Catalog.refreshAll(MainActivity.this, api, manual,
+                    type -> {
+                        if (destroyed) return;
+                        ui.post(() -> {
+                            if (!destroyed) onCatalogTypeReady(type, manual);
+                        });
+                    });
             ui.post(() -> {
                 if (destroyed) return;
                 catalogRefreshing = false;
-                ui.removeCallbacks(catalogProgressTask);
                 if (res.sessionError != null) {
+                    updateCatalogLabel();
                     updateCatalogProgressViews();
+                    updateProgressStrip();
                     sessionLost(res.sessionError.getMessage());
                     return;
                 }
-                boolean changed = res.listsChanged || res.epgChanged;
-                if (changed) {
-                    clearCatalogMemory();
-                    if (!searchMode) {
-                        if (tab == TAB_GUIDE) {
-                            enterGuide();
-                        } else if (tab <= TAB_SERIES) {
-                            if (Catalog.hasType(this, tab)) {
-                                switchTab(tab);
-                            } else {
-                                String msg = res.error.isEmpty()
-                                        ? "Die Listen konnten nicht geladen werden."
-                                        : "Die Listen konnten nicht geladen werden.\n" + res.error;
-                                showState(msg, true);
-                            }
-                        }
-                    }
-                } else if (!searchMode && tab <= TAB_SERIES && !Catalog.hasType(this, tab)) {
+                if (prefs.isDirect() && !epgStartedForRefresh) {
+                    boolean started = startEpgBackground(manual);
+                    if (started) epgStartedForRefresh = true;
+                }
+                if (!searchMode && tab <= TAB_SERIES && !Catalog.hasType(this, tab)) {
                     String msg = res.error.isEmpty()
                             ? "Die Listen konnten nicht geladen werden."
                             : "Die Listen konnten nicht geladen werden.\n" + res.error;
@@ -2579,25 +2905,33 @@ public class MainActivity extends Activity {
                 }
                 updateCatalogLabel();
                 updateCatalogProgressViews();
+                updateProgressStrip();
                 tryResumeLastChannel();
                 if (manual) {
                     if (!res.error.isEmpty()) {
                         Toast.makeText(MainActivity.this, "Aktualisiert, mit Hinweis: " + res.error, Toast.LENGTH_LONG).show();
+                    } else if (prefs.isDirect() && epgStartedForRefresh && (DirectEpg.isRefreshing() || !epgDoneForRefresh)) {
+                        Toast.makeText(MainActivity.this, "Liste aktualisiert. TV-Guide wird im Hintergrund geladen …", Toast.LENGTH_SHORT).show();
+                    } else if (prefs.isDirect() && epgDoneForRefresh) {
+                        Toast.makeText(MainActivity.this, DirectEpg.lastOk()
+                                ? "Liste und TV-Guide aktualisiert."
+                                : "Liste aktualisiert, TV-Guide konnte nicht geladen werden.",
+                                DirectEpg.lastOk() ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
+                    } else if (prefs.isDirect()) {
+                        Toast.makeText(MainActivity.this, "Liste aktualisiert. TV-Guide ist aktuell.", Toast.LENGTH_SHORT).show();
                     } else {
                         Toast.makeText(MainActivity.this, "Liste und TV-Guide aktualisiert.", Toast.LENGTH_SHORT).show();
                     }
                 }
                 scheduleAutoRefresh();
+                rerunPendingSearchIfNeeded();
             });
         });
     }
 
     private void clearCatalogMemory() {
         catsMem.clear();
-        epgCache.clear();
-        liveEpgGen++;
-        liveEpgPending.clear();
-        liveEpgRetryAt.clear();
+        clearEpgMemory();
         resetGuide();
     }
 
@@ -3579,6 +3913,7 @@ public class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         if (!ready || prefs == null) return;
+        startProgressTicker();
         // Re-arms planned recordings, e.g. after the exact-alarm permission was granted in the settings.
         try { ScheduledRecordings.rescheduleAll(this); } catch (Throwable ignored) { }
         if (tab <= TAB_SERIES && !searchMode) {
@@ -3608,6 +3943,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         resumed = false;
+        ui.removeCallbacks(progressTask);
         super.onPause();
     }
 
