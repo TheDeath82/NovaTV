@@ -51,7 +51,7 @@ Der bisherige Wartungsserver mit Geräte-Freigabe bleibt als zweite Option erhal
 |---|---|
 | `dist/NovaTV-2.6.2.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
 | `dist/NovaTV-2.6.2-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.6.2.apk` (die App enthält keine nativen Bibliotheken) |
-| `screenshots/2.6.2/` | 9 Bildschirmfotos aus den Android-11-Tests: Live-Liste mit EPG-Fortschritt, Guide wartet auf EPG, Guide-Suche wartet auf EPG und automatische Treffer, Suche wartet auf Listen (TV), Guide-Suche (Handy); 07–09: 800.000 Sender (Live-Liste und Suche bleiben während der Aktualisierung bedienbar, Suchergebnis während des ersten Ladens) |
+| `screenshots/2.6.2/` | 14 Bildschirmfotos aus den Android-11-Tests: Live-Liste mit EPG-Fortschritt, Guide wartet auf EPG, Guide-Suche wartet auf EPG und automatische Treffer, Suche wartet auf Listen (TV), Guide-Suche (Handy); 07–09: 800.000 Sender im TV-Emulator (Live-Liste und Suche bleiben während der Aktualisierung bedienbar, Suchergebnis während des ersten Ladens); 10–14: 800.000 Sender im Handy-Emulator (Suche wartet beim ersten Laden, Suchergebnis, Live-Liste und Suche während der Aktualisierung, Guide mit Ersatz-EPG) |
 | `screenshots/2.6.1/` | 5 Bildschirmfotos aus den Android-11-Tests der Vorversion 2.6.1: Guide-Suche mit 2 Treffern (TV/Handy), Favoriten-Player, Resume aus Favoriten nach Kaltstart, Konto-Länderdialog (Handy) |
 | `screenshots/2.6.0/` | 15 Bildschirmfotos aus den Android-11-Tests der Vorversion 2.6.0 (TV 01–08, Handy 09–15) |
 | `screenshots/2.5.0/` | 8 Bildschirmfotos aus dem Android-11-TV-Test der Vorversion 2.5.0 |
@@ -423,14 +423,37 @@ Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`,
     - Bildschirmfotos: `screenshots/2.6.2/07-tv-800k-liste-waehrend-aktualisierung.png`,
       `08-tv-800k-suche-waehrend-aktualisierung.png`, `09-tv-800k-suche-ergebnis-waehrend-restladung.png`.
   - Kein `FATAL EXCEPTION`, `ANR` oder `OutOfMemoryError` im `logcat`/Crash-Puffer.
-- **Handy-Test 2.6.2** (Pixel-5-Emulator **Android 11 / API 30**, 1080×2340):
+- **Handy-Test 2.6.2** (Pixel-5-Emulator **Android 11 / API 30**, 1080×2340, 2 GB RAM):
   - Direkter Zugang mit Mock: Live-Liste mit „Jetzt: Mittagsshow · 12:00–14:00“, Guide mit Sendern und Programmen, Guide-Suche
     „Sportschau“ mit Treffer-Raster, Listen-Suche „Testfilm“ mit Filmen (DE|Testfilm 1 …); kein Absturz/ANR.
+  - 800.000 Sender (Mock 8 Rubriken × 100.000, 177,7 MB JSON, leeres XMLTV, `epg_channel_id` leer):
+    - Erster Start: Kopfzeile „Liste 1/3 · Live-Liste: 5,5 MB geladen“ → „119,4 MB geladen“, darunter „Lokale Listen werden geladen …“
+      mit Balken. Suche „000042“ während des Imports zeigte „Die Listen werden noch geladen … Die Suche startet automatisch.“
+      mit Balken; nach ca. 75 s war die Live-Liste eingelesen (Handy-Emulator langsamer als der TV-Emulator), die Suche startete
+      automatisch neu und zeigte `ES|Sender 1-000042` … `ES|Sender 8-000042` (8 Treffer); Filme, Serien und XMLTV liefen danach
+      im Hintergrund weiter. Kein Absturz/ANR.
+    - Liste: Rubriken `Gruppe 1`–`8`; `Gruppe 2` → `IT|Sender 2-000001`, `POR|Sender 2-000002` …; Scrollen bis `US|Sender 2-000305`,
+      `DE|Sender 2-000306`, `ES|Sender 2-000307`, `FR|Sender 2-000308` (Paging über 100 und 300 hinaus); jede Zeile mit „Jetzt:
+      Sportschau · 14:00–15:00“ (Ersatz-EPG). Suche „000042“ auf der geladenen Liste fand die 8 Treffer in ca. 3 s. Kaltstart mit
+      vorhandener 800k-Datenbank zeigte die Live-Liste nach ca. 3 s. App-Speicher (PSS) ca. 93 MB beim ersten Laden mit Suche,
+      ca. 120–128 MB während/nach der Aktualisierung, ca. 42 MB nach Kaltstart.
+    - Aktualisierung bei vorhandenen 800k-Daten (Konto → „Liste & TV-Guide aktualisieren“): Knopf zeigte „Aktualisierung läuft …“,
+      die Live-Liste blieb sichtbar und bedienbar (`Gruppe 2` mit „Jetzt: Sportschau“, während die Kopfzeile „Liste 1/3 · Live
+      wird eingelesen: 173,2 MB von 177,7 MB (97 %)“ zeigte). Suche „000042“ lieferte währenddessen („Liste 2/3 · Filme wird
+      eingelesen …“) in ca. 3,3 s die 8 Treffer aus den alten Daten; die Live-Liste wurde in ca. 68 s neu eingelesen, danach liefen
+      Filme, Serien und XMLTV im Hintergrund weiter. Kein Hänger, kein ANR.
+    - EPG im Hintergrund: leeres XMLTV beendete den XMLTV-Lauf als Fehler (5-Minuten-Pause); der Lauf startete direkt nach dem
+      Live-Einlesen und blockierte weder Liste noch Suche. Danach Ersatz-EPG über `get_simple_data_table` für die sichtbaren Sender
+      (100 Aufrufe beim ersten Live-Bild, 100 nach Wechsel auf `Gruppe 2`, 420 insgesamt beim Scrollen bis `…2-000308`). Guide
+      öffnete sofort mit `FR|Sender 1-000001` … und Sendungen (13:00 Mittagsshow, 14:00–17:00 Sportschau); Guide-Suche
+      „Zauberberg“ meldete in ca. 3 s „Keine Sendungen gefunden für „Zauberberg“.“ (keine `epg_channel_id`) ohne Serverabfrage.
+    - Kein `FATAL EXCEPTION`, `ANR` oder `OutOfMemoryError` im `logcat`.
   - Bildschirmfotos: `screenshots/2.6.2/` (01 TV Live-Liste mit EPG-Fortschritt, 02 TV Guide wartet auf EPG, 03 TV Guide-Suche
-    wartet auf EPG, 04 TV Guide-Suche automatisch nach EPG, 05 TV Suche wartet auf Listen, 06 Handy Guide-Suche).
+    wartet auf EPG, 04 TV Guide-Suche automatisch nach EPG, 05 TV Suche wartet auf Listen, 06 Handy Guide-Suche, 07–09 TV 800k,
+    10–14 Handy 800k).
 - **Nicht geprüft (2.6.2):** echtes Fire-TV-/Android-TV-Gerät und Handy des Nutzers sowie echter IPTV-Anbieter (Test mit lokalem
-  Mock); das 800.000-Sender-Profil lief in 2.6.2 nur im TV-Emulator (mit leerem XMLTV, nicht auf dem Handy und nicht mit echtem
-  800k-Anbieter); Servermodus/PHP ist unverändert und `tools/test_server.py` wurde nicht erneut ausgeführt; Player,
+  Mock); das 800.000-Sender-Profil lief in 2.6.2 auf dem TV- und dem Handy-Emulator (jeweils mit leerem XMLTV, Handy nur im
+  Emulator und nicht mit echtem 800k-Anbieter); Servermodus/PHP ist unverändert und `tools/test_server.py` wurde nicht erneut ausgeführt; Player,
   Aufnahme/Timeshift, Länderfilter, Kindersicherung, Resume, Update-Dialog und Backup wurden in 2.6.2 nicht erneut vollständig
   durchgeklickt (Regressionstests dazu stehen im 2.6.1-Bericht); Android 5–10 sowie Android 12+/13+ wurden nicht ausprobiert
   (nur API-30-Emulator). Bekannte Grenzen: viele Texte sind im Code statt in `strings.xml` fest verdrahtet,
