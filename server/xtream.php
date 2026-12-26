@@ -3,8 +3,9 @@ declare(strict_types=1);
 
 /**
  * Xtream Codes proxy. The device authenticates with its token; the server adds
- * the Xtream credentials, so they never leave the server. If the primary account
- * fails, the optional backup account of the device is tried automatically.
+ * the Xtream credentials, so they never leave the server. Up to three servers of
+ * the same provider can be saved per device. The active server (active_provider
+ * 0..2) is tried first; if it fails, the other servers are tried automatically.
  *
  *   GET xtream.php?token=..&action=get_live_categories
  *   GET xtream.php?token=..&action=get_live_streams&category_id=1

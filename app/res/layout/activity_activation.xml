@@ -1,4 +1,3 @@
-<?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -51,7 +50,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:lineSpacingExtra="3dp"
-                android:text="Adresse, Benutzername und Passwort deines IPTV-Anbieters. Die Daten werden nur einmal eingegeben und bleiben auf diesem Gerät gespeichert."
+                android:text="Bis zu drei Server desselben Anbieters. Die App nutzt immer nur einen Server und wechselt bei einem Ausfall automatisch zum nächsten. Die Daten bleiben auf diesem Gerät gespeichert."
                 android:textColor="@color/muted"
                 android:textSize="13sp" />
 
@@ -60,7 +59,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="18dp"
-                android:text="Anbieter-Adresse" />
+                android:text="Server 1 (bevorzugt)" />
 
             <EditText
                 android:id="@+id/etHost"
@@ -80,13 +79,6 @@
                 android:textColorHint="@color/muted"
                 android:textSize="15sp" />
 
-            <TextView
-                style="@style/Label"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:text="Benutzername" />
-
             <EditText
                 android:id="@+id/etUser"
                 android:layout_width="match_parent"
@@ -94,10 +86,28 @@
                 android:layout_marginTop="8dp"
                 android:background="@drawable/bg_input"
                 android:fontFamily="sans-serif"
-                android:hint="Benutzername"
+                android:hint="Server 1 – Benutzername"
                 android:imeOptions="actionNext"
                 android:inputType="text"
                 android:nextFocusDown="@+id/etPass"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:singleLine="true"
+                android:textColor="@color/text"
+                android:textColorHint="@color/muted"
+                android:textSize="15sp" />
+
+            <EditText
+                android:id="@+id/etPass"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_input"
+                android:fontFamily="sans-serif"
+                android:hint="Server 1 – Passwort"
+                android:imeOptions="actionNext"
+                android:inputType="textPassword"
+                android:nextFocusDown="@+id/etHost2"
                 android:paddingStart="14dp"
                 android:paddingEnd="14dp"
                 android:singleLine="true"
@@ -109,17 +119,114 @@
                 style="@style/Label"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:text="Passwort" />
+                android:layout_marginTop="20dp"
+                android:text="Server 2 (Ersatz, optional)" />
 
             <EditText
-                android:id="@+id/etPass"
+                android:id="@+id/etHost2"
                 android:layout_width="match_parent"
                 android:layout_height="50dp"
                 android:layout_marginTop="8dp"
                 android:background="@drawable/bg_input"
                 android:fontFamily="sans-serif"
-                android:hint="Passwort"
+                android:hint="Server 2 – Adresse"
+                android:imeOptions="actionNext"
+                android:inputType="textUri"
+                android:nextFocusDown="@+id/etUser2"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:singleLine="true"
+                android:textColor="@color/text"
+                android:textColorHint="@color/muted"
+                android:textSize="15sp" />
+
+            <EditText
+                android:id="@+id/etUser2"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_input"
+                android:fontFamily="sans-serif"
+                android:hint="Server 2 – Benutzername"
+                android:imeOptions="actionNext"
+                android:inputType="text"
+                android:nextFocusDown="@+id/etPass2"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:singleLine="true"
+                android:textColor="@color/text"
+                android:textColorHint="@color/muted"
+                android:textSize="15sp" />
+
+            <EditText
+                android:id="@+id/etPass2"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_input"
+                android:fontFamily="sans-serif"
+                android:hint="Server 2 – Passwort"
+                android:imeOptions="actionNext"
+                android:inputType="textPassword"
+                android:nextFocusDown="@+id/etHost3"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:singleLine="true"
+                android:textColor="@color/text"
+                android:textColorHint="@color/muted"
+                android:textSize="15sp" />
+
+            <TextView
+                style="@style/Label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:text="Server 3 (Ersatz, optional)" />
+
+            <EditText
+                android:id="@+id/etHost3"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_input"
+                android:fontFamily="sans-serif"
+                android:hint="Server 3 – Adresse"
+                android:imeOptions="actionNext"
+                android:inputType="textUri"
+                android:nextFocusDown="@+id/etUser3"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:singleLine="true"
+                android:textColor="@color/text"
+                android:textColorHint="@color/muted"
+                android:textSize="15sp" />
+
+            <EditText
+                android:id="@+id/etUser3"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_input"
+                android:fontFamily="sans-serif"
+                android:hint="Server 3 – Benutzername"
+                android:imeOptions="actionNext"
+                android:inputType="text"
+                android:nextFocusDown="@+id/etPass3"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:singleLine="true"
+                android:textColor="@color/text"
+                android:textColorHint="@color/muted"
+                android:textSize="15sp" />
+
+            <EditText
+                android:id="@+id/etPass3"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_input"
+                android:fontFamily="sans-serif"
+                android:hint="Server 3 – Passwort"
                 android:imeOptions="actionDone"
                 android:inputType="textPassword"
                 android:nextFocusDown="@+id/btnLogin"

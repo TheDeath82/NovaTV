@@ -140,6 +140,8 @@ public class PlayerActivity extends Activity {
     private Models.LiveChannel currentCh = null;
     private int liveAlt = 0;
     private int liveRetries = 0;
+    private boolean serverFallbackTried = false;
+    private boolean serverCheckRunning = false;
     private boolean prepared = false;
     private boolean osdVisible = false;
     private boolean wasPaused = false;
@@ -618,6 +620,7 @@ public class PlayerActivity extends Activity {
         if (!prepared) {
             prepared = true;
             liveRetries = 0;
+            serverFallbackTried = false;
             scheduleHideOsd(4500);
             if (isProgressKind()) {
                 ui.removeCallbacks(progressTask);
@@ -635,6 +638,7 @@ public class PlayerActivity extends Activity {
                 Toast.makeText(this, "Live-Pause ist für diesen Sender nicht verfügbar.", Toast.LENGTH_LONG).show();
                 liveAlt = 0;
                 liveRetries = 0;
+                serverFallbackTried = false;
                 playCurrent();
                 return;
             }
@@ -645,6 +649,13 @@ public class PlayerActivity extends Activity {
                 return;
             }
             if (liveRetries < 2) {
+                if (!serverFallbackTried && prefs.isDirect() && prefs.getDirectServers().size() > 1) {
+                    // The active provider server may be down: check the account API in the background
+                    // (it switches to the next working server) and then play from there.
+                    serverFallbackTried = true;
+                    checkServerFallback(true, error);
+                    return;
+                }
                 liveRetries++;
                 ui.removeCallbacks(reconnectTask);
                 ui.postDelayed(reconnectTask, 1500);
@@ -652,10 +663,67 @@ public class PlayerActivity extends Activity {
             }
         }
         boolean formatError = error != null && isFormatError(error);
+        if (!"live".equals(kind) && !formatError && !serverFallbackTried
+                && prefs.isDirect() && prefs.getDirectServers().size() > 1) {
+            // Movie, series or catch-up: try the next saved server once when the active one is down.
+            serverFallbackTried = true;
+            checkServerFallback(false, error);
+            return;
+        }
+        showPlaybackErrorFinal(error, formatError);
+    }
+
+    /** Final error box after all retries and server fallback attempts failed. */
+    private void showPlaybackErrorFinal(PlaybackException error, boolean formatError) {
         String msg = formatError
                 ? "Dieses Videoformat kann die App nicht abspielen.\nVersuche es in einem anderen Player."
                 : "Der Stream konnte nicht geladen werden.\nPrüfe deine Verbindung und versuche es erneut.";
         showError(msg, true);
+    }
+
+    /**
+     * Direct mode with several servers: asks the provider API in the background whether the active
+     * server still answers. If not, Api switches to the next working server automatically and the
+     * stream starts again from there; without a switch the normal retry/error path continues.
+     */
+    private void checkServerFallback(final boolean livePlayback, final PlaybackException error) {
+        if (serverCheckRunning || destroyed) return;
+        final String wantId = curId;
+        final String wantKind = kind;
+        final int before = prefs.getDirectActiveIndex();
+        serverCheckRunning = true;
+        ui.removeCallbacks(loadTimeoutTask);
+        ui.removeCallbacks(reconnectTask);
+        buffering.setVisibility(View.VISIBLE);
+        exec.execute(() -> {
+            boolean didSwitch = false;
+            try {
+                api.ping(prefs.getServer(), prefs.getToken());
+                didSwitch = prefs.getDirectActiveIndex() != before;
+            } catch (Throwable ignored) { }
+            final boolean switched = didSwitch;
+            ui.post(() -> {
+                serverCheckRunning = false;
+                if (destroyed || !wantId.equals(curId) || !wantKind.equals(kind)) return;
+                if (switched) {
+                    serverFallbackTried = true;
+                    liveAlt = 0;
+                    liveRetries = 0;
+                    buffering.setVisibility(View.VISIBLE);
+                    if (livePlayback) {
+                        playCurrent();
+                    } else {
+                        playSingle();
+                        showOsd(true);
+                    }
+                } else if (livePlayback && liveRetries < 2) {
+                    liveRetries++;
+                    ui.postDelayed(reconnectTask, 1500);
+                } else {
+                    showPlaybackErrorFinal(error, error != null && isFormatError(error));
+                }
+            });
+        });
     }
 
     /** Codec or container problems: an external player may handle the stream. */
@@ -704,6 +772,7 @@ public class PlayerActivity extends Activity {
 
     private void retry() {
         errorBox.setVisibility(View.GONE);
+        serverFallbackTried = false;
         if ("live".equals(kind)) {
             liveAlt = 0;
             liveRetries = 0;
@@ -777,6 +846,7 @@ public class PlayerActivity extends Activity {
         zapOrd = ch.ord;
         liveAlt = 0;
         liveRetries = 0;
+        serverFallbackTried = false;
         timeshift = false;
         playCurrent();
     }
@@ -801,6 +871,7 @@ public class PlayerActivity extends Activity {
         index = newIndex;
         liveAlt = 0;
         liveRetries = 0;
+        serverFallbackTried = false;
         timeshift = false;
         playCurrent();
     }
@@ -809,6 +880,7 @@ public class PlayerActivity extends Activity {
         if (!"live".equals(kind) || !timeshift) return;
         liveAlt = 0;
         liveRetries = 0;
+        serverFallbackTried = false;
         timeshift = false;
         playCurrent();
     }
@@ -1243,6 +1315,7 @@ public class PlayerActivity extends Activity {
             if ("live".equals(kind) && !timeshift) {
                 liveAlt = 0;
                 liveRetries = 0;
+                serverFallbackTried = false;
                 playCurrent();
             } else if (prepared && player != null) {
                 player.setPlayWhenReady(true);

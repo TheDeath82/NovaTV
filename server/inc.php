@@ -34,6 +34,12 @@ function db_defaults(): array
             'default_xtream_host' => '',
             'default_xtream_user' => '',
             'default_xtream_pass' => '',
+            'default_xtream_host2' => '',
+            'default_xtream_user2' => '',
+            'default_xtream_pass2' => '',
+            'default_xtream_host3' => '',
+            'default_xtream_user3' => '',
+            'default_xtream_pass3' => '',
             'admin_user' => DEFAULT_ADMIN_USER,
             'admin_hash' => '',
             'notify_email' => '',
@@ -66,6 +72,9 @@ function device_defaults(): array
         'xtream_host2' => '',
         'xtream_user2' => '',
         'xtream_pass2' => '',
+        'xtream_host3' => '',
+        'xtream_user3' => '',
+        'xtream_pass3' => '',
         'active_provider' => 0,
     ];
 }
@@ -98,10 +107,11 @@ function db_normalize(array $db): array
         }
         $d['hidden_cats'] = $cats;
         $d['pin'] = (string)$d['pin'];
-        $d['xtream_host2'] = (string)$d['xtream_host2'];
-        $d['xtream_user2'] = (string)$d['xtream_user2'];
-        $d['xtream_pass2'] = (string)$d['xtream_pass2'];
-        $d['active_provider'] = ((int)$d['active_provider']) === 1 ? 1 : 0;
+        foreach (['xtream_host2', 'xtream_user2', 'xtream_pass2', 'xtream_host3', 'xtream_user3', 'xtream_pass3'] as $k) {
+            $d[$k] = (string)$d[$k];
+        }
+        $ap = (int)$d['active_provider'];
+        $d['active_provider'] = ($ap === 1 || $ap === 2) ? $ap : 0;
         $out['devices'][$mac] = $d;
     }
     return $out;
@@ -346,7 +356,9 @@ function device_set_active_provider(string $mac, int $idx): void
 {
     try {
         db_mutate(function (array &$db) use ($mac, $idx): void {
-            if (isset($db['devices'][$mac])) $db['devices'][$mac]['active_provider'] = $idx === 1 ? 1 : 0;
+            if (isset($db['devices'][$mac])) {
+                $db['devices'][$mac]['active_provider'] = ($idx === 1 || $idx === 2) ? $idx : 0;
+            }
         });
     } catch (Throwable $e) {
         // non-fatal
@@ -364,21 +376,34 @@ function xtream_base_url(string $host): string
 }
 
 /**
- * All usable Xtream providers for a device: primary (idx 0) first, optional
- * backup account (idx 1) second. Entries without complete credentials are skipped.
+ * All usable Xtream providers for a device: primary (idx 0), optional backup
+ * accounts (idx 1 and idx 2), all from the same provider. Entries without
+ * complete credentials are skipped.
  */
 function xtream_providers(array $dev): array
 {
     $out = [];
-    $h1 = xtream_base_url((string)($dev['xtream_host'] ?? ''));
-    $u1 = trim((string)($dev['xtream_user'] ?? ''));
-    $p1 = trim((string)($dev['xtream_pass'] ?? ''));
-    if ($h1 !== '' && $u1 !== '' && $p1 !== '') $out[] = ['idx' => 0, 'host' => $h1, 'user' => $u1, 'pass' => $p1];
-    $h2 = xtream_base_url((string)($dev['xtream_host2'] ?? ''));
-    $u2 = trim((string)($dev['xtream_user2'] ?? ''));
-    $p2 = trim((string)($dev['xtream_pass2'] ?? ''));
-    if ($h2 !== '' && $u2 !== '' && $p2 !== '') $out[] = ['idx' => 1, 'host' => $h2, 'user' => $u2, 'pass' => $p2];
+    $slots = [
+        0 => ['xtream_host', 'xtream_user', 'xtream_pass'],
+        1 => ['xtream_host2', 'xtream_user2', 'xtream_pass2'],
+        2 => ['xtream_host3', 'xtream_user3', 'xtream_pass3'],
+    ];
+    foreach ($slots as $idx => $keys) {
+        $h = xtream_base_url((string)($dev[$keys[0]] ?? ''));
+        $u = trim((string)($dev[$keys[1]] ?? ''));
+        $p = trim((string)($dev[$keys[2]] ?? ''));
+        if ($h !== '' && $u !== '' && $p !== '') {
+            $out[] = ['idx' => $idx, 'host' => $h, 'user' => $u, 'pass' => $p];
+        }
+    }
     return $out;
+}
+
+/** Wanted provider index of a device (0, 1 or 2). */
+function xtream_active_index(array $dev): int
+{
+    $want = (int)($dev['active_provider'] ?? 0);
+    return ($want === 1 || $want === 2) ? $want : 0;
 }
 
 /** Provider to use for stream redirects (honours active_provider). */
@@ -386,7 +411,7 @@ function xtream_target(array $dev): ?array
 {
     $providers = xtream_providers($dev);
     if (!$providers) return null;
-    $want = ((int)($dev['active_provider'] ?? 0)) === 1 ? 1 : 0;
+    $want = xtream_active_index($dev);
     foreach ($providers as $p) {
         if ((int)$p['idx'] === $want) return $p;
     }
@@ -421,20 +446,29 @@ function xtream_provider_request(array $prov, array $params, int $timeout): arra
 }
 
 /**
- * player_api.php with automatic fallback to the backup account. Updates the
- * device's active_provider when a different provider answers.
+ * player_api.php with automatic fallback to the backup accounts. The active
+ * provider is tried first, then the other saved servers. A working server
+ * becomes the active_provider (sticky, no automatic switch back).
  * Returns [ok, body, providerIdx, httpCode, errorKind].
  */
 function xtream_api(array $dev, array $params, int $timeout = 30): array
 {
     $providers = xtream_providers($dev);
     if (!$providers) return [false, '', 0, 0, 'not_configured'];
-    $last = [false, '', 0, 0, 'unreachable'];
+    $want = xtream_active_index($dev);
+    $ordered = [];
     foreach ($providers as $p) {
+        if ((int)$p['idx'] === $want) $ordered[] = $p;
+    }
+    foreach ($providers as $p) {
+        if ((int)$p['idx'] !== $want) $ordered[] = $p;
+    }
+    $last = [false, '', 0, 0, 'unreachable'];
+    foreach ($ordered as $p) {
         [$ok, $body, $code, $err] = xtream_provider_request($p, $params, $timeout);
         if ($ok) {
             $mac = (string)($dev['mac'] ?? '');
-            if ($mac !== '' && (int)($dev['active_provider'] ?? 0) !== (int)$p['idx']) {
+            if ($mac !== '' && $want !== (int)$p['idx']) {
                 device_set_active_provider($mac, (int)$p['idx']);
             }
             return [true, $body, (int)$p['idx'], $code, ''];

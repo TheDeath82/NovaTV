@@ -4,7 +4,7 @@ declare(strict_types=1);
 /**
  * NovaTV – admin panel
  * Login, device approval (MAC + device password), Xtream credentials per device,
- * backup account, parental lock (PIN + hidden categories), expiry dates,
+ * backup accounts (up to three servers of one provider), parental lock (PIN + hidden categories), expiry dates,
  * block/delete, default settings, activity log and backup download.
  *
  * Security: until the default admin password has been replaced the panel only
@@ -188,11 +188,12 @@ if ($method === 'POST') {
             }
         }
         $backupGiven = [];
-        foreach (['xtream_host2', 'xtream_user2', 'xtream_pass2'] as $k) {
+        foreach (['xtream_host2', 'xtream_user2', 'xtream_pass2', 'xtream_host3', 'xtream_user3', 'xtream_pass3'] as $k) {
             if (array_key_exists($k, $_POST)) $backupGiven[$k] = trim((string)$_POST[$k]);
         }
+        $activePosted = array_key_exists('active_provider', $_POST) ? (int)$_POST['active_provider'] : null;
         $err = '';
-        db_mutate(function (array &$db) use ($mac, $name, $status, $host, $user, $pass, $expires, $rotate, $pinGiven, $pin, $hiddenCats, $backupGiven, &$err): void {
+        db_mutate(function (array &$db) use ($mac, $name, $status, $host, $user, $pass, $expires, $rotate, $pinGiven, $pin, $hiddenCats, $backupGiven, $activePosted, &$err): void {
             if (!isset($db['devices'][$mac])) {
                 $err = 'Gerät nicht gefunden.';
                 return;
@@ -209,12 +210,35 @@ if ($method === 'POST') {
             if (isset($backupGiven['xtream_host2'])) $d['xtream_host2'] = substr($backupGiven['xtream_host2'], 0, 200);
             if (isset($backupGiven['xtream_user2'])) $d['xtream_user2'] = substr($backupGiven['xtream_user2'], 0, 120);
             if (isset($backupGiven['xtream_pass2'])) $d['xtream_pass2'] = substr($backupGiven['xtream_pass2'], 0, 120);
+            if (isset($backupGiven['xtream_host3'])) $d['xtream_host3'] = substr($backupGiven['xtream_host3'], 0, 200);
+            if (isset($backupGiven['xtream_user3'])) $d['xtream_user3'] = substr($backupGiven['xtream_user3'], 0, 120);
+            if (isset($backupGiven['xtream_pass3'])) $d['xtream_pass3'] = substr($backupGiven['xtream_pass3'], 0, 120);
+            // Server 2 is the first backup; Server 3 only exists together with Server 2.
             if (trim((string)$d['xtream_host2']) === '') {
                 $d['xtream_host2'] = '';
                 $d['xtream_user2'] = '';
                 $d['xtream_pass2'] = '';
-                $d['active_provider'] = 0;
             }
+            if (trim((string)$d['xtream_host3']) === '') {
+                $d['xtream_host3'] = '';
+                $d['xtream_user3'] = '';
+                $d['xtream_pass3'] = '';
+            }
+            if (trim((string)$d['xtream_host2']) === '' || trim((string)$d['xtream_user2']) === '' || trim((string)$d['xtream_pass2']) === '') {
+                $d['xtream_host3'] = '';
+                $d['xtream_user3'] = '';
+                $d['xtream_pass3'] = '';
+            }
+            $usable = [];
+            foreach ([0 => ['xtream_host', 'xtream_user', 'xtream_pass'], 1 => ['xtream_host2', 'xtream_user2', 'xtream_pass2'], 2 => ['xtream_host3', 'xtream_user3', 'xtream_pass3']] as $slot => $keys) {
+                $usable[$slot] = trim((string)$d[$keys[0]]) !== '' && trim((string)$d[$keys[1]]) !== '' && trim((string)$d[$keys[2]]) !== '';
+            }
+            $want = $activePosted !== null ? $activePosted : (int)($d['active_provider'] ?? 0);
+            if ($want !== 1 && $want !== 2) $want = 0;
+            if ($want === 1 && !$usable[1]) $want = 0;
+            if ($want === 2 && (!$usable[2] || !$usable[1])) $want = $usable[1] ? 1 : 0;
+            if (!$usable[0] && $usable[1]) $want = 1;
+            $d['active_provider'] = $want;
             if ($rotate) $d['token'] = $status === 'active' ? new_token() : '';
             elseif ($status === 'active' && ($d['token'] ?? '') === '') $d['token'] = new_token();
             log_add($db, 'save', 'Gerät gespeichert: ' . $mac . ($name !== '' ? ' (' . $name . ')' : ''));
@@ -233,13 +257,35 @@ if ($method === 'POST') {
             }
             $d = &$db['devices'][$mac];
             $s = $db['settings'];
-            if (trim((string)($d['xtream_host'] ?? '')) === '') $d['xtream_host'] = (string)$s['default_xtream_host'];
-            if (trim((string)($d['xtream_user'] ?? '')) === '') $d['xtream_user'] = (string)$s['default_xtream_user'];
-            if (trim((string)($d['xtream_pass'] ?? '')) === '') $d['xtream_pass'] = (string)$s['default_xtream_pass'];
+            if (trim((string)($d['xtream_host'] ?? '')) === '') $d['xtream_host'] = (string)($s['default_xtream_host'] ?? '');
+            if (trim((string)($d['xtream_user'] ?? '')) === '') $d['xtream_user'] = (string)($s['default_xtream_user'] ?? '');
+            if (trim((string)($d['xtream_pass'] ?? '')) === '') $d['xtream_pass'] = (string)($s['default_xtream_pass'] ?? '');
+            if (trim((string)($d['xtream_host2'] ?? '')) === '' && trim((string)($d['xtream_user2'] ?? '')) === '' && trim((string)($d['xtream_pass2'] ?? '')) === '') {
+                $d['xtream_host2'] = (string)($s['default_xtream_host2'] ?? '');
+                $d['xtream_user2'] = (string)($s['default_xtream_user2'] ?? '');
+                $d['xtream_pass2'] = (string)($s['default_xtream_pass2'] ?? '');
+            }
+            if (trim((string)($d['xtream_host3'] ?? '')) === '' && trim((string)($d['xtream_user3'] ?? '')) === '' && trim((string)($d['xtream_pass3'] ?? '')) === '') {
+                $d['xtream_host3'] = (string)($s['default_xtream_host3'] ?? '');
+                $d['xtream_user3'] = (string)($s['default_xtream_user3'] ?? '');
+                $d['xtream_pass3'] = (string)($s['default_xtream_pass3'] ?? '');
+            }
             if (trim((string)($d['xtream_host'] ?? '')) === '' || trim((string)($d['xtream_user'] ?? '')) === '' || trim((string)($d['xtream_pass'] ?? '')) === '') {
                 $err = 'Bitte zuerst Xtream-Zugangsdaten beim Gerät oder in den Einstellungen hinterlegen.';
                 return;
             }
+            // Server 3 needs a complete Server 2; an incomplete active backup falls back to Server 1.
+            if (trim((string)($d['xtream_host2'] ?? '')) === '' || trim((string)($d['xtream_user2'] ?? '')) === '' || trim((string)($d['xtream_pass2'] ?? '')) === '') {
+                $d['xtream_host3'] = '';
+                $d['xtream_user3'] = '';
+                $d['xtream_pass3'] = '';
+            }
+            $has2 = trim((string)($d['xtream_host2'] ?? '')) !== '' && trim((string)($d['xtream_user2'] ?? '')) !== '' && trim((string)($d['xtream_pass2'] ?? '')) !== '';
+            $has3 = trim((string)($d['xtream_host3'] ?? '')) !== '' && trim((string)($d['xtream_user3'] ?? '')) !== '' && trim((string)($d['xtream_pass3'] ?? '')) !== '';
+            $ap = xtream_active_index($d);
+            if ($ap === 1 && !$has2) $ap = 0;
+            if ($ap === 2 && !$has3) $ap = $has2 ? 1 : 0;
+            $d['active_provider'] = $ap;
             $d['status'] = 'active';
             if (($d['token'] ?? '') === '') $d['token'] = new_token();
             log_add($db, 'approve', 'Gerät freigegeben: ' . $mac . (($d['name'] ?? '') !== '' ? ' (' . $d['name'] . ')' : ''));
@@ -289,6 +335,12 @@ if ($method === 'POST') {
         $dh = trim((string)($_POST['default_xtream_host'] ?? ''));
         $du = trim((string)($_POST['default_xtream_user'] ?? ''));
         $dp = trim((string)($_POST['default_xtream_pass'] ?? ''));
+        $dh2 = trim((string)($_POST['default_xtream_host2'] ?? ''));
+        $du2 = trim((string)($_POST['default_xtream_user2'] ?? ''));
+        $dp2 = trim((string)($_POST['default_xtream_pass2'] ?? ''));
+        $dh3 = trim((string)($_POST['default_xtream_host3'] ?? ''));
+        $du3 = trim((string)($_POST['default_xtream_user3'] ?? ''));
+        $dp3 = trim((string)($_POST['default_xtream_pass3'] ?? ''));
         $adminUser = trim((string)($_POST['admin_user'] ?? 'admin'));
         if ($adminUser === '') $adminUser = 'admin';
         $notify = array_key_exists('notify_email', $_POST)
@@ -310,13 +362,33 @@ if ($method === 'POST') {
             flash('err', $err);
             go('index.php#settings');
         }
-        db_mutate(function (array &$db) use ($appName, $welcome, $dh, $du, $dp, $adminUser, $notify, $newPass): void {
+        db_mutate(function (array &$db) use ($appName, $welcome, $dh, $du, $dp, $dh2, $du2, $dp2, $dh3, $du3, $dp3, $adminUser, $notify, $newPass): void {
             $s = &$db['settings'];
             $s['app_name'] = substr($appName, 0, 40);
             $s['welcome_message'] = substr($welcome, 0, 300);
             $s['default_xtream_host'] = substr($dh, 0, 200);
             $s['default_xtream_user'] = substr($du, 0, 120);
             $s['default_xtream_pass'] = substr($dp, 0, 120);
+            $s['default_xtream_host2'] = substr($dh2, 0, 200);
+            $s['default_xtream_user2'] = substr($du2, 0, 120);
+            $s['default_xtream_pass2'] = substr($dp2, 0, 120);
+            $s['default_xtream_host3'] = substr($dh3, 0, 200);
+            $s['default_xtream_user3'] = substr($du3, 0, 120);
+            $s['default_xtream_pass3'] = substr($dp3, 0, 120);
+            // Server 2 is the first backup; Server 3 only exists together with a complete Server 2.
+            if ($s['default_xtream_host2'] === '' || $s['default_xtream_user2'] === '' || $s['default_xtream_pass2'] === '') {
+                $s['default_xtream_host2'] = '';
+                $s['default_xtream_user2'] = '';
+                $s['default_xtream_pass2'] = '';
+                $s['default_xtream_host3'] = '';
+                $s['default_xtream_user3'] = '';
+                $s['default_xtream_pass3'] = '';
+            }
+            if ($s['default_xtream_host3'] === '' || $s['default_xtream_user3'] === '' || $s['default_xtream_pass3'] === '') {
+                $s['default_xtream_host3'] = '';
+                $s['default_xtream_user3'] = '';
+                $s['default_xtream_pass3'] = '';
+            }
             $s['admin_user'] = substr($adminUser, 0, 60);
             $s['notify_email'] = substr($notify, 0, 190);
             if ($newPass !== '') $s['admin_hash'] = password_hash($newPass, PASSWORD_DEFAULT);
@@ -526,7 +598,7 @@ foreach ($devices as $d) {
             <form method="post" action="index.php">
                 <?= csrf_field() ?>
                 <input type="hidden" name="action" value="save_settings">
-                <?php foreach (['app_name', 'welcome_message', 'default_xtream_host', 'default_xtream_user', 'default_xtream_pass', 'admin_user', 'notify_email'] as $k): ?>
+                <?php foreach (['app_name', 'welcome_message', 'default_xtream_host', 'default_xtream_user', 'default_xtream_pass', 'default_xtream_host2', 'default_xtream_user2', 'default_xtream_pass2', 'default_xtream_host3', 'default_xtream_user3', 'default_xtream_pass3', 'admin_user', 'notify_email'] as $k): ?>
                     <input type="hidden" name="<?= h($k) ?>" value="<?= h((string)($settings[$k] ?? '')) ?>">
                 <?php endforeach; ?>
                 <div class="grid">
@@ -577,17 +649,25 @@ foreach ($devices as $d) {
                 $badgeText = $isExpired ? 'Abgelaufen' : ($st === 'active' ? 'Aktiv' : ($st === 'pending' ? 'Wartet' : 'Gesperrt'));
                 $hasPin = trim((string)($d['pin'] ?? '')) !== '';
                 $hasBackup = trim((string)($d['xtream_host2'] ?? '')) !== '';
+                $hasBackup3 = trim((string)($d['xtream_host3'] ?? '')) !== '';
+                $providers = xtream_providers($d);
+                $providerCount = count($providers);
+                $activeProv = 0;
+                foreach ($providers as $p) {
+                    if ((int)$p['idx'] === xtream_active_index($d)) $activeProv = (int)$p['idx'];
+                }
                 ?>
                 <tr>
                     <td><span class="badge <?= h($badgeClass) ?>"><?= h($badgeText) ?></span></td>
                     <td>
                         <div class="mono"><?= h($mac) ?></div>
                         <div class="muted small"><?= h(($d['name'] ?? '') !== '' ? $d['name'] : '—') ?><?= !empty($d['model']) ? ' · ' . h($d['model']) : '' ?><?= !empty($d['app_version']) ? ' · v' . h($d['app_version']) : '' ?></div>
-                        <?php if ($hasPin || $hasBackup || ((int)($d['active_provider'] ?? 0)) === 1): ?>
+                        <?php if ($hasPin || $hasBackup || $hasBackup3 || $activeProv > 0): ?>
                             <div class="badges">
                                 <?php if ($hasPin): ?><span class="badge b-pin">PIN</span><?php endif; ?>
-                                <?php if ($hasBackup): ?><span class="badge b-active">Ersatz</span><?php endif; ?>
-                                <?php if (((int)($d['active_provider'] ?? 0)) === 1): ?><span class="badge b-expired">Ersatz aktiv</span><?php endif; ?>
+                                <?php if ($hasBackup): ?><span class="badge b-active">Ersatz<?= $hasBackup3 ? ' 1+2' : '' ?></span><?php endif; ?>
+                                <?php if ($activeProv === 1): ?><span class="badge b-expired">Server 2 aktiv</span><?php endif; ?>
+                                <?php if ($activeProv === 2): ?><span class="badge b-expired">Server 3 aktiv</span><?php endif; ?>
                             </div>
                         <?php endif; ?>
                     </td>
@@ -595,7 +675,7 @@ foreach ($devices as $d) {
                     <td class="small">
                         <?php if (trim((string)($d['xtream_host'] ?? '')) !== ''): ?>
                             <div class="mono"><?= h((string)$d['xtream_host']) ?></div>
-                            <div class="muted">Benutzer: <?= h((string)($d['xtream_user'] ?? '—')) ?></div>
+                            <div class="muted">Benutzer: <?= h((string)($d['xtream_user'] ?? '—')) ?><?= $providerCount > 1 ? ' · ' . $providerCount . ' Server' : '' ?></div>
                         <?php else: ?><span class="muted">—</span><?php endif; ?>
                     </td>
                     <td class="small"><?= $exp !== '' ? h(date('d.m.Y', strtotime($exp))) : '<span class="muted">unbegrenzt</span>' ?></td>
@@ -632,6 +712,11 @@ foreach ($devices as $d) {
 
     <?php if ($editDev !== null):
         $st = (string)($editDev['status'] ?? 'pending');
+        $editProviders = xtream_providers($editDev);
+        $editActiveProv = 0;
+        foreach ($editProviders as $p) {
+            if ((int)$p['idx'] === xtream_active_index($editDev)) $editActiveProv = (int)$p['idx'];
+        }
         $hiddenCats = is_array($editDev['hidden_cats'] ?? null) ? $editDev['hidden_cats'] : [];
         $hiddenCatsText = implode(', ', $hiddenCats);
         ?>
@@ -673,20 +758,46 @@ foreach ($devices as $d) {
                 </div>
             </div>
 
-            <div class="subhead">Ersatz-Zugang (optional)</div>
-            <p class="desc">Wird automatisch verwendet, wenn der Haupt-Zugang nicht antwortet oder die Zugangsdaten ablehnt. Leer lassen = kein Ersatz-Zugang.</p>
+            <div class="subhead">Ersatz-Zugänge (optional, gleicher Anbieter)</div>
+            <p class="desc">Die App nutzt immer nur einen Server. Fällt er aus, wechselt sie automatisch zum nächsten Ersatz-Server. Der aktive Server bleibt gespeichert; ein Wechsel zurück ist hier oder in der App unter „Server wechseln“ möglich. Server 3 braucht Server 2; leere Felder = nicht genutzt.</p>
             <div class="grid">
                 <div class="field">
-                    <label for="f_host2">Ersatz Xtream Host</label>
-                    <input type="text" id="f_host2" name="xtream_host2" value="<?= h((string)($editDev['xtream_host2'] ?? '')) ?>" placeholder="http://ersatz-anbieter.de:8080">
+                    <label for="f_active">Aktiver Server</label>
+                    <select id="f_active" name="active_provider">
+                        <option value="0" <?= $editActiveProv === 0 ? 'selected' : '' ?>>Server 1 (Standard)</option>
+                        <option value="1" <?= $editActiveProv === 1 ? 'selected' : '' ?>>Server 2</option>
+                        <option value="2" <?= $editActiveProv === 2 ? 'selected' : '' ?>>Server 3</option>
+                    </select>
+                </div>
+            </div>
+            <div class="subhead" style="margin-top:14px">Server 2</div>
+            <div class="grid">
+                <div class="field">
+                    <label for="f_host2">Server 2 – Host</label>
+                    <input type="text" id="f_host2" name="xtream_host2" value="<?= h((string)($editDev['xtream_host2'] ?? '')) ?>" placeholder="http://server2-anbieter.de:8080">
                 </div>
                 <div class="field">
-                    <label for="f_user2">Ersatz Benutzername</label>
+                    <label for="f_user2">Server 2 – Benutzername</label>
                     <input type="text" id="f_user2" name="xtream_user2" value="<?= h((string)($editDev['xtream_user2'] ?? '')) ?>" autocomplete="off">
                 </div>
                 <div class="field">
-                    <label for="f_pass2">Ersatz Passwort</label>
+                    <label for="f_pass2">Server 2 – Passwort</label>
                     <input type="text" id="f_pass2" name="xtream_pass2" value="<?= h((string)($editDev['xtream_pass2'] ?? '')) ?>" autocomplete="off">
+                </div>
+            </div>
+            <div class="subhead" style="margin-top:14px">Server 3</div>
+            <div class="grid">
+                <div class="field">
+                    <label for="f_host3">Server 3 – Host</label>
+                    <input type="text" id="f_host3" name="xtream_host3" value="<?= h((string)($editDev['xtream_host3'] ?? '')) ?>" placeholder="http://server3-anbieter.de:8080">
+                </div>
+                <div class="field">
+                    <label for="f_user3">Server 3 – Benutzername</label>
+                    <input type="text" id="f_user3" name="xtream_user3" value="<?= h((string)($editDev['xtream_user3'] ?? '')) ?>" autocomplete="off">
+                </div>
+                <div class="field">
+                    <label for="f_pass3">Server 3 – Passwort</label>
+                    <input type="text" id="f_pass3" name="xtream_pass3" value="<?= h((string)($editDev['xtream_pass3'] ?? '')) ?>" autocomplete="off">
                 </div>
             </div>
 
@@ -732,7 +843,7 @@ foreach ($devices as $d) {
 
     <div class="card" id="settings">
         <h2>Einstellungen</h2>
-        <p class="desc">Standard-Xtream-Zugang: wird beim Freigeben neuer Geräte übernommen, die noch keine eigenen Zugangsdaten haben. Jedes Gerät kann danach eigene Zugangsdaten bekommen.</p>
+        <p class="desc">Standard-Xtream-Zugang: wird beim Freigeben neuer Geräte übernommen, die noch keine eigenen Zugangsdaten haben. Jedes Gerät kann danach eigene Zugangsdaten bekommen. Optional lassen sich bis zu drei Server desselben Anbieters hinterlegen.</p>
         <form method="post" action="index.php">
             <?= csrf_field() ?>
             <input type="hidden" name="action" value="save_settings">
@@ -756,6 +867,30 @@ foreach ($devices as $d) {
                 <div class="field">
                     <label for="s_dp">Standard Xtream Passwort</label>
                     <input type="text" id="s_dp" name="default_xtream_pass" value="<?= h((string)$settings['default_xtream_pass']) ?>" autocomplete="off">
+                </div>
+                <div class="field">
+                    <label for="s_dh2">Standard Server 2 – Host (optional)</label>
+                    <input type="text" id="s_dh2" name="default_xtream_host2" value="<?= h((string)($settings['default_xtream_host2'] ?? '')) ?>" placeholder="http://server2-anbieter.de:8080">
+                </div>
+                <div class="field">
+                    <label for="s_du2">Standard Server 2 – Benutzer</label>
+                    <input type="text" id="s_du2" name="default_xtream_user2" value="<?= h((string)($settings['default_xtream_user2'] ?? '')) ?>" autocomplete="off">
+                </div>
+                <div class="field">
+                    <label for="s_dp2">Standard Server 2 – Passwort</label>
+                    <input type="text" id="s_dp2" name="default_xtream_pass2" value="<?= h((string)($settings['default_xtream_pass2'] ?? '')) ?>" autocomplete="off">
+                </div>
+                <div class="field">
+                    <label for="s_dh3">Standard Server 3 – Host (optional)</label>
+                    <input type="text" id="s_dh3" name="default_xtream_host3" value="<?= h((string)($settings['default_xtream_host3'] ?? '')) ?>" placeholder="http://server3-anbieter.de:8080">
+                </div>
+                <div class="field">
+                    <label for="s_du3">Standard Server 3 – Benutzer</label>
+                    <input type="text" id="s_du3" name="default_xtream_user3" value="<?= h((string)($settings['default_xtream_user3'] ?? '')) ?>" autocomplete="off">
+                </div>
+                <div class="field">
+                    <label for="s_dp3">Standard Server 3 – Passwort</label>
+                    <input type="text" id="s_dp3" name="default_xtream_pass3" value="<?= h((string)($settings['default_xtream_pass3'] ?? '')) ?>" autocomplete="off">
                 </div>
                 <div class="field">
                     <label for="s_mail">E-Mail für Benachrichtigungen (leer = aus)</label>

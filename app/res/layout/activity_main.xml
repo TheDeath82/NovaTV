@@ -673,6 +673,13 @@
                     android:textSize="15sp" />
 
                 <Button
+                    android:id="@+id/btnAccSwitchServer"
+                    style="@style/BtnGhost"
+                    android:layout_marginTop="10dp"
+                    android:text="Server wechseln"
+                    android:visibility="gone" />
+
+                <Button
                     android:id="@+id/btnAccUpdate"
                     style="@style/BtnGhost"
                     android:layout_marginTop="10dp"

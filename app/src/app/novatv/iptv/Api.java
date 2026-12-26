@@ -18,7 +18,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -39,6 +41,42 @@ public class Api {
             super(message == null || message.isEmpty() ? code : message);
             this.code = code;
         }
+    }
+
+    /** Special action name for the XMLTV download of a direct provider (not sent as action parameter). */
+    static final String ACTION_XMLTV = "@xmltv";
+
+    /** One request target: direct provider server index (or -1 in server mode), URL and login identity. */
+    static final class RequestTarget {
+        final int providerIndex;
+        final String url;
+        final String host;
+        final String user;
+
+        RequestTarget(int providerIndex, String url, String host, String user) {
+            this.providerIndex = providerIndex;
+            this.url = url;
+            this.host = host;
+            this.user = user;
+        }
+    }
+
+    /** Called when the active direct server changes automatically (fallback). */
+    public interface DirectServerListener {
+        void onDirectServerChanged(int activeIndex);
+    }
+
+    private static final Object DIRECT_LOCK = new Object();
+    private static volatile DirectServerListener directServerListener;
+
+    /** Registers the listener for automatic direct-server changes (MainActivity); null clears it. */
+    public static void setDirectServerListener(DirectServerListener listener) {
+        directServerListener = listener;
+    }
+
+    /** Clears the listener only when it is still the given one (safe across activity recreation). */
+    public static void clearDirectServerListener(DirectServerListener listener) {
+        if (directServerListener == listener) directServerListener = null;
     }
 
     private final Context ctx;
@@ -239,19 +277,10 @@ public class Api {
         return o;
     }
 
-    /** Xtream API URL for one action (provider direct or own server), with URL-encoded parameters. */
-    public String xtreamUrl(String action, Map<String, String> params) {
-        StringBuilder sb;
-        if (prefs.isDirect()) {
-            String host = prefs.getDirectHost();
-            if (host.isEmpty()) return "";
-            sb = new StringBuilder(host).append("/player_api.php?username=").append(enc(prefs.getDirectUser()))
-                    .append("&password=").append(enc(prefs.getDirectPass()));
-            if (action != null && !action.isEmpty()) sb.append("&action=").append(enc(action));
-        } else {
-            sb = new StringBuilder(prefs.getServer()).append("/xtream.php?token=").append(enc(prefs.getToken()))
-                    .append("&action=").append(enc(action));
-        }
+    private static String directApiUrl(Prefs.DirectServer s, String action, Map<String, String> params) {
+        StringBuilder sb = new StringBuilder(s.host).append("/player_api.php?username=").append(enc(s.user))
+                .append("&password=").append(enc(s.pass));
+        if (action != null && !action.isEmpty()) sb.append("&action=").append(enc(action));
         if (params != null) {
             for (Map.Entry<String, String> e : params.entrySet()) {
                 if (e.getValue() == null) continue;
@@ -261,18 +290,116 @@ public class Api {
         return sb.toString();
     }
 
-    /** One player_api.php call with the stored direct credentials. Empty action = account info. */
-    JSONObject directCall(String action, Map<String, String> params, int readTimeoutMs) throws IOException, JSONException {
-        String host = prefs.getDirectHost();
-        if (host.isEmpty()) throw new ApiException("unauthorized", "Kein IPTV-Zugang gespeichert.");
-        String url = xtreamUrl(action, params);
-        JSONObject o = request(url, null, readTimeoutMs);
-        ApiException err = directUserError(o.optJSONObject("user_info"));
-        if (err != null) throw err;
-        if (o.has("error") && o.length() == 1) {
-            throw new ApiException("provider_error", "Der IPTV-Anbieter hat die Anfrage abgelehnt: " + o.opt("error"));
+    /**
+     * Targets for one request in the order to try: the active direct server first, then the
+     * other saved servers (fallback). Server mode has a single target. The XMLTV action returns
+     * the xmltv.php URLs of the direct servers.
+     */
+    List<RequestTarget> requestTargets(String action, Map<String, String> params) {
+        List<RequestTarget> out = new ArrayList<>();
+        if (prefs.isDirect()) {
+            List<Prefs.DirectServer> servers = prefs.getDirectServers();
+            if (servers.isEmpty()) return out;
+            int active = prefs.getDirectActiveIndex();
+            int n = servers.size();
+            for (int k = 0; k < n; k++) {
+                int idx = (active + k) % n;
+                Prefs.DirectServer s = servers.get(idx);
+                String url = ACTION_XMLTV.equals(action)
+                        ? s.host + "/xmltv.php?username=" + enc(s.user) + "&password=" + enc(s.pass)
+                        : directApiUrl(s, action, params);
+                out.add(new RequestTarget(idx, url, s.host, s.user));
+            }
+            return out;
         }
-        return o;
+        if (ACTION_XMLTV.equals(action)) return out;
+        StringBuilder sb = new StringBuilder(prefs.getServer()).append("/xtream.php?token=").append(enc(prefs.getToken()))
+                .append("&action=").append(enc(action));
+        if (params != null) {
+            for (Map.Entry<String, String> e : params.entrySet()) {
+                if (e.getValue() == null) continue;
+                sb.append('&').append(enc(e.getKey())).append('=').append(enc(e.getValue()));
+            }
+        }
+        out.add(new RequestTarget(-1, sb.toString(), null, null));
+        return out;
+    }
+
+    /**
+     * Remembers which direct server answered and tells the UI when the active server changed.
+     * The login identity is checked against the current list, so a request that started before
+     * "Zugang ändern" cannot activate a different server by its old index.
+     */
+    void targetSucceeded(RequestTarget target) {
+        if (target == null || target.providerIndex < 0 || target.host == null || !prefs.isDirect()) return;
+        final int idx = target.providerIndex;
+        boolean changed;
+        synchronized (DIRECT_LOCK) {
+            List<Prefs.DirectServer> servers = prefs.getDirectServers();
+            if (idx >= servers.size()) return;
+            Prefs.DirectServer cur = servers.get(idx);
+            if (!cur.host.equals(target.host) || (target.user != null && !cur.user.equals(target.user))) return;
+            changed = prefs.setDirectActiveIndex(idx);
+        }
+        if (changed) {
+            DirectServerListener l = directServerListener;
+            if (l != null) {
+                try { l.onDirectServerChanged(idx); } catch (Throwable ignored) { }
+            }
+        }
+    }
+
+    /** Manual server choice from the account page (locked against automatic fallback updates). */
+    boolean selectDirectServer(int idx) {
+        synchronized (DIRECT_LOCK) {
+            return prefs.setDirectActiveIndex(idx);
+        }
+    }
+
+    /** Selected active direct server index (reads the shared preferences). */
+    int activeDirectIndex() {
+        return prefs.getDirectActiveIndex();
+    }
+
+    /**
+     * One player_api.php call with the stored direct credentials. Empty action = account info.
+     * If the active server fails (unreachable, rejected credentials, error), the other saved
+     * servers are tried automatically; the first working one becomes the active server. If every
+     * server rejects the credentials, the session error is returned; if any server was merely
+     * unreachable, a normal error is returned so the saved logins are kept.
+     */
+    JSONObject directCall(String action, Map<String, String> params, int readTimeoutMs) throws IOException, JSONException {
+        List<RequestTarget> targets = requestTargets(action, params);
+        if (targets.isEmpty()) throw new ApiException("unauthorized", "Kein IPTV-Zugang gespeichert.");
+        ApiException sessionErr = null;
+        Throwable otherErr = null;
+        for (RequestTarget t : targets) {
+            try {
+                JSONObject o = request(t.url, null, readTimeoutMs);
+                ApiException err = directUserError(o.optJSONObject("user_info"));
+                if (err != null) throw err;
+                if (o.has("error") && o.length() == 1) {
+                    throw new ApiException("provider_error", "Der IPTV-Anbieter hat die Anfrage abgelehnt: " + o.opt("error"));
+                }
+                targetSucceeded(t);
+                return o;
+            } catch (ApiException ae) {
+                if (isSessionError(ae.code)) {
+                    if (sessionErr == null) sessionErr = ae;
+                } else if (otherErr == null) {
+                    otherErr = ae;
+                }
+            } catch (IOException | JSONException e) {
+                if (otherErr == null) otherErr = e;
+            }
+        }
+        if (otherErr == null && sessionErr != null) throw sessionErr;
+        if (otherErr instanceof ApiException) throw (ApiException) otherErr;
+        String msg = "Kein Server des IPTV-Anbieters ist erreichbar.";
+        if (otherErr != null && otherErr.getMessage() != null && !otherErr.getMessage().isEmpty()) {
+            msg += " (" + otherErr.getMessage() + ")";
+        }
+        throw new ApiException("server_unreachable", msg);
     }
 
     /** Account info in the same format as app.php ping (used by the Konto page). */
@@ -418,13 +545,21 @@ public class Api {
         }
     }
 
+    /** Active direct login (snapshot) or null. */
+    private Prefs.DirectServer activeDirectServer() {
+        List<Prefs.DirectServer> servers = prefs.getDirectServers();
+        if (servers.isEmpty()) return null;
+        return servers.get(prefs.getDirectActiveIndex());
+    }
+
     /** Stream URL for live, movie or series (provider direct or via the own server). */
     public String streamUrl(String kind, String id, String ext) {
         String e = (ext == null || ext.isEmpty()) ? "ts" : ext;
         if (prefs.isDirect()) {
+            Prefs.DirectServer s = activeDirectServer();
+            if (s == null) return "";
             String path = "live".equals(kind) ? "live" : ("movie".equals(kind) ? "movie" : "series");
-            return prefs.getDirectHost() + "/" + path + "/" + pathEnc(prefs.getDirectUser()) + "/"
-                    + pathEnc(prefs.getDirectPass()) + "/" + pathEnc(id) + "." + pathEnc(e);
+            return s.host + "/" + path + "/" + pathEnc(s.user) + "/" + pathEnc(s.pass) + "/" + pathEnc(id) + "." + pathEnc(e);
         }
         return prefs.getServer() + "/stream.php?token=" + enc(prefs.getToken()) + "&kind=" + enc(kind)
                 + "&id=" + enc(id) + "&ext=" + enc(e);
@@ -433,8 +568,10 @@ public class Api {
     /** Catch-up URL (provider timeshift archive directly or via the own server). */
     public String catchUpUrl(String id, String start, int durMinutes) {
         if (prefs.isDirect()) {
-            return prefs.getDirectHost() + "/timeshift/" + pathEnc(prefs.getDirectUser()) + "/"
-                    + pathEnc(prefs.getDirectPass()) + "/" + durMinutes + "/" + pathEnc(start) + "/" + pathEnc(id) + ".ts";
+            Prefs.DirectServer s = activeDirectServer();
+            if (s == null) return "";
+            return s.host + "/timeshift/" + pathEnc(s.user) + "/" + pathEnc(s.pass) + "/" + durMinutes
+                    + "/" + pathEnc(start) + "/" + pathEnc(id) + ".ts";
         }
         return prefs.getServer() + "/stream.php?token=" + enc(prefs.getToken()) + "&kind=catchup&id=" + enc(id)
                 + "&ext=ts&start=" + enc(start) + "&dur=" + durMinutes;

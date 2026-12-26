@@ -35,34 +35,135 @@ public class Prefs {
 
     public boolean isServer() { return MODE_SERVER.equals(getMode()); }
 
-    public String getDirectHost() { return sp.getString("xt_host", ""); }
+    /** Maximum number of direct provider logins (same provider, one active at a time). */
+    public static final int MAX_DIRECT_SERVERS = 3;
 
-    public String getDirectUser() { return sp.getString("xt_user", ""); }
+    /** One direct provider login (Xtream host, user name, password). */
+    public static class DirectServer {
+        public String host = "";
+        public String user = "";
+        public String pass = "";
 
-    public String getDirectPass() { return sp.getString("xt_pass", ""); }
+        public DirectServer() { }
 
-    public boolean hasDirectCreds() {
-        return !getDirectHost().isEmpty() && !getDirectUser().isEmpty() && !getDirectPass().isEmpty();
+        public DirectServer(String host, String user, String pass) {
+            this.host = host == null ? "" : host;
+            this.user = user == null ? "" : user;
+            this.pass = pass == null ? "" : pass;
+        }
+
+        public boolean isComplete() {
+            return !host.isEmpty() && !user.isEmpty() && !pass.isEmpty();
+        }
+
+        public boolean sameAccount(DirectServer o) {
+            return o != null && host.equals(o.host) && user.equals(o.user) && pass.equals(o.pass);
+        }
     }
 
-    /** Saves the direct provider login on this device and drops server-mode session data. */
-    public void saveDirect(String host, String user, String pass) {
-        sp.edit().putString("mode", MODE_DIRECT)
-                .putString("xt_host", host == null ? "" : host)
-                .putString("xt_user", user == null ? "" : user)
-                .putString("xt_pass", pass == null ? "" : pass)
-                .putString("token", "")
-                .putString("status", "")
-                .putString("pin", "")
-                .putString("hidden", "[]")
-                .putString("devname", "")
-                .putString("expires", "")
-                .remove("last_ch")
+    private static int clampDirectIndex(int idx, int count) {
+        if (count <= 0) return 0;
+        return idx < 0 || idx >= count ? 0 : idx;
+    }
+
+    /** All saved direct logins. Older app versions stored only one login (xt_host/xt_user/xt_pass). */
+    public List<DirectServer> getDirectServers() {
+        List<DirectServer> out = new ArrayList<>();
+        String raw = sp.getString("xt_servers", "");
+        if (!raw.isEmpty()) {
+            try {
+                JSONArray a = new JSONArray(raw);
+                for (int i = 0; i < a.length() && out.size() < MAX_DIRECT_SERVERS; i++) {
+                    JSONObject o = a.optJSONObject(i);
+                    if (o == null) continue;
+                    DirectServer s = new DirectServer(o.optString("host", ""), o.optString("user", ""), o.optString("pass", ""));
+                    if (s.isComplete()) out.add(s);
+                }
+            } catch (Exception ignored) { }
+            return out;
+        }
+        DirectServer legacy = new DirectServer(sp.getString("xt_host", ""), sp.getString("xt_user", ""), sp.getString("xt_pass", ""));
+        if (legacy.isComplete()) out.add(legacy);
+        return out;
+    }
+
+    /** Index of the active direct server (0 = preferred, clamped to the saved servers). */
+    public int getDirectActiveIndex() {
+        return clampDirectIndex(sp.getInt("xt_active", 0), getDirectServers().size());
+    }
+
+    /** Switches the active direct server. Returns true when the index actually changed. */
+    public boolean setDirectActiveIndex(int idx) {
+        List<DirectServer> servers = getDirectServers();
+        if (servers.isEmpty()) return false;
+        int clamped = clampDirectIndex(idx, servers.size());
+        boolean changed = clamped != getDirectActiveIndex();
+        DirectServer s = servers.get(clamped);
+        sp.edit().putInt("xt_active", clamped)
+                .putString("xt_host", s.host)
+                .putString("xt_user", s.user)
+                .putString("xt_pass", s.pass)
                 .apply();
+        return changed;
+    }
+
+    private static String directServersJson(List<DirectServer> servers) {
+        JSONArray a = new JSONArray();
+        if (servers != null) {
+            for (DirectServer s : servers) {
+                if (s == null || !s.isComplete() || a.length() >= MAX_DIRECT_SERVERS) continue;
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("host", s.host);
+                    o.put("user", s.user);
+                    o.put("pass", s.pass);
+                    a.put(o);
+                } catch (Exception ignored) { }
+            }
+        }
+        return a.toString();
+    }
+
+    /** Saves up to three direct logins on this device and drops server-mode session data. */
+    public void saveDirectServers(List<DirectServer> servers, int active) {
+        saveDirectServers(servers, active, false);
+    }
+
+    /**
+     * Saves up to three direct logins. With keepLocal the device settings of the same account
+     * (PIN, hidden categories, last channel, expiry info) stay; a new account starts clean.
+     */
+    public void saveDirectServers(List<DirectServer> servers, int active, boolean keepLocal) {
+        List<DirectServer> clean = new ArrayList<>();
+        if (servers != null) {
+            for (DirectServer s : servers) {
+                if (s != null && s.isComplete() && clean.size() < MAX_DIRECT_SERVERS) clean.add(s);
+            }
+        }
+        int idx = clampDirectIndex(active, clean.size());
+        android.content.SharedPreferences.Editor e = sp.edit()
+                .putString("mode", MODE_DIRECT)
+                .putString("xt_servers", directServersJson(clean))
+                .putInt("xt_active", idx)
+                .putString("xt_host", clean.isEmpty() ? "" : clean.get(idx).host)
+                .putString("xt_user", clean.isEmpty() ? "" : clean.get(idx).user)
+                .putString("xt_pass", clean.isEmpty() ? "" : clean.get(idx).pass)
+                .putString("token", "");
+        if (!keepLocal) {
+            e.putString("status", "")
+                    .putString("pin", "")
+                    .putString("hidden", "[]")
+                    .putString("devname", "")
+                    .putString("expires", "")
+                    .remove("last_ch");
+        }
+        e.apply();
     }
 
     public void clearDirect() {
-        sp.edit().putString("xt_host", "")
+        sp.edit().putString("xt_servers", "[]")
+                .remove("xt_active")
+                .putString("xt_host", "")
                 .putString("xt_user", "")
                 .putString("xt_pass", "")
                 .putString("status", "")
@@ -70,6 +171,25 @@ public class Prefs {
                 .putString("expires", "")
                 .remove("last_ch")
                 .apply();
+    }
+
+    public String getDirectHost() {
+        List<DirectServer> l = getDirectServers();
+        return l.isEmpty() ? "" : l.get(clampDirectIndex(sp.getInt("xt_active", 0), l.size())).host;
+    }
+
+    public String getDirectUser() {
+        List<DirectServer> l = getDirectServers();
+        return l.isEmpty() ? "" : l.get(clampDirectIndex(sp.getInt("xt_active", 0), l.size())).user;
+    }
+
+    public String getDirectPass() {
+        List<DirectServer> l = getDirectServers();
+        return l.isEmpty() ? "" : l.get(clampDirectIndex(sp.getInt("xt_active", 0), l.size())).pass;
+    }
+
+    public boolean hasDirectCreds() {
+        return !getDirectServers().isEmpty();
     }
 
     public boolean hasSession() { return !getToken().isEmpty() && !getServer().isEmpty(); }

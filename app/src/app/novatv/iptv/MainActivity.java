@@ -161,6 +161,7 @@ public class MainActivity extends Activity {
     private TextView tvAccLock;
     private Button btnAccRefresh;
     private Button btnAccServer;
+    private Button btnAccSwitchServer;
     private Button btnAccUpdate;
     private Button btnAccUpdateUrl;
     private Button btnAccLock;
@@ -240,6 +241,8 @@ public class MainActivity extends Activity {
     // local catalog refresh and background TV guide (EPG) refresh
     private volatile boolean catalogRefreshing = false;
     private long lastAutoRefreshTry = 0;
+    private Api.DirectServerListener directListener;
+    private boolean serverSwitchBusy = false;
     private long epgSeenGen = -1;
     private boolean epgForceRequested = false;
     private boolean manualEpgPending = false;
@@ -328,6 +331,10 @@ public class MainActivity extends Activity {
             return;
         }
         api = new Api(this);
+        directListener = activeIndex -> ui.post(() -> {
+            if (!destroyed) onDirectServerSwitched(activeIndex);
+        });
+        Api.setDirectServerListener(directListener);
         hiddenCats = prefs.getHiddenCats();
         countryFilter = prefs.getCountryFilter();
         ImageLoader.init(this);
@@ -387,6 +394,7 @@ public class MainActivity extends Activity {
         tvAccLock = findViewById(R.id.tvAccLock);
         btnAccRefresh = findViewById(R.id.btnAccRefresh);
         btnAccServer = findViewById(R.id.btnAccServer);
+        btnAccSwitchServer = findViewById(R.id.btnAccSwitchServer);
         btnAccUpdate = findViewById(R.id.btnAccUpdate);
         btnAccUpdateUrl = findViewById(R.id.btnAccUpdateUrl);
         btnAccLock = findViewById(R.id.btnAccLock);
@@ -483,6 +491,7 @@ public class MainActivity extends Activity {
         btnRetry.setOnClickListener(v -> retryCurrent());
         btnAccRefresh.setOnClickListener(v -> refreshPing(true));
         btnAccServer.setOnClickListener(v -> changeServerDialog());
+        btnAccSwitchServer.setOnClickListener(v -> showServerSwitchDialog());
         btnAccUpdate.setOnClickListener(v -> checkForUpdate(true));
         btnAccUpdateUrl.setOnClickListener(v -> updateUrlDialog(false));
         btnAccPin.setOnClickListener(v -> changePinDialog());
@@ -2507,7 +2516,8 @@ public class MainActivity extends Activity {
                 ? "Direkter Zugang zum IPTV-Anbieter. Die Zugangsdaten sind nur auf diesem Gerät gespeichert."
                 : "Dieses Gerät wird über seine MAC-Adresse und das Geräte-Passwort erkannt.");
         tvAccNameLabel.setText(direct ? "Benutzer" : "Gerät / Name");
-        tvAccServerLabel.setText(direct ? "Anbieter-Adresse" : "Server-Adresse");
+        int serverCount = direct ? prefs.getDirectServers().size() : 0;
+        tvAccServerLabel.setText(direct ? (serverCount > 1 ? "Anbieter-Adresse (mehrere Server)" : "Anbieter-Adresse") : "Server-Adresse");
         tvAccMac.setText(prefs.getMac());
         tvAccPw.setText(prefs.getPassword());
         tvAccServer.setText(direct ? prefs.getDirectHost() : prefs.getServer());
@@ -2979,6 +2989,21 @@ public class MainActivity extends Activity {
         }
         tvAccStatus.setText(label);
         tvAccStatus.setTextColor(color);
+        if (prefs.isDirect()) {
+            List<Prefs.DirectServer> servers = prefs.getDirectServers();
+            int activeIdx = prefs.getDirectActiveIndex();
+            boolean multi = servers.size() > 1;
+            String srvText = prefs.getDirectHost();
+            if (multi) {
+                srvText += "\nServer " + (activeIdx + 1) + " von " + servers.size() + " aktiv · bei Ausfall automatischer Wechsel";
+            }
+            tvAccServer.setText(srvText);
+            tvAccServerLabel.setText(multi ? "Anbieter-Adresse (mehrere Server)" : "Anbieter-Adresse");
+            btnAccSwitchServer.setVisibility(multi ? View.VISIBLE : View.GONE);
+        } else {
+            tvAccServer.setText(prefs.getServer());
+            btnAccSwitchServer.setVisibility(View.GONE);
+        }
         tvAccInfo.setText(prefs.isDirect()
                 ? "App: " + Config.APP_NAME + " " + Config.VERSION_NAME
                 + "\nDirekter Zugang (Xtream Codes). Die Zugangsdaten bleiben nur auf diesem Gerät gespeichert."
@@ -3121,6 +3146,88 @@ public class MainActivity extends Activity {
                 .setNegativeButton("Abbrechen", null)
                 .show();
         focusPositiveOnDpad(dlg, et);
+    }
+
+    // ---------------------------------------------------------------- direct mode: several servers
+
+    /** Opens the server list (direct mode with more than one saved server). */
+    private void showServerSwitchDialog() {
+        final List<Prefs.DirectServer> servers = prefs.getDirectServers();
+        if (servers.size() < 2) return;
+        final int active = prefs.getDirectActiveIndex();
+        CharSequence[] items = new CharSequence[servers.size()];
+        for (int i = 0; i < servers.size(); i++) {
+            Prefs.DirectServer s = servers.get(i);
+            items[i] = "Server " + (i + 1) + (i == active ? "  (aktiv)" : "") + "\n" + s.host + " · " + s.user;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Server wechseln")
+                .setItems(items, (d, which) -> switchDirectServer(which))
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    /** Tests the chosen server and makes it the active one (manual rollback). */
+    private void switchDirectServer(final int idx) {
+        final List<Prefs.DirectServer> servers = prefs.getDirectServers();
+        if (idx < 0 || idx >= servers.size()) return;
+        if (idx == prefs.getDirectActiveIndex()) {
+            Toast.makeText(this, "Server " + (idx + 1) + " ist bereits aktiv.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (serverSwitchBusy || catalogRefreshing) {
+            Toast.makeText(this, "Bitte warten, die App arbeitet noch …", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final Prefs.DirectServer s = servers.get(idx);
+        serverSwitchBusy = true;
+        Toast.makeText(this, "Server " + (idx + 1) + " wird geprüft …", Toast.LENGTH_SHORT).show();
+        exec.execute(() -> {
+            try {
+                Api.testDirectLogin(s.host, s.user, s.pass);
+                ui.post(() -> {
+                    serverSwitchBusy = false;
+                    if (destroyed) return;
+                    List<Prefs.DirectServer> now = prefs.getDirectServers();
+                    if (idx >= now.size() || !now.get(idx).sameAccount(s)) {
+                        Toast.makeText(this, "Die Serverliste hat sich geändert. Bitte erneut wählen.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    api.selectDirectServer(idx);
+                    Api.clearEpgCache(MainActivity.this);
+                    clearEpgMemory();
+                    applyAccountLabels();
+                    updateCatalogLabel();
+                    if (Catalog.hasType(MainActivity.this, Catalog.TYPE_LIVE)) startEpgBackground(true);
+                    if (Catalog.needsRefresh(MainActivity.this)) startCatalogRefresh(false);
+                    Toast.makeText(MainActivity.this, "Server " + (idx + 1) + " ist jetzt aktiv.", Toast.LENGTH_SHORT).show();
+                    refreshPing(false);
+                });
+            } catch (final Exception e) {
+                ui.post(() -> {
+                    serverSwitchBusy = false;
+                    if (!destroyed) Toast.makeText(MainActivity.this, "Server " + (idx + 1) + " nicht nutzbar: " + errorText(e), Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    /** Called when direct mode switched to another server automatically because the active one failed. */
+    private void onDirectServerSwitched(int activeIndex) {
+        if (destroyed || prefs == null) return;
+        List<Prefs.DirectServer> servers = prefs.getDirectServers();
+        int n = servers.size();
+        if (n < 2) return;
+        int active = activeIndex >= 0 && activeIndex < n ? activeIndex : prefs.getDirectActiveIndex();
+        String which = "Server " + (active + 1) + " von " + n;
+        Toast.makeText(this, which + " ist jetzt aktiv (automatischer Wechsel).", Toast.LENGTH_LONG).show();
+        // Show the user name of the new active server right away; the next ping fills the details.
+        prefs.setDevName("");
+        Api.clearEpgCache(this);
+        clearEpgMemory();
+        if (Catalog.hasType(this, Catalog.TYPE_LIVE)) startEpgBackground(true);
+        applyAccountLabels();
+        updateCatalogLabel();
     }
 
     // ---------------------------------------------------------------- local parental lock (direct mode)
@@ -3985,6 +4092,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         destroyed = true;
+        Api.clearDirectServerListener(directListener);
         ui.removeCallbacksAndMessages(null);
         exec.shutdownNow();
         super.onDestroy();

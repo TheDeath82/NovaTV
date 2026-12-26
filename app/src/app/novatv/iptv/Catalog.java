@@ -347,13 +347,66 @@ final class Catalog {
         return count;
     }
 
-    /** Streams one full list to a temp file with a hard size limit of 2 GB and reports bytes. */
+    /**
+     * Streams one full list to a temp file with a hard size limit of 2 GB and reports bytes.
+     * In direct mode the other saved servers are tried when the active server fails.
+     */
     private static void downloadList(Api api, int type, File out) throws IOException {
+        List<Api.RequestTarget> targets = api.requestTargets(LIST_ACTIONS[type], null);
+        if (targets.isEmpty()) throw new IOException("Kein IPTV-Zugang gespeichert.");
+        IOException otherErr = null;
+        IOException sessionErr = null;
+        for (Api.RequestTarget target : targets) {
+            try {
+                downloadListFrom(target.url, type, out);
+                if (!looksLikeJson(out)) throw new IOException("Die Liste enthält kein gültiges JSON.");
+                api.targetSucceeded(target);
+                return;
+            } catch (Api.ApiException ae) {
+                if (Api.isSessionError(ae.code)) {
+                    if (sessionErr == null) sessionErr = ae;
+                } else if (otherErr == null) {
+                    otherErr = ae;
+                }
+            } catch (IOException io) {
+                if (otherErr == null) otherErr = io;
+            }
+            //noinspection ResultOfMethodCallIgnored
+            out.delete();
+        }
+        // Only a session error when every server rejected the login; a dead server never logs out.
+        if (otherErr != null) throw otherErr;
+        if (sessionErr != null) throw sessionErr;
+        throw new IOException("Die Liste konnte nicht geladen werden.");
+    }
+
+    /** Quick check that the downloaded list starts with JSON (catches HTML error pages of a broken server). */
+    private static boolean looksLikeJson(File f) {
+        InputStream in = null;
+        try {
+            in = new FileInputStream(f);
+            byte[] buf = new byte[65536];
+            int n = in.read(buf);
+            int i = 0;
+            if (n >= 3 && (buf[0] & 0xFF) == 0xEF && (buf[1] & 0xFF) == 0xBB && (buf[2] & 0xFF) == 0xBF) i = 3;
+            for (; i < n; i++) {
+                byte b = buf[i];
+                if (b == ' ' || b == '\t' || b == '\r' || b == '\n') continue;
+                return b == '[' || b == '{';
+            }
+            return false;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (in != null) try { in.close(); } catch (Exception ignored) { }
+        }
+    }
+
+    private static void downloadListFrom(String url, int type, File out) throws IOException {
         HttpURLConnection c = null;
         InputStream in = null;
         OutputStream fos = null;
         try {
-            String url = api.xtreamUrl(LIST_ACTIONS[type], null);
             c = (HttpURLConnection) new URL(url).openConnection();
             c.setConnectTimeout(15000);
             c.setReadTimeout(180000);

@@ -5,8 +5,8 @@ declare(strict_types=1);
  * Stream redirect. The player requests this URL; the server checks the device
  * token and redirects (302) to the real provider stream. Provider credentials
  * appear only in this redirect URL, never in the app's API calls. Host +
- * credentials follow the device's active_provider (0 = primary account,
- * 1 = backup account).
+ * credentials follow the device's active_provider (0 = server 1, 1 = server 2,
+ * 2 = server 3). Only this one server is used for the redirect.
  *
  *   GET stream.php?token=..&kind=live|movie|series&id=123&ext=ts|mp4|mkv|m3u8
  *   GET stream.php?token=..&kind=catchup&id=123&start=YYYY-MM-DD:HH-MM&dur=60

@@ -28,8 +28,12 @@ MOCK = f"http://127.0.0.1:{MOCK_PORT}"
 
 # Set in main(): start of the current hour (used for deterministic EPG times).
 EPG_BASE = 0
+# Accounts of the mock provider: one provider, three servers with different logins.
+ACCOUNTS = {"testuser": "testpass", "testuser2": "testpass2", "testuser3": "testpass3"}
 # Request counters of the mock provider.
 HITS = {"xmltv": 0, "simple": 0, "streams": 0}
+# Player-API calls per user name (to see which server account was used).
+USER_HITS = {}
 # Set to True to make the mock XMLTV download fail (tests stale cache + backoff).
 XMLTV_BROKEN = False
 
@@ -92,7 +96,8 @@ class MockHandler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
         if u.path == "/xmltv.php":
-            if q.get("password", [""])[0] != "testpass":
+            xuser, xpass = q.get("username", [""])[0], q.get("password", [""])[0]
+            if ACCOUNTS.get(xuser) != xpass:
                 self.send_body(403, "forbidden", "text/plain")
                 return
             HITS["xmltv"] += 1
@@ -106,9 +111,11 @@ class MockHandler(BaseHTTPRequestHandler):
             return
         if u.path == "/player_api.php":
             action = q.get("action", [""])[0]
+            puser, ppass = q.get("username", [""])[0], q.get("password", [""])[0]
+            USER_HITS[puser] = USER_HITS.get(puser, 0) + 1
             if action == "":
-                data = {"user_info": {"username": q.get("username", [""])[0], "password": q.get("password", [""])[0],
-                                      "auth": 1 if q.get("password", [""])[0] == "testpass" else 0,
+                data = {"user_info": {"username": puser, "password": ppass,
+                                      "auth": 1 if ACCOUNTS.get(puser) == ppass else 0,
                                       "status": "Active", "exp_date": "1893456000", "max_connections": "2", "active_cons": "1"},
                         "server_info": {"url": "127.0.0.1", "port": str(MOCK_PORT)}}
             elif action == "get_live_categories":
@@ -244,6 +251,8 @@ def main():
     def save_settings(a, csrf, over=None):
         d = {"action": "save_settings", "csrf": csrf, "app_name": "NovaTV", "welcome_message": "Hallo Familie",
              "default_xtream_host": MOCK, "default_xtream_user": "testuser", "default_xtream_pass": "testpass",
+             "default_xtream_host2": "", "default_xtream_user2": "", "default_xtream_pass2": "",
+             "default_xtream_host3": "", "default_xtream_user3": "", "default_xtream_pass3": "",
              "admin_user": "admin", "notify_email": "", "new_password": "", "new_password2": ""}
         if over:
             d.update(over)
@@ -252,7 +261,8 @@ def main():
     def save_device(a, csrf, mac, over=None):
         d = {"action": "save_device", "csrf": csrf, "mac": mac, "name": "Wohnzimmer", "status": "active",
              "xtream_host": MOCK, "xtream_user": "testuser", "xtream_pass": "testpass", "expires": "",
-             "pin": "", "xtream_host2": "", "xtream_user2": "", "xtream_pass2": ""}
+             "pin": "", "xtream_host2": "", "xtream_user2": "", "xtream_pass2": "",
+             "xtream_host3": "", "xtream_user3": "", "xtream_pass3": ""}
         if over:
             d.update(over)
         return call(a, "/admin/index.php", d)
@@ -402,8 +412,10 @@ def main():
 
         print("[6] admin: edit device, pin, hidden categories, expiry, block")
         st, h, page = call(a, "/admin/index.php?edit=" + urllib.parse.quote(mac))
-        check(st == 200 and "Gerät bearbeiten" in page and "Ersatz-Zugang" in page and "Kindersicherung" in page,
+        check(st == 200 and "Gerät bearbeiten" in page and "Ersatz-Zugänge" in page and "Kindersicherung" in page,
               "edit form renders with parental lock + backup account sections")
+        check('name="active_provider"' in page and 'name="xtream_host3"' in page and 'name="xtream_pass3"' in page,
+              "edit form has active server select + Server 3 fields")
         check('name="pin"' in page and "Kategorien laden und auswählen" in page, "edit form has PIN field and category loader")
         st, h, text = call(a, "/admin/index.php", {"action": "test_xtream", "csrf": csrf, "test_host": MOCK, "test_user": "testuser", "test_pass": "testpass"})
         st, h, page = call(a, "/admin/index.php")
@@ -513,19 +525,111 @@ def main():
         st, h, text = call(c, f"/stream.php?token={token}&kind=live&id=101&ext=ts")
         check(st == 302 and h.get("Location") == f"{MOCK}/live/testuser/testpass/101.ts", "stream redirect uses the backup host")
         st, h, page = call(a, "/admin/index.php")
-        check("Ersatz aktiv" in page and ">Ersatz<" in page.replace("\n", ""), "admin list shows Ersatz badges")
+        check("Server 2 aktiv" in page and ">Ersatz<" in page.replace("\n", ""), "admin list shows Server 2 active + Ersatz badges")
 
         save_device(a, csrf, mac, {"pin": "1234", "status": "active", "expires": "2035-12-31",
                                    "xtream_host": MOCK, "xtream_host2": MOCK,
-                                   "xtream_user2": "testuser", "xtream_pass2": "testpass"})
+                                   "xtream_user2": "testuser", "xtream_pass2": "testpass", "active_provider": "0"})
         st, h, text = call(c, f"/xtream.php?token={token}&action=get_live_categories")
-        check(st == 200 and get_db()["devices"][mac].get("active_provider") == 0, "primary account works again -> active_provider 0")
+        check(st == 200 and get_db()["devices"][mac].get("active_provider") == 0, "admin switches back to server 1 -> active_provider 0")
         save_device(a, csrf, mac, {"pin": "1234", "status": "active", "expires": "2035-12-31",
                                    "xtream_host": MOCK, "xtream_host2": "", "xtream_user2": "", "xtream_pass2": ""})
         st, h, text = call(c, f"/xtream.php?token={token}&action=get_live_categories")
         check(st == 200 and get_db()["devices"][mac].get("xtream_host2") == "", "backup account can be cleared")
         st, r = jcall(c, "/app.php", {"action": "ping", "token": token})
         check(r.get("status") == "active", "device still active")
+
+        print("[9b] three servers: automatic fallback, sticky active server, manual switch")
+        DEAD = "http://127.0.0.1:9"
+        three = {"pin": "1234", "status": "active", "expires": "2035-12-31",
+                 "xtream_host": DEAD, "xtream_user": "testuser", "xtream_pass": "testpass",
+                 "xtream_host2": MOCK, "xtream_user2": "testuser2", "xtream_pass2": "testpass2",
+                 "xtream_host3": MOCK, "xtream_user3": "testuser3", "xtream_pass3": "testpass3"}
+        save_device(a, csrf, mac, three)
+        d = get_db()["devices"][mac]
+        check(d["xtream_host3"] == MOCK and d["xtream_user3"] == "testuser3" and d["xtream_pass3"] == "testpass3",
+              "server 3 is saved")
+        USER_HITS.clear()
+        st, h, text = call(c, f"/xtream.php?token={token}&action=get_live_categories")
+        check(st == 200 and json.loads(text)[0]["category_name"] == "Nachrichten", "server 1 down -> fallback works via server 2")
+        check(USER_HITS.get("testuser2", 0) >= 1 and USER_HITS.get("testuser3", 0) == 0, "server 2 was asked, server 3 was not")
+        check(get_db()["devices"][mac].get("active_provider") == 1, "server 2 becomes the active server (sticky)")
+        st, h, text = call(c, f"/stream.php?token={token}&kind=live&id=101&ext=ts")
+        check(st == 302 and h.get("Location") == f"{MOCK}/live/testuser2/testpass2/101.ts", "stream redirect uses server 2")
+        st, h, page = call(a, "/admin/index.php")
+        check("Server 2 aktiv" in page and "3 Server" in page, "admin list shows 'Server 2 aktiv' + '3 Server'")
+
+        USER_HITS.clear()
+        st, h, text = call(c, f"/xtream.php?token={token}&action=get_live_categories")
+        check(st == 200 and USER_HITS.get("testuser2", 0) >= 1 and USER_HITS.get("testuser3", 0) == 0,
+              "active server 2 is asked first, server 3 stays unused")
+
+        save_device(a, csrf, mac, dict(three, active_provider="2"))
+        check(get_db()["devices"][mac].get("active_provider") == 2, "admin select can set server 3 as active")
+        USER_HITS.clear()
+        st, h, text = call(c, f"/xtream.php?token={token}&action=get_live_categories")
+        check(st == 200 and USER_HITS.get("testuser3", 0) >= 1 and USER_HITS.get("testuser2", 0) == 0
+              and USER_HITS.get("testuser", 0) == 0, "active server 3 is asked directly")
+        st, h, text = call(c, f"/stream.php?token={token}&kind=live&id=101&ext=ts")
+        check(st == 302 and h.get("Location") == f"{MOCK}/live/testuser3/testpass3/101.ts", "stream redirect uses server 3")
+        st, h, page = call(a, "/admin/index.php")
+        check("Server 3 aktiv" in page, "admin list shows badge 'Server 3 aktiv'")
+        st, h, page = call(a, "/admin/index.php?edit=" + urllib.parse.quote(mac))
+        check(re.search(r'<option value="2"[^>]*selected', page) is not None, "edit form preselects server 3 as active")
+        st, r = jcall(c, f"/epg.php?token={token}&action=window&from={EPG_BASE - 3600}&to={EPG_BASE + 3600}&channels=101")
+        check(st == 200 and len(r.get("channels", {}).get("101", [])) >= 1
+              and os.path.exists(os.path.join(epg_pdir(MOCK, "testuser3"), "meta.json")),
+              "server-side EPG targets active server 3")
+
+        save_device(a, csrf, mac, dict(three, active_provider="2", xtream_host=MOCK, xtream_host2=DEAD, xtream_host3=DEAD))
+        USER_HITS.clear()
+        st, h, text = call(c, f"/xtream.php?token={token}&action=get_live_categories")
+        check(st == 200 and USER_HITS.get("testuser", 0) >= 1 and USER_HITS.get("testuser2", 0) == 0,
+              "server 3 + server 2 down -> server 1 answers")
+        check(get_db()["devices"][mac].get("active_provider") == 0, "fallback sets server 1 as active again")
+
+        save_device(a, csrf, mac, dict(three, active_provider="2", xtream_host=DEAD, xtream_host2=DEAD, xtream_host3=DEAD))
+        st, h, text = call(c, f"/xtream.php?token={token}&action=get_live_categories")
+        check(st == 502 and json.loads(text).get("error") == "xtream_unreachable", "all three servers down -> xtream_unreachable")
+        check(get_db()["devices"][mac].get("active_provider") == 2, "active server stays unchanged when all servers fail")
+
+        save_device(a, csrf, mac, {"pin": "1234", "status": "active", "expires": "2035-12-31",
+                                   "xtream_host": DEAD, "xtream_user": "testuser", "xtream_pass": "testpass",
+                                   "xtream_host2": DEAD, "xtream_user2": "testuser2", "xtream_pass2": "testpass2",
+                                   "xtream_host3": MOCK, "xtream_user3": "testuser3", "xtream_pass3": "testpass3"})
+        USER_HITS.clear()
+        st, h, text = call(c, f"/xtream.php?token={token}&action=get_live_categories")
+        check(st == 200 and USER_HITS.get("testuser3", 0) >= 1 and get_db()["devices"][mac].get("active_provider") == 2,
+              "server 1 + 2 down -> fallback to server 3, active_provider 2")
+
+        save_device(a, csrf, mac, {"pin": "1234", "status": "active", "expires": "2035-12-31",
+                                   "xtream_host": MOCK, "xtream_user": "testuser", "xtream_pass": "testpass",
+                                   "xtream_host2": "", "xtream_user2": "", "xtream_pass2": "",
+                                   "xtream_host3": MOCK, "xtream_user3": "testuser3", "xtream_pass3": "testpass3",
+                                   "active_provider": "2"})
+        d = get_db()["devices"][mac]
+        check(d["xtream_host3"] == "" and d["xtream_user3"] == "" and d["active_provider"] == 0,
+              "server 3 without server 2 is cleared, active server falls back to 0")
+
+        save_settings(a, csrf, {"default_xtream_host": MOCK, "default_xtream_user": "testuser", "default_xtream_pass": "testpass",
+                                "default_xtream_host2": MOCK, "default_xtream_user2": "testuser2", "default_xtream_pass2": "testpass2",
+                                "default_xtream_host3": MOCK, "default_xtream_user3": "testuser3", "default_xtream_pass3": "testpass3"})
+        s = get_db()["settings"]
+        check(s.get("default_xtream_user2") == "testuser2" and s.get("default_xtream_pass3") == "testpass3",
+              "default servers 2 + 3 are stored")
+        mac2 = "02:11:22:33:44:55"
+        call(a, "/admin/index.php", {"action": "approve_device", "mac": mac2, "csrf": csrf})
+        d2 = get_db()["devices"][mac2]
+        check(d2["status"] == "active" and d2["xtream_host2"] == MOCK and d2["xtream_pass3"] == "testpass3" and d2["active_provider"] == 0,
+              "approve copies default servers 2 + 3 to the device")
+        call(a, "/admin/index.php", {"action": "delete_device", "csrf": csrf, "mac": mac2})
+        check(mac2 not in get_db()["devices"], "test device removed again")
+        save_settings(a, csrf, {"default_xtream_host2": "", "default_xtream_user2": "", "default_xtream_pass2": "",
+                                "default_xtream_host3": MOCK, "default_xtream_user3": "testuser3", "default_xtream_pass3": "testpass3"})
+        s = get_db()["settings"]
+        check(s.get("default_xtream_host3") == "" and s.get("default_xtream_pass3") == "",
+              "settings: server 3 without server 2 is cleared")
+        save_settings(a, csrf)
 
         print("[10] catch-up (timeshift) redirects")
         st, h, text = call(c, f"/stream.php?token={token}&kind=catchup&id=101&start=" + urllib.parse.quote("2026-12-19:20-00") + "&dur=60")
@@ -567,7 +671,7 @@ def main():
 
         # everything unreachable -> still 200 with empty lists
         save_device(a, csrf, mac, {"pin": "1234", "status": "active", "expires": "2035-12-31", "xtream_host": "http://127.0.0.1:9"})
-        HITS["simple"] = 0
+        HITS["xmltv"] = HITS["simple"] = HITS["streams"] = 0
         st, r = epg_get({"token": token, "action": "window", "from": win_from, "to": win_to, "channels": "101,102"})
         check(st == 200 and r.get("ok") is True and r.get("channels", {}).get("101") == [] and r.get("channels", {}).get("102") == [],
               "epg with unreachable provider returns 200 with empty lists")

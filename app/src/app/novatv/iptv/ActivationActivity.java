@@ -15,14 +15,16 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Start screen: direct IPTV login like TiviMate. The provider address (Xtream
- * Codes host), user name and password are entered once and stored only on this
- * device. The own maintenance server (device approval) stays available as a
- * second option.
+ * Start screen: direct IPTV login like TiviMate. Up to three servers of the same provider
+ * (host, user name and password each) are entered once and stored only on this device.
+ * The app always uses exactly one server; if it fails, the next saved server is used.
+ * The own maintenance server (device approval) stays available as a second option.
  */
 public class ActivationActivity extends Activity {
     /** True when the form must be shown even if a direct login is already saved (Konto > Zugang ändern). */
@@ -31,9 +33,10 @@ public class ActivationActivity extends Activity {
     public static final String EXTRA_ERROR = "error";
 
     private Prefs prefs;
-    private EditText etHost;
-    private EditText etUser;
-    private EditText etPass;
+    private final EditText[] etHosts = new EditText[3];
+    private final EditText[] etUsers = new EditText[3];
+    private final EditText[] etPasses = new EditText[3];
+    private View[] fields;
     private TextView tvStatusTitle;
     private TextView tvStatus;
     private ProgressBar progress;
@@ -72,9 +75,14 @@ public class ActivationActivity extends Activity {
         }
 
         setContentView(R.layout.activity_activation);
-        etHost = findViewById(R.id.etHost);
-        etUser = findViewById(R.id.etUser);
-        etPass = findViewById(R.id.etPass);
+        int[] hostIds = {R.id.etHost, R.id.etHost2, R.id.etHost3};
+        int[] userIds = {R.id.etUser, R.id.etUser2, R.id.etUser3};
+        int[] passIds = {R.id.etPass, R.id.etPass2, R.id.etPass3};
+        for (int i = 0; i < 3; i++) {
+            etHosts[i] = findViewById(hostIds[i]);
+            etUsers[i] = findViewById(userIds[i]);
+            etPasses[i] = findViewById(passIds[i]);
+        }
         tvStatusTitle = findViewById(R.id.tvStatusTitle);
         tvStatus = findViewById(R.id.tvStatus);
         progress = findViewById(R.id.progress);
@@ -91,48 +99,58 @@ public class ActivationActivity extends Activity {
             card.setLayoutParams(lp);
         }
 
-        etHost.setText(prefs.getDirectHost());
-        etUser.setText(prefs.getDirectUser());
-        etPass.setText(prefs.getDirectPass());
+        List<Prefs.DirectServer> saved = prefs.getDirectServers();
+        for (int i = 0; i < saved.size() && i < 3; i++) {
+            etHosts[i].setText(saved.get(i).host);
+            etUsers[i].setText(saved.get(i).user);
+            etPasses[i].setText(saved.get(i).pass);
+        }
         if (error != null && !error.trim().isEmpty()) {
             showStatus("Nicht angemeldet", error, false, R.color.warn);
         } else if (edit && prefs.hasDirectCreds()) {
-            showStatus("Zugang ändern", "Adresse, Benutzername oder Passwort ändern und neu anmelden.", false, R.color.accent);
+            showStatus("Zugang ändern", "Bis zu drei Server ändern und neu anmelden. Leere Ersatz-Server bleiben ungenutzt.", false, R.color.accent);
         }
 
-        // TV remote: EditText swallows Up/Down for cursor movement, so wire the focus path explicitly.
-        View.OnKeyListener nav = (v, keyCode, event) -> {
-            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
-            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                if (v == etHost) { etUser.requestFocus(); return true; }
-                if (v == etUser) { etPass.requestFocus(); return true; }
-                if (v == etPass) { btnLogin.requestFocus(); return true; }
-                if (v == btnLogin) { btnServer.requestFocus(); return true; }
-            } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                if (v == etUser) { etHost.requestFocus(); return true; }
-                if (v == etPass) { etUser.requestFocus(); return true; }
-                if (v == btnLogin) { etPass.requestFocus(); return true; }
-                if (v == btnServer) { btnLogin.requestFocus(); return true; }
-            }
-            return false;
+        fields = new View[]{
+                etHosts[0], etUsers[0], etPasses[0],
+                etHosts[1], etUsers[1], etPasses[1],
+                etHosts[2], etUsers[2], etPasses[2],
+                btnLogin, btnServer
         };
-        etHost.setOnKeyListener(nav);
-        etUser.setOnKeyListener(nav);
-        etPass.setOnKeyListener(nav);
-        btnLogin.setOnKeyListener(nav);
-        btnServer.setOnKeyListener(nav);
+        // TV remote: EditText swallows Up/Down for cursor movement, so wire the focus path explicitly.
+        for (int i = 0; i < fields.length; i++) {
+            final int pos = i;
+            fields[i].setOnKeyListener((v, keyCode, event) -> {
+                if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && pos < fields.length - 1) {
+                    fields[pos + 1].requestFocus();
+                    return true;
+                }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_UP && pos > 0) {
+                    fields[pos - 1].requestFocus();
+                    return true;
+                }
+                return false;
+            });
+        }
+        for (int i = 0; i < 9; i++) {
+            final int pos = i;
+            ((EditText) fields[i]).setOnEditorActionListener((v, actionId, event) -> {
+                if (actionId == EditorInfo.IME_ACTION_DONE) {
+                    if (pos == 8) doLogin();
+                    else fields[pos + 1].requestFocus();
+                    return true;
+                }
+                if (actionId == EditorInfo.IME_ACTION_NEXT) {
+                    fields[pos + 1].requestFocus();
+                    return true;
+                }
+                return false;
+            });
+        }
 
         btnLogin.setOnClickListener(v -> doLogin());
-        etPass.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_DONE) {
-                doLogin();
-                return true;
-            }
-            return false;
-        });
-        btnServer.setOnClickListener(v -> {
-            startActivity(new Intent(this, ServerActivationActivity.class));
-        });
+        btnServer.setOnClickListener(v -> startActivity(new Intent(this, ServerActivationActivity.class)));
     }
 
     private static boolean isSetupLink(Intent it) {
@@ -149,54 +167,148 @@ public class ActivationActivity extends Activity {
 
     private void doLogin() {
         if (busy || destroyed) return;
-        final String host = Api.normalizeHost(etHost.getText().toString());
-        final String user = etUser.getText().toString().trim();
-        final String pass = etPass.getText().toString();
-        if (host.isEmpty()) {
-            showStatus("Adresse fehlt", "Bitte die Adresse des IPTV-Anbieters eingeben, z. B. http://anbieter.de:8080", false, R.color.warn);
-            etHost.requestFocus();
-            return;
+        final List<Prefs.DirectServer> entered = new ArrayList<>();
+        final int[] slotOf = new int[3];
+        final String[] hosts = new String[3];
+        final String[] users = new String[3];
+        final String[] passes = new String[3];
+        boolean[] any = new boolean[3];
+        for (int i = 0; i < 3; i++) {
+            // Provider hosts may be typed without "http://"; all three blocks are normalised.
+            hosts[i] = Api.normalizeHost(etHosts[i].getText().toString());
+            users[i] = etUsers[i].getText().toString().trim();
+            passes[i] = etPasses[i].getText().toString();
+            any[i] = !hosts[i].isEmpty() || !users[i].isEmpty() || !passes[i].isEmpty();
         }
-        if (user.isEmpty()) {
-            showStatus("Benutzername fehlt", "Bitte den Benutzernamen deines IPTV-Zugangs eingeben.", false, R.color.warn);
-            etUser.requestFocus();
-            return;
-        }
-        if (pass.isEmpty()) {
-            showStatus("Passwort fehlt", "Bitte das Passwort deines IPTV-Zugangs eingeben.", false, R.color.warn);
-            etPass.requestFocus();
-            return;
-        }
-        etHost.setText(host);
-        busy = true;
-        showStatus("Verbinde …", "Anmeldung beim IPTV-Anbieter: " + host, true, R.color.accent);
-        exec.execute(() -> {
-            try {
-                Api.testDirectLogin(host, user, pass);
-                ui.post(() -> {
-                    if (destroyed) return;
-                    progress.setVisibility(View.GONE);
-                    prefs.saveDirect(host, user, pass);
-                    Api.clearCache(getApplicationContext());
-                    showStatus("Angemeldet", "Zugang gespeichert. Viel Spaß mit " + Config.APP_NAME + "!", false, R.color.ok);
-                    ui.postDelayed(() -> {
-                        if (!destroyed && !isFinishing()) openMain();
-                    }, 450);
-                });
-            } catch (final Exception e) {
-                ui.post(() -> {
-                    if (destroyed) return;
-                    busy = false;
-                    progress.setVisibility(View.GONE);
-                    showStatus("Anmeldung fehlgeschlagen", loginError(e), false, R.color.danger);
-                });
+        // Server 1 is required; Server 2 and 3 are only backups. No gaps between the backups.
+        if (!any[0]) {
+            if (any[1] || any[2]) {
+                showStatus("Server 1 fehlt", "Bitte zuerst Server 1 ausfüllen. Server 2 und 3 sind nur Ersatz.", false, R.color.warn);
+            } else {
+                showStatus("Adresse fehlt", "Bitte die Adresse des IPTV-Anbieters eingeben, z. B. http://anbieter.de:8080", false, R.color.warn);
             }
+            fields[0].requestFocus();
+            return;
+        }
+        if (any[2] && !any[1]) {
+            showStatus("Server 2 fehlt", "Bitte Server 2 ausfüllen oder Server 3 leer lassen.", false, R.color.warn);
+            fields[3].requestFocus();
+            return;
+        }
+        for (int i = 0; i < 3; i++) {
+            if (!any[i]) continue;
+            String name = "Server " + (i + 1);
+            if (hosts[i].isEmpty()) {
+                if (i == 0) {
+                    showStatus("Adresse fehlt", "Bitte die Adresse des IPTV-Anbieters eingeben, z. B. http://anbieter.de:8080", false, R.color.warn);
+                } else {
+                    showStatus("Server " + (i + 1) + " unvollständig", "Bitte die Adresse für " + name + " eingeben oder die Felder leer lassen.", false, R.color.warn);
+                }
+                fields[i * 3].requestFocus();
+                return;
+            }
+            if (users[i].isEmpty()) {
+                showStatus("Benutzername fehlt", "Bitte den Benutzernamen für " + name + " eingeben.", false, R.color.warn);
+                fields[i * 3 + 1].requestFocus();
+                return;
+            }
+            if (passes[i].isEmpty()) {
+                showStatus("Passwort fehlt", "Bitte das Passwort für " + name + " eingeben.", false, R.color.warn);
+                fields[i * 3 + 2].requestFocus();
+                return;
+            }
+            etHosts[i].setText(hosts[i]);
+            slotOf[entered.size()] = i;
+            entered.add(new Prefs.DirectServer(hosts[i], users[i], passes[i]));
+        }
+
+        final List<Prefs.DirectServer> oldServers = prefs.getDirectServers();
+        final int oldActiveIdx = prefs.getDirectActiveIndex();
+        final Prefs.DirectServer oldAccount = oldServers.isEmpty() ? null : oldServers.get(oldActiveIdx);
+        final int count = entered.size();
+        // On "Zugang ändern" probe the previously active server first so the active server stays
+        // the same when it still works (no automatic switch back to Server 1).
+        final int[] probe = new int[count];
+        int preferred = -1;
+        if (oldAccount != null) {
+            for (int i = 0; i < count; i++) {
+                if (entered.get(i).sameAccount(oldAccount)) { preferred = i; break; }
+            }
+        }
+        int probePos = 0;
+        if (preferred >= 0) probe[probePos++] = preferred;
+        for (int i = 0; i < count; i++) {
+            if (i != preferred) probe[probePos++] = i;
+        }
+        busy = true;
+        showStatus("Verbinde …", count == 1
+                ? "Anmeldung beim IPTV-Anbieter: " + entered.get(0).host
+                : "Anmeldung beim IPTV-Anbieter (bis zu " + count + " Server) …", true, R.color.accent);
+        exec.execute(() -> {
+            int ok = -1;
+            String[] fails = new String[count];
+            for (int k = 0; k < count && ok < 0; k++) {
+                final int idx = probe[k];
+                final int step = k;
+                if (k > 0) {
+                    ui.post(() -> {
+                        if (!destroyed) showStatus("Verbinde …", "Server " + (slotOf[idx] + 1) + ": " + entered.get(idx).host + " (" + (step + 1) + " von " + count + ")", true, R.color.accent);
+                    });
+                }
+                try {
+                    Prefs.DirectServer s = entered.get(idx);
+                    Api.testDirectLogin(s.host, s.user, s.pass);
+                    ok = idx;
+                } catch (final Exception e) {
+                    fails[idx] = loginError(e);
+                }
+            }
+            final int okIdx = ok;
+            ui.post(() -> {
+                if (destroyed) return;
+                busy = false;
+                progress.setVisibility(View.GONE);
+                if (okIdx < 0) {
+                    StringBuilder sb = new StringBuilder();
+                    if (count == 1) {
+                        sb.append(fails[0]);
+                    } else {
+                        sb.append("Kein Server hat funktioniert.");
+                        for (int i = 0; i < count; i++) {
+                            sb.append("\nServer ").append(slotOf[i] + 1).append(": ").append(fails[i]);
+                        }
+                    }
+                    showStatus("Anmeldung fehlgeschlagen", sb.toString(), false, R.color.danger);
+                    return;
+                }
+                Prefs.DirectServer active = entered.get(okIdx);
+                boolean accountChanged = oldAccount == null || !active.sameAccount(oldAccount);
+                prefs.saveDirectServers(entered, okIdx, !accountChanged);
+                if (accountChanged) Api.clearCache(getApplicationContext());
+                StringBuilder msg = new StringBuilder();
+                if (count > 1) {
+                    msg.append("Server ").append(slotOf[okIdx] + 1).append(" von ").append(count).append(" ist aktiv.");
+                    boolean earlierFailed = false;
+                    for (int i = 0; i < okIdx; i++) {
+                        if (fails[i] != null) earlierFailed = true;
+                    }
+                    if (earlierFailed) msg.append(" Server 1 ist nicht verfügbar.");
+                } else {
+                    msg.append("Zugang gespeichert.");
+                }
+                msg.append(" Viel Spaß mit ").append(Config.APP_NAME).append("!");
+                showStatus("Angemeldet", msg.toString(), false, R.color.ok);
+                final long delay = count > 1 ? 900 : 450;
+                ui.postDelayed(() -> {
+                    if (!destroyed && !isFinishing()) openMain();
+                }, delay);
+            });
         });
     }
 
     private static String loginError(Exception e) {
         if (e instanceof Api.ApiException) return e.getMessage();
-        return "Server nicht erreichbar oder keine gültige Xtream-Codes-Adresse.\nPrüfe die Adresse und deine Internetverbindung.";
+        return "Server nicht erreichbar oder keine gültige Xtream-Codes-Adresse. Prüfe die Adresse und deine Internetverbindung.";
     }
 
     private void openMain() {

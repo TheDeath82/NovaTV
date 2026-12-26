@@ -510,13 +510,22 @@ final class DirectEpg {
     }
 
     private static boolean refreshXmltv(Context ctx, File dir) {
-        Prefs prefs = new Prefs(ctx);
+        Api api = new Api(ctx);
+        List<Api.RequestTarget> targets = api.requestTargets(Api.ACTION_XMLTV, null);
+        for (Api.RequestTarget target : targets) {
+            if (refreshXmltvFrom(ctx, target.url, dir)) {
+                api.targetSucceeded(target);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean refreshXmltvFrom(Context ctx, String url, File dir) {
         HttpURLConnection c = null;
         InputStream in = null;
         Catalog.EpgMatcher matcher = null;
         try {
-            String url = prefs.getDirectHost() + "/xmltv.php?username=" + Api.enc(prefs.getDirectUser())
-                    + "&password=" + Api.enc(prefs.getDirectPass());
             c = (HttpURLConnection) new URL(url).openConnection();
             c.setConnectTimeout(15000);
             c.setReadTimeout(120000);
