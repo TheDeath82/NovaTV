@@ -17,7 +17,9 @@ import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -35,6 +37,8 @@ import java.util.concurrent.Executors;
  * - "Receive": this device shows a QR code and waits; the other device scans it and sends.
  * - "Send": this device shows a QR code; the other device scans it and fetches the data.
  * - "Scan QR code": scans a QR code of the other device (sends or fetches automatically).
+ * - "Enter code": type the address and 8-character code shown under the QR code on the other
+ *   screen; the other device then tells whether to send or fetch.
  * The QR code only contains a local network address and a one-time token; the data itself goes
  * directly over the local network. Devices without a camera (TV, TV box) show QR codes only.
  */
@@ -43,6 +47,7 @@ public class TransferActivity extends Activity {
     private static final int PANE_START = 0;
     private static final int PANE_QR = 1;
     private static final int PANE_SCAN = 2;
+    private static final int PANE_CODE = 3;
 
     private Prefs prefs;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -51,25 +56,45 @@ public class TransferActivity extends Activity {
     private LinearLayout paneStart;
     private LinearLayout paneQr;
     private LinearLayout paneScan;
+    private LinearLayout paneCode;
+    private LinearLayout rowScanTools;
     private TextView tvSummary;
     private TextView tvStartStatus;
     private TextView tvQrTitle;
     private TextView tvQrHint;
+    private TextView tvQrAddress;
+    private TextView tvQrCode;
     private TextView tvQrStatus;
     private TextView tvScanStatus;
+    private TextView tvCodeStatus;
     private ImageView ivQr;
     private SurfaceView scanPreview;
     private Button btnShowRecv;
     private Button btnShowSend;
     private Button btnScan;
+    private Button btnEnterCode;
+    private Button btnEnterCodeScan;
+    private Button btnScanAgain;
+    private Button btnTorch;
+    private Button btnFront;
     private Button btnBack;
+    private Button btnCodeConnect;
+    private EditText etAddress;
+    private EditText etCode;
 
     private int pane = PANE_START;
     private boolean destroyed = false;
     private volatile boolean resumed = false;
     private boolean preparing = false;
+    private boolean netBusy = false;
     private boolean hasCamera = false;
     private String deviceLabel = "";
+
+    // async work: every new action increments opSeq and drops old callbacks
+    private int opSeq = 0;
+
+    // manual code entry
+    private boolean codeConnecting = false;
 
     // QR session (local server)
     private Transfer.TransferServer server;
@@ -77,12 +102,21 @@ public class TransferActivity extends Activity {
     // camera scanner
     private HandlerThread cameraThread;
     private Handler cameraHandler;
-    private volatile Camera camera;
+    private Camera camera;                  // camera thread only
+    private int handledEpoch = -1;          // camera thread only
+    private final Object cameraLock = new Object();
     private volatile boolean scanActive = false;
-    private volatile boolean cameraOpening = false;
-    private volatile boolean decodeBusy = false;
-    private volatile boolean qrHandled = false;
+    private volatile int scanEpoch = 0;
+    private volatile int cameraGen = 0;
+    private volatile boolean cameraReady = false;
+    private volatile boolean torchAvailable = false;
+    private volatile boolean torchOn = false;
     private boolean surfaceReady = false;
+    private int frontCameraId = -1;
+    private int backCameraId = -1;
+    private boolean hasFrontCamera = false;
+    private boolean hasBackCamera = false;
+    private boolean useFrontCamera = false;
 
     private final Runnable qrTimeout = new Runnable() {
         @Override
@@ -156,18 +190,31 @@ public class TransferActivity extends Activity {
         paneStart = findViewById(R.id.paneStart);
         paneQr = findViewById(R.id.paneQr);
         paneScan = findViewById(R.id.paneScan);
+        paneCode = findViewById(R.id.paneCode);
+        rowScanTools = findViewById(R.id.rowScanTools);
         tvSummary = findViewById(R.id.tvTransferSummary);
         tvStartStatus = findViewById(R.id.tvStartStatus);
         tvQrTitle = findViewById(R.id.tvQrTitle);
         tvQrHint = findViewById(R.id.tvQrHint);
+        tvQrAddress = findViewById(R.id.tvQrAddress);
+        tvQrCode = findViewById(R.id.tvQrCode);
         tvQrStatus = findViewById(R.id.tvQrStatus);
         tvScanStatus = findViewById(R.id.tvScanStatus);
+        tvCodeStatus = findViewById(R.id.tvCodeStatus);
         ivQr = findViewById(R.id.ivQr);
         scanPreview = findViewById(R.id.scanPreview);
         btnShowRecv = findViewById(R.id.btnShowRecv);
         btnShowSend = findViewById(R.id.btnShowSend);
         btnScan = findViewById(R.id.btnScan);
+        btnEnterCode = findViewById(R.id.btnEnterCode);
+        btnEnterCodeScan = findViewById(R.id.btnEnterCodeScan);
+        btnScanAgain = findViewById(R.id.btnScanAgain);
+        btnTorch = findViewById(R.id.btnTorch);
+        btnFront = findViewById(R.id.btnFront);
         btnBack = findViewById(R.id.btnTransferBack);
+        btnCodeConnect = findViewById(R.id.btnCodeConnect);
+        etAddress = findViewById(R.id.etCodeAddress);
+        etCode = findViewById(R.id.etCode);
 
         float density = getResources().getDisplayMetrics().density;
         int screenWdp = (int) (getResources().getDisplayMetrics().widthPixels / density);
@@ -180,10 +227,24 @@ public class TransferActivity extends Activity {
 
         hasCamera = detectCamera();
         btnScan.setVisibility(hasCamera ? View.VISIBLE : View.GONE);
+        updateScanControls();
 
         btnShowRecv.setOnClickListener(v -> startQr(false));
         btnShowSend.setOnClickListener(v -> startQr(true));
         btnScan.setOnClickListener(v -> onScanClicked());
+        btnEnterCode.setOnClickListener(v -> openCodePane());
+        btnEnterCodeScan.setOnClickListener(v -> openCodePane());
+        btnScanAgain.setOnClickListener(v -> onScanAgain());
+        btnTorch.setOnClickListener(v -> toggleTorch());
+        btnFront.setOnClickListener(v -> onFrontClicked());
+        btnCodeConnect.setOnClickListener(v -> onCodeConnect());
+        etCode.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                onCodeConnect();
+                return true;
+            }
+            return false;
+        });
         btnBack.setOnClickListener(v -> handleBack());
 
         scanPreview.getHolder().addCallback(surfaceCallback);
@@ -204,9 +265,28 @@ public class TransferActivity extends Activity {
     private boolean detectCamera() {
         try {
             // The real camera count decides: TV devices may list the camera feature without a camera.
-            return Camera.getNumberOfCameras() > 0;
+            int count = Camera.getNumberOfCameras();
+            Camera.CameraInfo info = new Camera.CameraInfo();
+            for (int i = 0; i < count; i++) {
+                Camera.getCameraInfo(i, info);
+                if (info.facing == Camera.CameraInfo.CAMERA_FACING_FRONT && frontCameraId < 0) {
+                    frontCameraId = i;
+                } else if (info.facing == Camera.CameraInfo.CAMERA_FACING_BACK && backCameraId < 0) {
+                    backCameraId = i;
+                }
+            }
+            if (count > 0 && frontCameraId < 0 && backCameraId < 0) backCameraId = 0;
+            hasFrontCamera = frontCameraId >= 0;
+            hasBackCamera = backCameraId >= 0;
+            useFrontCamera = !hasBackCamera && hasFrontCamera;
+            return count > 0;
         } catch (Throwable t) {
-            return getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY);
+            if (getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+                backCameraId = 0;
+                hasBackCamera = true;
+                return true;
+            }
+            return false;
         }
     }
 
@@ -259,10 +339,15 @@ public class TransferActivity extends Activity {
         paneStart.setVisibility(which == PANE_START ? View.VISIBLE : View.GONE);
         paneQr.setVisibility(which == PANE_QR ? View.VISIBLE : View.GONE);
         paneScan.setVisibility(which == PANE_SCAN ? View.VISIBLE : View.GONE);
+        paneCode.setVisibility(which == PANE_CODE ? View.VISIBLE : View.GONE);
         btnBack.setText(which == PANE_START ? Loc.t("Zurück", "Back") : Loc.t("Abbrechen", "Cancel"));
         if (which == PANE_START) {
             btnShowRecv.post(() -> {
                 if (!destroyed && pane == PANE_START && btnShowRecv.getVisibility() == View.VISIBLE) btnShowRecv.requestFocus();
+            });
+        } else if (which == PANE_CODE) {
+            etAddress.post(() -> {
+                if (!destroyed && pane == PANE_CODE) etAddress.requestFocus();
             });
         } else {
             btnBack.post(() -> {
@@ -271,10 +356,20 @@ public class TransferActivity extends Activity {
         }
     }
 
-    /** Shows the start pane and stops every running session. */
-    private void showStartPane() {
+    /** Stops running sessions and invalidates pending callbacks before a pane change. */
+    private void stopActiveWork() {
         cancelQrSession(true);
         closeScan();
+        opSeq++;
+        netBusy = false;
+        preparing = false;
+        codeConnecting = false;
+        btnCodeConnect.setEnabled(true);
+    }
+
+    /** Shows the start pane and stops every running session. */
+    private void showStartPane() {
+        stopActiveWork();
         refreshSummary();
         showPane(PANE_START);
     }
@@ -288,14 +383,96 @@ public class TransferActivity extends Activity {
     }
 
     private void handleBack() {
-        if (pane == PANE_QR || pane == PANE_SCAN) {
-            cancelQrSession(true);
-            closeScan();
+        if (pane != PANE_START) {
             showStartPane();
             showStartStatus(null, 0);
             return;
         }
         finish();
+    }
+
+    // ------------------------------------------------------------ manual code entry
+
+    private void openCodePane() {
+        if (destroyed) return;
+        stopActiveWork();
+        etAddress.setText("");
+        etCode.setText("");
+        showStartStatus(null, 0);
+        showCodeStatus(null, 0);
+        showPane(PANE_CODE);
+    }
+
+    private void showCodeStatus(String msg, int colorRes) {
+        if (msg == null || msg.trim().isEmpty()) {
+            tvCodeStatus.setVisibility(View.GONE);
+            tvCodeStatus.setText("");
+            return;
+        }
+        tvCodeStatus.setText(msg);
+        if (colorRes != 0) tvCodeStatus.setTextColor(getResources().getColor(colorRes));
+        tvCodeStatus.setVisibility(View.VISIBLE);
+    }
+
+    private void onCodeConnect() {
+        if (destroyed || pane != PANE_CODE || codeConnecting) return;
+        String address = etAddress.getText().toString();
+        String code = etCode.getText().toString();
+        final Transfer.QrInfo qr = Transfer.parseManual(address, code);
+        if (qr == null) {
+            String msg = Transfer.parseAddress(address) == null
+                    ? Loc.t("Bitte die Adresse mit Port eintragen, z. B. 192.168.1.20:41234.",
+                            "Please enter the address with port, e.g. 192.168.1.20:41234.")
+                    : Loc.t("Bitte den 8-Zeichen-Code prüfen, z. B. K7Q2 M9XD.",
+                            "Please check the 8-character code, e.g. K7Q2 M9XD.");
+            showCodeStatus(msg, R.color.danger);
+            return;
+        }
+        etCode.setText(Transfer.formatCode(qr.token));
+        codeConnecting = true;
+        btnCodeConnect.setEnabled(false);
+        showCodeStatus(Loc.t("Verbinde …", "Connecting …"), R.color.accent);
+        final int op = ++opSeq;
+        exec.execute(() -> {
+            Transfer.QrInfo info = null;
+            String err = null;
+            try {
+                info = Transfer.fetchInfo(qr);
+            } catch (Exception e) {
+                err = codeErrorText(e);
+            }
+            final Transfer.QrInfo fInfo = info;
+            final String fErr = err;
+            ui.post(() -> {
+                if (destroyed || isFinishing() || pane != PANE_CODE || op != opSeq) return;
+                codeConnecting = false;
+                btnCodeConnect.setEnabled(true);
+                if (fInfo == null) {
+                    showCodeStatus(fErr != null ? fErr : codeErrorText(null), R.color.danger);
+                    return;
+                }
+                showStartPane();
+                handleInfo(fInfo);
+            });
+        });
+    }
+
+    private static String codeErrorText(Exception e) {
+        String m = e == null ? "" : String.valueOf(e.getMessage());
+        if ("http_403".equals(m)) {
+            return Loc.t("Der Code ist falsch oder abgelaufen. Bitte auf dem anderen Gerät einen neuen Code zeigen.",
+                    "The code is wrong or expired. Show a new code on the other device.");
+        }
+        if ("http_404".equals(m) || "http_400".equals(m) || "http_413".equals(m)) {
+            return Loc.t("Das andere Gerät hat die Anfrage abgelehnt. Bitte Adresse und Code prüfen.",
+                    "The other device rejected the request. Please check the address and code.");
+        }
+        if ("bad_info".equals(m)) {
+            return Loc.t("Das andere Gerät hat eine ungültige Antwort gegeben. Bitte Adresse und Code prüfen.",
+                    "The other device gave an invalid answer. Please check the address and code.");
+        }
+        return Loc.t("Keine Verbindung. Bitte Adresse prüfen und ob beide Geräte im selben WLAN sind.",
+                "No connection. Please check the address and that both devices are on the same Wi-Fi.");
     }
 
     @Override
@@ -309,8 +486,9 @@ public class TransferActivity extends Activity {
         DisplayMetrics dm = getResources().getDisplayMetrics();
         int w = dm.widthPixels;
         int h = dm.heightPixels;
-        int qr = (int) Math.min(w * 0.62f, h * 0.42f);
-        int min = Math.round(180 * dm.density);
+        // Height 30% leaves room for the code and address under the QR code on TV screens.
+        int qr = (int) Math.min(w * 0.62f, h * 0.30f);
+        int min = Math.round(160 * dm.density);
         int max = Math.round(640 * dm.density);
         if (qr < min) qr = Math.min(min, Math.min(w, h) - 48);
         if (qr > max) qr = max;
@@ -332,6 +510,8 @@ public class TransferActivity extends Activity {
             return;
         }
         preparing = true;
+        netBusy = false;
+        final int op = ++opSeq;
         final String token = Transfer.randomToken();
         final String payloadJson = sendMode ? prefs.buildTransfer(deviceLabel).toString() : null;
         final int qrPx = qrSizePx();
@@ -339,7 +519,7 @@ public class TransferActivity extends Activity {
             Transfer.TransferServer srv = null;
             Bitmap bmp = null;
             try {
-                srv = Transfer.startServer(sendMode, token, payloadJson, serverListener);
+                srv = Transfer.startServer(sendMode, token, payloadJson, deviceLabel, serverListener);
                 String content = Transfer.buildQrContent(sendMode, hosts, srv.getPort(), token, deviceLabel);
                 bmp = Transfer.qrBitmap(content, qrPx);
             } catch (final Exception e) {
@@ -348,21 +528,22 @@ public class TransferActivity extends Activity {
             final Transfer.TransferServer fs = srv;
             final Bitmap fb = bmp;
             ui.post(() -> {
-                preparing = false;
-                if (destroyed || fs == null || fb == null) {
+                if (op == opSeq) preparing = false;
+                if (op != opSeq) {
                     if (fs != null) fs.stop();
-                    if (!destroyed) {
-                        showStartPane();
-                        showStartStatus(Loc.t("QR-Code konnte nicht erstellt werden. Bitte erneut versuchen.",
-                                "The QR code could not be created. Please try again."), R.color.danger);
-                    }
                     return;
                 }
-                if (pane != PANE_START) {
-                    fs.stop();
+                if (destroyed) {
+                    if (fs != null) fs.stop();
                     return;
                 }
-                if (!resumed) {
+                if (fs == null || fb == null) {
+                    showStartPane();
+                    showStartStatus(Loc.t("QR-Code konnte nicht erstellt werden. Bitte erneut versuchen.",
+                            "The QR code could not be created. Please try again."), R.color.danger);
+                    return;
+                }
+                if (!resumed || pane != PANE_START) {
                     // The screen was left while the QR code was being prepared: do not keep a server open.
                     fs.stop();
                     showStartPane();
@@ -378,8 +559,10 @@ public class TransferActivity extends Activity {
                 ivQr.setImageBitmap(fb);
                 tvQrTitle.setText(sendMode ? Loc.t("Daten senden", "Send data") : Loc.t("Daten empfangen", "Receive data"));
                 tvQrHint.setText(sendMode ? R.string.transfer_qr_hint_send : R.string.transfer_qr_hint_recv);
+                tvQrAddress.setText(Loc.t("Adresse: ", "Address: ") + hosts.get(0) + ":" + fs.getPort());
+                tvQrCode.setText(Loc.t("Code: ", "Code: ") + Transfer.formatCode(token));
                 tvQrStatus.setTextColor(getResources().getColor(R.color.accent_light));
-                tvQrStatus.setText(Loc.t("Warte auf Scan …", "Waiting for scan …"));
+                tvQrStatus.setText(Loc.t("Warte auf das andere Gerät …", "Waiting for the other device …"));
                 showPane(PANE_QR);
                 ui.removeCallbacks(qrTimeout);
                 ui.postDelayed(qrTimeout, Transfer.SESSION_TIMEOUT_MS);
@@ -394,7 +577,6 @@ public class TransferActivity extends Activity {
             clean = Prefs.sanitizeTransfer(new JSONObject(json));
         } catch (Exception ignored) { }
         if (clean == null) {
-            showStartPane();
             showStartStatus(Loc.t("Ungültige Daten empfangen. Nichts geändert.", "Invalid data received. Nothing changed."), R.color.danger);
             return;
         }
@@ -484,128 +666,207 @@ public class TransferActivity extends Activity {
             startScan();
         } else {
             showStartPane();
-            showStartStatus(Loc.t("Ohne Kamera-Erlaubnis kann kein QR-Code gescannt werden. QR-Codes anzeigen geht weiterhin.",
-                    "Without camera permission no QR code can be scanned. Showing QR codes still works."), R.color.warn);
+            showStartStatus(Loc.t("Ohne Kamera-Erlaubnis kann kein QR-Code gescannt werden. QR-Codes anzeigen und Code eintippen gehen weiterhin.",
+                    "Without camera permission no QR code can be scanned. Showing QR codes and entering the code still work."), R.color.warn);
         }
     }
 
     private void startScan() {
         if (destroyed) return;
-        cancelQrSession(true);
+        stopActiveWork();
         scanActive = true;
-        qrHandled = false;
-        decodeBusy = false;
-        surfaceReady = scanPreview.getHolder().getSurface() != null && scanPreview.getHolder().getSurface().isValid();
+        scanEpoch++;
         ivQr.setImageDrawable(null);
+        showScanSearching();
+        surfaceReady = scanPreview.getHolder().getSurface() != null && scanPreview.getHolder().getSurface().isValid();
+        showPane(PANE_SCAN);
+        updateScanControls();
+        if (surfaceReady && resumed) openCamera();
+    }
+
+    private void showScanSearching() {
         tvScanStatus.setTextColor(getResources().getColor(R.color.accent_light));
         tvScanStatus.setText(Loc.t("Suche QR-Code …", "Looking for QR code …"));
-        showPane(PANE_SCAN);
-        if (surfaceReady && resumed) openCamera();
     }
 
     private void closeScan() {
         scanActive = false;
-        qrHandled = true;
+        scanEpoch++;
         stopCamera();
     }
 
+    private void updateScanControls() {
+        boolean torchShown = cameraReady && torchAvailable;
+        btnTorch.setVisibility(torchShown ? View.VISIBLE : View.GONE);
+        btnTorch.setText(torchOn ? R.string.transfer_torch_off : R.string.transfer_torch_on);
+        boolean switchShown = cameraReady && hasFrontCamera && hasBackCamera;
+        btnFront.setVisibility(switchShown ? View.VISIBLE : View.GONE);
+        btnFront.setText(useFrontCamera ? R.string.transfer_back_camera : R.string.transfer_front_camera);
+        rowScanTools.setVisibility(torchShown || switchShown ? View.VISIBLE : View.GONE);
+    }
+
+    private void onScanAgain() {
+        if (destroyed || pane != PANE_SCAN || !scanActive) return;
+        scanEpoch++;
+        showScanSearching();
+        surfaceReady = scanPreview.getHolder().getSurface() != null && scanPreview.getHolder().getSurface().isValid();
+        updateScanControls();
+        if (!cameraReady && resumed && surfaceReady && hasCameraPermission()) openCamera();
+    }
+
+    private void toggleTorch() {
+        if (destroyed || !cameraReady || !torchAvailable) return;
+        final Handler h = cameraHandler;
+        if (h == null) return;
+        h.post(() -> {
+            if (camera == null || !torchAvailable || !scanActive) return;
+            boolean want = !torchOn;
+            boolean ok = false;
+            try {
+                Camera.Parameters p = camera.getParameters();
+                List<String> modes = p.getSupportedFlashModes();
+                if (modes != null && modes.contains(Camera.Parameters.FLASH_MODE_TORCH)) {
+                    p.setFlashMode(want ? Camera.Parameters.FLASH_MODE_TORCH : Camera.Parameters.FLASH_MODE_OFF);
+                    camera.setParameters(p);
+                    ok = true;
+                }
+            } catch (Throwable ignored) { }
+            if (ok) {
+                torchOn = want;
+            } else {
+                torchOn = false;
+                torchAvailable = false;
+            }
+            ui.post(() -> {
+                if (!destroyed) updateScanControls();
+            });
+        });
+    }
+
+    private void onFrontClicked() {
+        if (destroyed || pane != PANE_SCAN || !scanActive || !cameraReady || !hasFrontCamera || !hasBackCamera) return;
+        useFrontCamera = !useFrontCamera;
+        scanEpoch++;
+        showScanSearching();
+        stopCamera();
+        if (resumed && surfaceReady && hasCameraPermission()) openCamera();
+    }
+
     private void openCamera() {
-        if (destroyed || camera != null || cameraOpening || !scanActive || !hasCameraPermission()) return;
-        if (cameraThread == null || cameraHandler == null) {
+        if (destroyed || !scanActive || !resumed || pane != PANE_SCAN || !surfaceReady || !hasCameraPermission()) return;
+        if (cameraReady) return;
+        if (cameraThread == null) {
             cameraThread = new HandlerThread("novatv-qr-camera");
             cameraThread.start();
             cameraHandler = new Handler(cameraThread.getLooper());
         }
-        cameraOpening = true;
+        final int gen = cameraGen;
+        final boolean front = useFrontCamera;
         final SurfaceHolder holder = scanPreview.getHolder();
-        cameraHandler.post(() -> {
-            if (!scanActive || !resumed) {
-                cameraOpening = false;
+        cameraHandler.post(() -> openCameraOnThread(gen, front, holder));
+    }
+
+    private void openCameraOnThread(int gen, boolean front, SurfaceHolder holder) {
+        if (gen != cameraGen || !scanActive || camera != null) return;
+        Camera cam = null;
+        boolean supportsTorch = false;
+        try {
+            int count = Camera.getNumberOfCameras();
+            if (count <= 0) throw new IllegalStateException("no_camera");
+            Camera.CameraInfo info = new Camera.CameraInfo();
+            int chosen = front && frontCameraId >= 0 ? frontCameraId : backCameraId;
+            if (chosen < 0) chosen = frontCameraId >= 0 ? frontCameraId : 0;
+            if (chosen < 0 || chosen >= count) throw new IllegalStateException("no_camera");
+            Camera.getCameraInfo(chosen, info);
+            cam = Camera.open(chosen);
+            Camera.Parameters p = cam.getParameters();
+            if (p == null) throw new IllegalStateException("no_parameters");
+            Camera.Size size = choosePreviewSize(p.getSupportedPreviewSizes());
+            int pw;
+            int ph;
+            if (size != null) {
+                p.setPreviewSize(size.width, size.height);
+                pw = size.width;
+                ph = size.height;
+            } else if (p.getPreviewSize() != null) {
+                pw = p.getPreviewSize().width;
+                ph = p.getPreviewSize().height;
+            } else {
+                throw new IllegalStateException("no_preview_size");
+            }
+            List<String> modes = p.getSupportedFocusModes();
+            if (modes != null) {
+                if (modes.contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)) {
+                    p.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
+                } else if (modes.contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO)) {
+                    p.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO);
+                } else if (modes.contains(Camera.Parameters.FOCUS_MODE_AUTO)) {
+                    p.setFocusMode(Camera.Parameters.FOCUS_MODE_AUTO);
+                }
+            }
+            List<String> flashModes = p.getSupportedFlashModes();
+            supportsTorch = flashModes != null && flashModes.contains(Camera.Parameters.FLASH_MODE_TORCH);
+            if (supportsTorch) {
+                try { p.setFlashMode(Camera.Parameters.FLASH_MODE_OFF); } catch (Throwable ignored) { }
+            }
+            cam.setParameters(p);
+            cam.setDisplayOrientation(displayOrientation(info));
+            cam.setPreviewDisplay(holder);
+            final int fw = pw;
+            final int fh = ph;
+            final Camera opened = cam;
+            cam.setPreviewCallback((data, c) -> onPreviewFrame(gen, opened, fw, fh, data));
+            boolean stale = true;
+            synchronized (cameraLock) {
+                if (gen == cameraGen && scanActive && camera == null) {
+                    camera = cam;
+                    handledEpoch = -1;
+                    cameraReady = true;
+                    torchAvailable = supportsTorch;
+                    torchOn = false;
+                    stale = false;
+                }
+            }
+            if (stale) {
+                releaseCameraQuietly(cam);
                 return;
             }
-            Camera cam = null;
-            int pw = 0;
-            int ph = 0;
-            try {
-                int count = Camera.getNumberOfCameras();
-                if (count <= 0) throw new IllegalStateException("no_camera");
-                Camera.CameraInfo info = new Camera.CameraInfo();
-                int chosen = 0;
-                for (int i = 0; i < count; i++) {
-                    Camera.getCameraInfo(i, info);
-                    if (info.facing == Camera.CameraInfo.CAMERA_FACING_BACK) {
-                        chosen = i;
-                        break;
-                    }
+            cam.startPreview();
+        } catch (Throwable t) {
+            synchronized (cameraLock) {
+                if (camera == cam) camera = null;
+                if (gen == cameraGen) {
+                    cameraReady = false;
+                    torchAvailable = false;
+                    torchOn = false;
                 }
-                Camera.getCameraInfo(chosen, info);
-                cam = Camera.open(chosen);
-                Camera.Parameters p = cam.getParameters();
-                if (p == null) throw new IllegalStateException("no_parameters");
-                Camera.Size size = choosePreviewSize(p.getSupportedPreviewSizes());
-                if (size != null) {
-                    p.setPreviewSize(size.width, size.height);
-                    pw = size.width;
-                    ph = size.height;
-                } else if (p.getPreviewSize() != null) {
-                    pw = p.getPreviewSize().width;
-                    ph = p.getPreviewSize().height;
-                } else {
-                    throw new IllegalStateException("no_preview_size");
-                }
-                List<String> modes = p.getSupportedFocusModes();
-                if (modes != null) {
-                    if (modes.contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)) {
-                        p.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
-                    } else if (modes.contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO)) {
-                        p.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO);
-                    } else if (modes.contains(Camera.Parameters.FOCUS_MODE_AUTO)) {
-                        p.setFocusMode(Camera.Parameters.FOCUS_MODE_AUTO);
-                    }
-                }
-                cam.setParameters(p);
-                cam.setDisplayOrientation(displayOrientation(info));
-                cam.setPreviewDisplay(holder);
-                final int fw = pw;
-                final int fh = ph;
-                cam.setPreviewCallback((data, c) -> {
-                    if (!scanActive || qrHandled || decodeBusy || data == null) return;
-                    decodeBusy = true;
-                    String text = null;
-                    try {
-                        text = Transfer.decodeQr(data, fw, fh, false);
-                    } finally {
-                        decodeBusy = false;
-                    }
-                    if (text != null) {
-                        qrHandled = true;
-                        final String hit = text;
-                        ui.post(() -> onQrScanned(hit));
-                    }
-                });
-                if (!scanActive || !resumed) {
-                    releaseCameraQuietly(cam);
-                    cam = null;
-                } else {
-                    cam.startPreview();
-                }
-            } catch (Throwable t) {
-                if (cam != null) releaseCameraQuietly(cam);
-                cam = null;
             }
-            final Camera opened = cam;
-            cameraOpening = false;
-            if (opened != null) {
-                camera = opened;
-            } else {
+            if (cam != null) releaseCameraQuietly(cam);
+            if (gen == cameraGen && scanActive) {
                 ui.post(() -> {
-                    if (destroyed || !scanActive || !resumed) return;
-                    closeScan();
-                    showStartPane();
-                    showStartStatus(Loc.t("Die Kamera konnte nicht geöffnet werden.", "The camera could not be opened."), R.color.danger);
+                    if (destroyed || gen != cameraGen || !scanActive || pane != PANE_SCAN) return;
+                    tvScanStatus.setTextColor(getResources().getColor(R.color.danger));
+                    tvScanStatus.setText(Loc.t("Die Kamera konnte nicht geöffnet werden. Bitte „Erneut scannen“ drücken.",
+                            "The camera could not be opened. Please tap “Scan again”."));
+                    updateScanControls();
                 });
             }
+            return;
+        }
+        ui.post(() -> {
+            if (!destroyed && gen == cameraGen) updateScanControls();
         });
+    }
+
+    private void onPreviewFrame(int gen, Camera cam, int width, int height, byte[] data) {
+        if (data == null || gen != cameraGen || camera != cam || !scanActive) return;
+        int epoch = scanEpoch;
+        if (epoch == handledEpoch) return;
+        String text = Transfer.decodeQr(data, width, height);
+        if (text == null) return;
+        if (gen != cameraGen || camera != cam || !scanActive || epoch != scanEpoch) return;
+        handledEpoch = epoch;
+        ui.post(() -> onQrScanned(text, epoch));
     }
 
     private static Camera.Size choosePreviewSize(List<Camera.Size> sizes) {
@@ -616,11 +877,11 @@ public class TransferActivity extends Activity {
             if (s == null || s.width <= 0 || s.height <= 0) continue;
             if (s.width > 1920 || s.height > 1920) continue;
             long area = (long) s.width * s.height;
-            long score = Math.abs(area - 921600L);
+            // 4:3 (1280x960) fits the preview area and keeps QR codes square for the decoder.
+            long score = Math.abs(area - 1280L * 960L);
             if (s.width > 1280) score += 1000000L;
             if (area < 640L * 480L) score += 2000000L;
-            // Square previews (emulator image camera) decode square QR codes best.
-            if (s.width == s.height) score -= 150000L;
+            if (Math.abs(s.width * 3 - s.height * 4) > 4) score += 300000L;
             if (score < bestScore) {
                 bestScore = score;
                 best = s;
@@ -650,16 +911,23 @@ public class TransferActivity extends Activity {
     }
 
     private void stopCamera() {
-        final Handler h = cameraHandler;
-        final Camera cam = camera;
-        camera = null;
-        if (h != null) {
-            h.post(() -> {
-                if (cam != null) releaseCameraQuietly(cam);
-            });
-        } else if (cam != null) {
-            releaseCameraQuietly(cam);
+        synchronized (cameraLock) {
+            cameraGen++;
+            cameraReady = false;
+            torchAvailable = false;
+            torchOn = false;
         }
+        Handler h = cameraHandler;
+        if (h != null) h.post(this::releaseCurrentCamera);
+        updateScanControls();
+    }
+
+    private void releaseCurrentCamera() {
+        if (camera != null) {
+            releaseCameraQuietly(camera);
+            camera = null;
+        }
+        handledEpoch = -1;
     }
 
     private static void releaseCameraQuietly(Camera cam) {
@@ -669,17 +937,26 @@ public class TransferActivity extends Activity {
         try { cam.release(); } catch (Throwable ignored) { }
     }
 
-    private void onQrScanned(String text) {
-        if (destroyed || isFinishing() || pane != PANE_SCAN || !scanActive) return;
+    private void onQrScanned(String text, int epoch) {
+        if (destroyed || isFinishing() || pane != PANE_SCAN || !scanActive || epoch != scanEpoch) return;
         final Transfer.QrInfo info = Transfer.parseQr(text);
-        closeScan();
-        showStartPane();
         if (info == null) {
-            showStartStatus(Loc.t("Das ist kein NovaTV-Übertragungscode.", "This is not a NovaTV transfer code."), R.color.danger);
+            // Keep the scanner open so the user can retry or switch to the typed code at once.
+            tvScanStatus.setTextColor(getResources().getColor(R.color.danger));
+            tvScanStatus.setText(Loc.t("Das ist kein NovaTV-Übertragungscode. Bitte „Erneut scannen“ drücken.",
+                    "This is not a NovaTV transfer code. Please tap “Scan again”."));
             return;
         }
+        showStartPane();
+        handleInfo(info);
+    }
+
+    private void handleInfo(final Transfer.QrInfo info) {
+        if (destroyed || isFinishing()) return;
         if (info.sendMode) {
             // The other device offers its data: fetch it, then ask how to apply it.
+            final int op = ++opSeq;
+            netBusy = true;
             showStartStatus(Loc.t("Verbinde …", "Connecting …"), R.color.accent);
             exec.execute(() -> {
                 String json = null;
@@ -692,7 +969,8 @@ public class TransferActivity extends Activity {
                 final String fj = json;
                 final String fe = err;
                 ui.post(() -> {
-                    if (destroyed || isFinishing()) return;
+                    if (destroyed || isFinishing() || op != opSeq || pane != PANE_START) return;
+                    netBusy = false;
                     showStartPane();
                     if (fe != null) {
                         showStartStatus(Loc.t("Keine Verbindung zum anderen Gerät. ", "No connection to the other device. ") + fe, R.color.danger);
@@ -727,6 +1005,8 @@ public class TransferActivity extends Activity {
                     .setTitle(Loc.t("Daten senden?", "Send data?"))
                     .setMessage(msg)
                     .setPositiveButton(Loc.t("Senden", "Send"), (d, w) -> {
+                        final int op = ++opSeq;
+                        netBusy = true;
                         showStartStatus(Loc.t("Sende Daten …", "Sending data …"), R.color.accent);
                         final String payloadJson = payload.toString();
                         exec.execute(() -> {
@@ -738,7 +1018,8 @@ public class TransferActivity extends Activity {
                             }
                             final String fe = err;
                             ui.post(() -> {
-                                if (destroyed || isFinishing()) return;
+                                if (destroyed || isFinishing() || op != opSeq || pane != PANE_START) return;
+                                netBusy = false;
                                 showStartPane();
                                 if (fe != null) {
                                     showStartStatus(Loc.t("Senden fehlgeschlagen. ", "Sending failed. ") + fe, R.color.danger);
@@ -757,14 +1038,14 @@ public class TransferActivity extends Activity {
     private static String sendErrorText(Exception e) {
         String m = e == null ? "" : String.valueOf(e.getMessage());
         if ("http_403".equals(m)) {
-            return Loc.t("Der QR-Code ist nicht mehr gültig. Bitte auf dem anderen Gerät einen neuen QR-Code zeigen.",
-                    "The QR code is no longer valid. Show a new QR code on the other device.");
+            return Loc.t("Der Code ist nicht mehr gültig. Bitte auf dem anderen Gerät einen neuen Code zeigen.",
+                    "The code is no longer valid. Show a new code on the other device.");
         }
         if ("http_404".equals(m) || "http_400".equals(m) || "http_413".equals(m)) {
             return Loc.t("Das andere Gerät hat die Daten abgelehnt.", "The other device rejected the data.");
         }
-        return Loc.t("Bitte prüfen, ob beide Geräte im selben WLAN sind und der QR-Code noch angezeigt wird.",
-                "Please check that both devices are on the same Wi-Fi and the QR code is still shown.");
+        return Loc.t("Bitte prüfen, ob beide Geräte im selben WLAN sind und der Code noch angezeigt wird.",
+                "Please check that both devices are on the same Wi-Fi and the code is still shown.");
     }
 
     // ------------------------------------------------------------ lifecycle
@@ -785,19 +1066,32 @@ public class TransferActivity extends Activity {
             showStartPane();
             showStartStatus(Loc.t("Übertragung abgebrochen. Bitte erneut versuchen.", "Transfer cancelled. Please try again."), R.color.warn);
         } else if (pane == PANE_SCAN) {
+            scanEpoch++;
             stopCamera();
+            showScanSearching();
+        } else if (pane == PANE_CODE) {
+            if (codeConnecting) {
+                opSeq++;
+                codeConnecting = false;
+                btnCodeConnect.setEnabled(true);
+                showCodeStatus(Loc.t("Verbindung abgebrochen. Bitte erneut versuchen.",
+                        "Connection cancelled. Please try again."), R.color.warn);
+            }
+        } else if (netBusy || preparing) {
+            opSeq++;
+            netBusy = false;
+            preparing = false;
+            showStartStatus(Loc.t("Übertragung abgebrochen. Bitte erneut versuchen.", "Transfer cancelled. Please try again."), R.color.warn);
         }
     }
 
     @Override
     protected void onDestroy() {
         destroyed = true;
+        opSeq++;
+        netBusy = false;
         cancelQrSession(true);
-        scanActive = false;
-        qrHandled = true;
-        Camera cam = camera;
-        camera = null;
-        if (cam != null) releaseCameraQuietly(cam);
+        closeScan();
         if (cameraThread != null) {
             cameraThread.quitSafely();
             cameraThread = null;

@@ -1,10 +1,12 @@
-# NovaTV 2.9.0 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
+# NovaTV 2.10.0 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
 
 Repository: <https://github.com/TheDeath82/NovaTV>
 
 NovaTV ist eine eigenständige Android-IPTV-App (APK, kein PWA) auf Basis der Xtream-Codes-API.
 Sie übernimmt den direkten Zugang mit einmaliger Eingabe der Zugangsdaten von **TiviMate** und die
 Geräte-Bindung per MAC-Adresse von **Smart IPTV** – ohne Code oder Grafiken dieser Apps zu kopieren.
+
+**Neu in 2.10.0:** Die QR-Übertragung zwischen Geräten lässt sich jetzt auch **ohne Kamera** nutzen: Unter **„Code eingeben“** trägt man die Adresse mit Port und den 8-Zeichen-Code ein, die unter dem QR-Code des anderen Geräts stehen (z. B. `192.168.1.20:41234` und `K7Q2 M9XD`). Groß-/Kleinschreibung und Leerzeichen sind egal; die App prüft die Eingabe und meldet klar, wenn Adresse, Code oder Verbindung nicht stimmen. Der Scanner hat jetzt zusätzlich **„Taschenlampe an/aus“** (wenn die Kamera Dauerlicht kann), **„Frontkamera“/„Hinterkamera“** (wenn beide Kameras vorhanden sind), **„Code eingeben“** und **„Erneut scannen“**; ein ungültiger QR-Code beendet den Scanner nicht mehr. Die Vorschau nutzt 4:3 (1280×960), damit QR-Codes quadratisch bleiben. Dazu kamen Korrekturen aus dem Code-Review: sauberes Abbrechen laufender Verbindungen beim Verlassen des Bildschirms (keine alten Dialoge oder Antworten), sichere Kamerazustände und Taschenlampen-Schaltung, QR- und Code-Übertragung teilen sich geprüfte HTTP-Helfer. Geprüft: 240 Server-Prüfungen, Build und Signatur, Handy-Emulator Android 11 (Deutsch und Englisch) mit Code-Eingabe, Fehlerfällen, Übernahme, Scanner und Taschenlampe; frühere QR-Scanner-Tests mit demselben Code (gültiger/ungültiger QR, Frontkamera, Home/Pause, verzögerte Antworten).
 
 **Neu in 2.9.0:** Anbieter, Server und lokale Inhalte lassen sich jetzt **per QR-Code zwischen Geräten übertragen** (Handy ↔ Fernseher ↔ Android-TV-Box) – ohne Konto, Cloud oder Router-Einstellung. Ein Gerät zeigt den QR-Code, das andere scannt ihn mit der Kamera; die Daten laufen dann direkt über das gemeinsame WLAN. „Empfangen“ (das andere Gerät sendet) und „Senden“ (das andere Gerät holt die Daten ab) sind möglich, und auf der Empfängerseite wählt man **Ersetzen** (alles auf dem Gerät wird ersetzt) oder **Zusammenführen** (vorhandene Anbieter und Profile bleiben, fehlende Server und neue Anbieter kommen dazu). Übertragen werden alle Anbieter mit Servern und Profilen (Favoriten, Merkliste, Weiterschauen, Erinnerungen, geplante Aufnahmen, letzter Sender, gemerkte Rubriken, Länderfilter, PIN, ausgeblendete Kategorien, Ablauf-Hinweis), der aktive Anbieter und die Einstellungen (Favoriten-Zappen, letzten Sender fortsetzen, Länderfilter) – **nicht** die Wartungsserver-Sitzung und nicht die Geräte-Identität. Der QR-Code enthält nur die lokale Adresse und einen einmaligen Schlüssel (8 Zeichen); die Übertragung endet nach einem Transfer, nach 180 Sekunden oder beim Verlassen des Bildschirms, und ist nicht verschlüsselt (bitte nur im eigenen WLAN nutzen). Geräte ohne Kamera (TV, TV-Box) zeigen den QR-Code nur an. Außerdem ist das **Hinzufügen weiterer Anbieter aus dem Konto** jetzt direkt möglich: Konto → **„Anbieter verwalten (hinzufügen, bearbeiten, löschen)“** öffnet die Anbieterliste sofort, und **„Anbieter & Daten teilen (QR-Code)“** startet die Übertragung; beide Tasten sind im direkten Zugang immer sichtbar. In der Anmeldung gibt es zusätzlich **„Per QR-Code übertragen (Handy ↔ TV)“**. Geprüft: 240 Server-Prüfungen, QR-Übertragung in beide Richtungen zwischen Handy- und Android-TV-Emulator (Ersetzen und Zusammenführen), Fehlerfälle, Handy-Oberfläche auf Deutsch und Englisch, Android TV auf Englisch, Code-Review mit Korrekturen.
 
@@ -55,6 +57,9 @@ Der bisherige Wartungsserver mit Geräte-Freigabe bleibt als zweite Option erhal
 
 | Pfad | Inhalt |
 |---|---|
+| `dist/NovaTV-2.10.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
+| `dist/NovaTV-2.10.0-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.10.0.apk` (die App enthält keine nativen Bibliotheken) |
+| `screenshots/2.10.0/` | 8 Bildschirmfotos aus dem Android-11-Test (Handy, Deutsch): Teilen-Start mit „Code eingeben“, Code-Eingabe, falscher Code, „Daten übernehmen?“, „Nichts übernommen.“, Empfangs-QR mit Code und Adresse, Kamera-Berechtigung, Scanner mit Taschenlampe, „Code eingeben“ und „Erneut scannen“ |
 | `dist/NovaTV-2.9.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
 | `dist/NovaTV-2.9.0-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.9.0.apk` (die App enthält keine nativen Bibliotheken) |
 | `screenshots/2.9.0/` | 23 Bildschirmfotos aus den Android-11-Tests: QR-Übertragung zwischen Handy- und Android-TV-Emulator (Konto mit Anbieterverwaltung, Anbieterliste, Teilen-Start, QR-Codes, Bestätigungs- und Übernahmedialoge, Fehlerfälle) – Handy auf Englisch und Deutsch, Android TV auf Englisch |
@@ -210,7 +215,9 @@ Der Server- und App-Code ist neu geschrieben.
   Kamera darauf (Kamera-Erlaubnis nötig; Geräte ohne Kamera zeigen nur den QR-Code). Danach bestätigt der Sender den Versand, der
   Empfänger wählt „Ersetzen“ oder „Zusammenführen“. Beide Geräte müssen im selben WLAN sein; der QR-Code enthält nur Adresse und
   Einmal-Schlüssel, die Daten selbst laufen direkt zwischen den Geräten (nicht verschlüsselt). Zeitlimit 180 Sekunden, ein Transfer
-  pro QR-Code.
+  pro QR-Code. Alternativ ohne Kamera: **„Code eingeben“** mit Adresse (mit Port) und 8-Zeichen-Code von der anderen Bildschirmseite.
+  Im Scanner gibt es „Taschenlampe an/aus“ (wenn verfügbar), „Frontkamera“/„Hinterkamera“ (wenn vorhanden), „Code eingeben“ und
+  „Erneut scannen“.
 - **Sicherung (Export/Import)**: Favoriten, Merkliste, Fortschritt, Erinnerungen und lokal ausgeblendete
   Kategorien als JSON-Datei (die PIN nicht). Auf Geräten mit Dateidialog über „Speichern unter“/Dateiauswahl;
   auf Android-TV-Geräten ohne Dateidialog legt der Export die Datei `novatv-backup.json` im App-Ordner
@@ -253,7 +260,7 @@ APK-Download und die neueste Versionsinfo.
 
 ## App installieren und verbinden
 
-1. `dist/NovaTV-2.9.0.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
+1. `dist/NovaTV-2.10.0.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
    („Unbekannte Quellen“ bzw. „Dieser Quelle vertrauen“ erlauben). Voraussetzung: Android 5.0 oder neuer.
 2. App starten. Beim ersten Start erscheint **IPTV-Zugang (Xtream Codes)**: Anbieter-Adresse (z. B. `http://anbieter.de:8080`),
    Benutzername und Passwort eingeben und „Anmelden & speichern“ drücken. Optional Server 2 und Server 3 mit eigenen
@@ -263,7 +270,7 @@ APK-Download und die neueste Versionsinfo.
    Zugangsdaten ändern: **Konto → Zugang ändern**; Server manuell wechseln: **Konto → Server wechseln**; weitere Anbieter
    anlegen oder bearbeiten: **Konto → Anbieter verwalten (hinzufügen, bearbeiten, löschen)**; Anbieter wechseln: **Konto → Anbieter wechseln**
    (oder **Anbieter: …** in der Anmeldung); Geräteübertragung: **Konto → Anbieter & Daten teilen (QR-Code)** bzw. in der Anmeldung
-   **Per QR-Code übertragen (Handy ↔ TV)**.
+   **Per QR-Code übertragen (Handy ↔ TV)** (QR-Code scannen, „Code eingeben“ oder QR-Code zeigen).
 3. **Nur für den Wartungsserver:** Auf dem Startbildschirm „Wartungsserver (Geräte-Freigabe)“ wählen (oder den Setup-Link
    des Servers öffnen). Im Feld **Server-Adresse** die Adresse deines Servers eingeben, z. B. `https://deine-domain.tld/iptv`
    (auch `.../app.php` oder `.../admin` werden automatisch zur Basis-Adresse umgeschrieben).
@@ -373,7 +380,36 @@ Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`,
 - **Aufwand:** Datenlogik und Oberfläche sind der Hauptteil; mit libmpv/LibVLCSharp ist der Player der kleinste Teil. Grobe Schätzung: 4–8 Wochen Nebenarbeit bis zur ersten stabilen Version. Lizenzen beachten: libmpv = GPL (Quellen/Nots mitliefern), LibVLCSharp = LGPL.
 - **Gemeinsam nutzbar:** Backup-Datei (`novatv-backup.json`), Update-Format (`version.json`) und Xtream-Zugang bleiben identisch; Android, Windows und webOS können dieselben Zugangsdaten und Sicherungen verwenden.
 
-## Geprüft / nicht geprüft (Version 2.9.0)
+## Geprüft / nicht geprüft (Version 2.10.0)
+
+- **Gebaut (2.10.0):** APK erfolgreich kompiliert, verlinkt und mit v1/v2/v3 sowie demselben Zertifikat wie 2.9.0 signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`, SHA-256 `3c08c5332c88ff33f57a8aadb2fa713d00a7662a8cf0f4182cad39bbbf48e4ba`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 23, versionName 2.10.0, `sdkVersion 21`, `targetSdkVersion 34`, Label NovaTV, Berechtigung `android.permission.CAMERA`. `dist/NovaTV-2.10.0.apk` (2.175.032 Bytes, SHA-256 `06cdbac622ce58ed90e967962b72a1409b71059212e5379be7a31a0b437a65b3`) ist identisch mit `dist/NovaTV-2.10.0-armv7.apk`, `server/download/novatv.apk` und `server/download/version.json` (code 23, name 2.10.0, apk `novatv.apk`, gleiche Größe und SHA-256); die `.idsig`-Datei wurde entfernt. Keine Warnungen beim Build.
+- **Server-Test (`tools/test_server.py`, PHP 8.5 + Mock-Xtream):** **240 Prüfungen bestanden** (Servercode gegenüber 2.9.0 unverändert).
+- **Änderungen 2.10.0 (App):**
+  - `Transfer`: `formatCode` (`ABCD EFGH`), `normalizeCode` (Großbuchstaben, ohne Leerzeichen/Bindestriche), `parseAddress` (`host:port`, Port 1024–65535), `parseManual` (prüft und normalisiert Adresse und 8-Zeichen-Code selbst). Neuer Server-Endpunkt `GET /info?k=<Code>` (nur mit gültigem Einmal-Schlüssel; Antwort `{"ok":true,"m":"send|recv","d":"<Gerät>"}`; beendet die Sitzung nicht und zählt nicht als Fehlversuch; falscher Schlüssel weiter 403 und Fehlversuch). Neuer Client `fetchInfo` für die Code-Eingabe; `startServer` bekommt den Gerätenamen für `/info`; `handleClient` liefert `DONE`/`KEEP_RUNNING`/`BAD`. `push`, `fetchInfo` und `pull` nutzen gemeinsame HTTP-Helfer (`request`/`requestOnce`); ein HTTP-Fehler wie 403 bricht die Host-Liste sofort ab. Entfernt: `validCode`, `isRunning`, tote Prüfungen und der ungenutzte Parameter `reverseHorizontal` in `decodeQr` (Signatur `decodeQr(byte[] yuv, int width, int height)`). `startQr`/QR-Erzeugung bleibt abbrechbar.
+  - `TransferActivity`: QR-Ansicht zeigt unter dem QR-Code den 8-Zeichen-Code und die Adresse; neue Ansicht **„Code eingeben“** (Adresse und 8-Zeichen-Code, Eingabeprüfung, „Verbinde …“, klare Meldungen für Adresse, Code, falschen/abgelaufenen Code, ungültige Antwort und fehlende Verbindung); **„Code eingeben“** auf der Startseite und im Scanner; Scanner mit **„Taschenlampe an/aus“** (nur bei `FLASH_MODE_TORCH`), **„Frontkamera“/„Hinterkamera“** (nur bei Vorder- und Rückkamera), **„Code eingeben“** und **„Erneut scannen“**. Kameraauswahl über `CameraInfo`; QR-Größe auf Fernsehern 30 % der Bildschirmhöhe (mindestens 160 dp), damit Code, Adresse, Status und „Zurück“ ohne Scrollen sichtbar sind.
+  - **Code-Review und Korrekturen (frischer Blick):**
+    - Taschenlampe: Doppeltipp-Rennen behoben; der Sollzustand wird auf dem Kamerathread aus `torchOn` gebildet.
+    - Asynchrone Antworten: neues `opSeq` (Generation) für `/info`, Abruf, Senden und QR-Erzeugung; `netBusy`/`preparing` verhindern Doppelaktionen. `onPause` bricht eine laufende Code-Verbindung ab („Verbindung abgebrochen. Bitte erneut versuchen.“) und bricht Start-Operationen ab („Übertragung abgebrochen …“); Scanner setzt die Scan-Generation zurück. Veraltete Antworten werden ignoriert (kein alter Dialog nach Abbruch).
+    - Scanner: Kamerazustand liegt auf dem Kamerathread (`camera`, `handledEpoch`) und wird mit `cameraLock`, `cameraGen`, `scanEpoch`, `cameraReady`, `torchAvailable` abgesichert; veraltete Scan-Treffer werden verworfen. Entfernt: `decodeBusy`, `qrHandled`, `cameraOpening`, `cameraSupportsTorch`; `stopCamera` gibt nur noch frei; Taschenlampe, Frontkamera und „Erneut scannen“ nutzen den neuen Zustand. Ein ungültiger QR-Code beendet den Scanner nicht mehr (Meldung bleibt, „Erneut scannen“ setzt zurück); ein Kamera-Öffnungsfehler bleibt im Scanner mit Hinweis und „Erneut scannen“.
+    - Vereinfachung: `stopActiveWork`, `showScanSearching` und gemeinsames Aufräumen; doppelte `showStartPane`/`closeScan`-Aufrufe entfernt; `handleReceivedJson` ruft kein zweites `showStartPane` mehr.
+    - Vorschauformat: `choosePreviewSize` bevorzugt 4:3 (1280×960) statt 1280×720; das passt zur Vorschaufläche und hält QR-Codes für den Decoder quadratisch (auf dem Emulator mit Bilddatei-Kamera nötig, auf echten Geräten besser für quadratische QR-Codes).
+  - `activity_transfer.xml`, `strings_transfer.xml`, `values-de/strings_transfer.xml`: neue Ansichten, Schaltflächen und Texte auf Deutsch und Englisch; nicht mehr gebrauchter Titel `transfer_code_title` entfernt (Layout nutzt `transfer_enter_code`).
+  - `AndroidManifest.xml`: versionCode 23 / versionName 2.10.0; `Config.VERSION_NAME = "2.10.0"`.
+- **Geprüft (finaler Build 2.10.0, Handy-Emulator Android 11/API 30, Deutsch und Englisch, Mock-Gegenstelle `10.0.2.2:18080`, Code `K7Q2 M9XD`):**
+  - Installation des finalen 2.10.0-APK (versionCode 23) auf frischen App-Daten; Oberfläche auf Deutsch und Englisch; keine Abstürze in `logcat`.
+  - Code-Eingabe: Adresse ohne Port → Hinweis „Bitte die Adresse mit Port eintragen …“ (Englisch „Please enter the address with port …“); falscher Code (`AAAAAAAA`) → Server 403 und Meldung „Der Code ist falsch oder abgelaufen. Bitte auf dem anderen Gerät einen neuen Code zeigen.“; richtiger Code klein und mit Leerzeichen (`k7q2 m9xd`) → `/info`, `/pull` und Dialog „Daten übernehmen?“ mit „Empfangene Daten von ‚Mock Peer‘: 1 Anbieter, 1 Server · 1 Favorit“; **Abbrechen** → „Nichts übernommen.“; **Ersetzen** → Anbieter übernommen, App öffnet den Hauptbildschirm (der Mock-Host ohne `http://` ist danach erwartungsgemäß nicht erreichbar).
+  - Scanner: Kamera-Berechtigung (Deutsch „Bei Nutzung der App“), Vorschau und Status „Suche QR-Code …“; Schaltflächen „Taschenlampe an“, „Code eingeben“, „Erneut scannen“; Tippen auf „Taschenlampe an“ wechselt zu „Taschenlampe aus“ und zurück (die Emulator-Kamera meldet in diesem Aufbau `FLASH_MODE_TORCH`). Die Frontkamera-Umschaltung war in diesem Lauf ausgeblendet, weil der Emulator nur eine Kamera meldete; siehe die Tests mit demselben App-Code unten.
+- **Zusätzlich mit demselben App-Code geprüft (Test-Build 2.9.0/22, SHA-256 `93818b986622632ce45b07b335f46f58515107ef7278cb96e6dd631cfd259b23`; danach nur Versionsnummern auf 2.10.0/23 geändert):**
+  - Code-Eingabe: leere Adresse → Hinweis; zu kurzer Code → Code-Hinweis.
+  - Verzögerter `/pull` (8 s): Währenddessen „Code eingeben“ geöffnet; danach blieb die Code-Ansicht offen, kein alter Dialog (früherer Fehler behoben).
+  - Verzögertes `/info` (8 s) und Home/Pause: Nach Rückkehr Code-Ansicht, Status „Verbindung abgebrochen. Bitte erneut versuchen.“, Schaltfläche wieder aktiv, Eingaben erhalten; Mock-Protokoll zeigte nur `GET /info`.
+  - Scanner (Bilddatei-Kamera, 4:3-Vorschau 1280×960): gültiger QR (Sende-Modus) → Dialog „Daten übernehmen? von ‚Mock Peer‘“; ungültiger QR → Meldung „Das ist kein NovaTV-Übertragungscode. Bitte ‚Erneut scannen‘ drücken.“ bleibt im Scanner; „Erneut scannen“ liest erneut; „Frontkamera“ wechselt die Beschriftung auf „Hinterkamera“ und zurück, die Kamera wird neu geöffnet; gültiger QR mit Frontkamera → Dialog; „Code eingeben“ aus dem Scanner öffnet die Eingabe; Home/Resume im Scanner: Scanner, Kamera und Status bleiben erhalten, „Erneut scannen“ funktioniert; keine Abstürze in `logcat -b crash`.
+  - Taschenlampe mit Bilddatei-Kamera: Die Emulator-Kamera meldete keinen Dauerlicht-Modus, die Schaltfläche blieb dort ausgeblendet (auf dem finalen Build mit Emulator-Kamera siehe oben).
+  - Hinweis zum Kamera-Testaufbau: Die Emulator-Bilddatei-Kamera dreht in diesem Aufbau das Kamerabild um 90° und schneidet es zu. Das Testbild (1280×960) enthielt den QR-Code deshalb um 90° gedreht passend zur Kamera; das ist keine App-Änderung.
+- **Nicht geprüft (2.10.0):** echte Geräte und echtes WLAN (Testadresse war `10.0.2.2:18080`, Kamera eine Emulator-/Bilddatei-Kamera), Taschenlampe mit echtem LED-Blitz, Geräte mit nur einer Kamera, Kamera-Öffnungsfehler (nur per Code abgedeckt), Spiegelung der Frontkamera auf echten Geräten, Code-Eingabe mit Fernbedienung auf dem TV, Tablet/Querformat, Android 5–10 und 12+, QR-Scan mit dem finalen 2.10.0-Build (nur mit dem Test-Build desselben App-Codes), Regressionen bei Video/Aufnahmen/Timeshift/Kindersicherung/Backup/Update.
+- **Bildschirmfotos:** `screenshots/2.10.0/`: Handy (Deutsch) 01 Teilen-Start mit „Code eingeben“, 02 Code-Eingabe, 03 falscher Code, 04 „Daten übernehmen?“, 05 „Nichts übernommen.“, 06 Empfangs-QR mit Code und Adresse, 07 Kamera-Berechtigung, 08 Scanner mit Taschenlampe, „Code eingeben“ und „Erneut scannen“.
+
+## Geprüft / nicht geprüft (Version 2.9.0, durch 2.10.0 ersetzt)
 
 - **Gebaut (2.9.0)**: APK erfolgreich kompiliert, verlinkt und mit v1/v2/v3 sowie demselben Zertifikat wie 2.8.0
   signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`, SHA-256 `3c08c5332c88ff33f57a8aadb2fa713d00a7662a8cf0f4182cad39bbbf48e4ba`);

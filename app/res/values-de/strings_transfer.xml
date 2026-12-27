@@ -1,13 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="transfer_title">Zwischen Geräten teilen</string>
-    <string name="transfer_intro">Anbieter, Server und lokale Inhalte (Favoriten, Weiterschauen, Erinnerungen, Einstellungen) per QR-Code auf ein anderes Gerät übertragen. Beide Geräte brauchen dasselbe WLAN.</string>
+    <string name="transfer_intro">Anbieter, Server und lokale Inhalte (Favoriten, Weiterschauen, Erinnerungen, Einstellungen) per QR-Code oder mit Adresse und Code auf ein anderes Gerät übertragen. Beide Geräte brauchen dasselbe WLAN.</string>
     <string name="transfer_show_recv">Empfangen – QR-Code zeigen</string>
     <string name="transfer_show_send">Senden – QR-Code zeigen</string>
     <string name="transfer_scan">QR-Code scannen</string>
+    <string name="transfer_enter_code">Code eingeben</string>
+    <string name="transfer_scan_again">Erneut scannen</string>
+    <string name="transfer_torch_on">Taschenlampe an</string>
+    <string name="transfer_torch_off">Taschenlampe aus</string>
+    <string name="transfer_front_camera">Frontkamera</string>
+    <string name="transfer_back_camera">Hinterkamera</string>
+    <string name="transfer_code_hint">Adresse und 8-Zeichen-Code eintippen. Beide stehen unter dem QR-Code auf dem anderen Bildschirm. Beide Geräte brauchen dasselbe WLAN.</string>
+    <string name="transfer_code_address_label">Adresse (mit Port)</string>
+    <string name="transfer_code_address_hint">192.168.1.20:41234</string>
+    <string name="transfer_code_label">8-Zeichen-Code</string>
+    <string name="transfer_code_hint_example">K7Q2 M9XD</string>
+    <string name="transfer_code_connect">Verbinden</string>
     <string name="transfer_back">Zurück</string>
-    <string name="transfer_qr_hint_recv">Auf dem anderen Gerät „QR-Code scannen“ drücken und diesen Code scannen. Dieses Gerät wartet dann auf die Daten.</string>
-    <string name="transfer_qr_hint_send">Auf dem anderen Gerät „QR-Code scannen“ drücken und diesen Code scannen. Das andere Gerät holt die Daten danach ab.</string>
-    <string name="transfer_scan_hint">Kamera auf den QR-Code des anderen Geräts richten. Er kann „Empfangen“ oder „Senden“ zeigen.</string>
+    <string name="transfer_qr_hint_recv">Anderes Gerät: „QR-Code scannen“ oder „Code eingeben“ mit Adresse und Code. Dieses Gerät wartet dann auf die Daten.</string>
+    <string name="transfer_qr_hint_send">Anderes Gerät: „QR-Code scannen“ oder „Code eingeben“ mit Adresse und Code. Das andere Gerät holt die Daten danach ab.</string>
+    <string name="transfer_scan_hint">Kamera auf den QR-Code des anderen Geräts richten. Er kann „Empfangen“ oder „Senden“ zeigen. Wenn das Scannen nicht klappt, „Code eingeben“ drücken.</string>
     <string name="transfer_qr_desc">Übertragungs-QR-Code</string>
 </resources>

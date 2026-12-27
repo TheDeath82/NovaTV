@@ -77,6 +77,55 @@ public final class Transfer {
         return sb.toString();
     }
 
+    /** Formats the 8-character code for display as "ABCD EFGH". */
+    public static String formatCode(String token) {
+        if (token == null) return "";
+        if (token.length() == 8) return token.substring(0, 4) + " " + token.substring(4);
+        return token;
+    }
+
+    /** Normalizes a typed code: upper case, without spaces and hyphens. */
+    public static String normalizeCode(String raw) {
+        if (raw == null) return "";
+        return raw.toUpperCase(Locale.ROOT).replaceAll("[\\s\\-]+", "");
+    }
+
+    /** Parses "host:port" typed from the QR screen. Mode and device stay empty until fetchInfo. */
+    public static QrInfo parseAddress(String address) {
+        if (address == null) return null;
+        String a = address.trim();
+        int colon = a.lastIndexOf(':');
+        if (colon <= 0 || colon >= a.length() - 1 || a.indexOf(':') != colon) return null;
+        String host = a.substring(0, colon).trim();
+        int port;
+        try {
+            port = Integer.parseInt(a.substring(colon + 1).trim());
+        } catch (Exception e) {
+            return null;
+        }
+        if (port < 1024 || port > 65535) return null;
+        if (!host.matches("[A-Za-z0-9.\\-]{1,64}")) return null;
+        QrInfo info = new QrInfo();
+        info.hosts.add(host);
+        info.port = port;
+        return info;
+    }
+
+    /** Parses the typed address and 8-character code. Returns null when either part is invalid. */
+    public static QrInfo parseManual(String address, String code) {
+        QrInfo info = parseAddress(address);
+        String normalized = normalizeCode(code);
+        if (info == null || !normalized.matches("[A-Z2-9]{8}")) return null;
+        info.token = normalized;
+        return info;
+    }
+
+    private static String cleanDevice(String d) {
+        if (d == null) return "";
+        d = d.replaceAll("[\\p{Cntrl}]+", " ").trim();
+        return d.length() > 40 ? d.substring(0, 40) : d;
+    }
+
     private static String joinHosts(List<String> hosts) {
         StringBuilder sb = new StringBuilder();
         for (String h : hosts) {
@@ -95,8 +144,7 @@ public final class Transfer {
         b.appendQueryParameter("h", joinHosts(hosts));
         b.appendQueryParameter("p", String.valueOf(port));
         b.appendQueryParameter("k", token);
-        String d = device == null ? "" : device.replaceAll("[\\p{Cntrl}]+", " ").trim();
-        if (d.length() > 40) d = d.substring(0, 40);
+        String d = cleanDevice(device);
         if (!d.isEmpty()) b.appendQueryParameter("d", d);
         return b.build().toString();
     }
@@ -136,11 +184,7 @@ public final class Transfer {
         if (info.hosts.isEmpty()) return null;
         info.port = port;
         info.token = tok;
-        String d = u.getQueryParameter("d");
-        if (d != null) {
-            d = d.replaceAll("[\\p{Cntrl}]+", " ").trim();
-            info.device = d.length() > 40 ? d.substring(0, 40) : d;
-        }
+        info.device = cleanDevice(u.getQueryParameter("d"));
         return info;
     }
 
@@ -203,10 +247,10 @@ public final class Transfer {
     }
 
     /** Decodes a QR code from camera luminance data (NV21/YUV: the Y plane is the first w*h bytes). */
-    public static String decodeQr(byte[] yuv, int width, int height, boolean reverseHorizontal) {
+    public static String decodeQr(byte[] yuv, int width, int height) {
         if (yuv == null || width <= 0 || height <= 0 || yuv.length < width * height) return null;
         try {
-            PlanarYUVLuminanceSource source = new PlanarYUVLuminanceSource(yuv, width, height, 0, 0, width, height, reverseHorizontal);
+            PlanarYUVLuminanceSource source = new PlanarYUVLuminanceSource(yuv, width, height, 0, 0, width, height, false);
             BinaryBitmap bitmap = new BinaryBitmap(new HybridBinarizer(source));
             Map<DecodeHintType, Object> hints = new EnumMap<>(DecodeHintType.class);
             hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
@@ -234,27 +278,28 @@ public final class Transfer {
     /** Temporary HTTP server that serves or accepts one transfer. */
     public static class TransferServer {
         private final ServerSocket socket;
+        private static final int DONE = 0;
+        private static final int KEEP_RUNNING = 1;
+        private static final int BAD = 2;
         private final boolean sendMode;
         private final String token;
         private final String payload;
+        private final String device;
         private final ServerListener listener;
         private volatile boolean running = true;
         private Thread thread;
 
-        TransferServer(ServerSocket socket, boolean sendMode, String token, String payload, ServerListener listener) {
+        TransferServer(ServerSocket socket, boolean sendMode, String token, String payload, String device, ServerListener listener) {
             this.socket = socket;
             this.sendMode = sendMode;
             this.token = token;
             this.payload = payload;
+            this.device = cleanDevice(device);
             this.listener = listener;
         }
 
         public int getPort() {
             return socket.getLocalPort();
-        }
-
-        public boolean isRunning() {
-            return running && !socket.isClosed();
         }
 
         void start() {
@@ -285,10 +330,10 @@ public final class Transfer {
                 }
                 try {
                     client.setSoTimeout(15000);
-                    String failure = handleClient(client);
-                    if (failure == null) {
+                    int result = handleClient(client);
+                    if (result == DONE) {
                         finished = true;
-                    } else {
+                    } else if (result == BAD) {
                         // A broken or wrong client must not end the waiting QR session.
                         bad++;
                         if (bad >= MAX_BAD_ATTEMPTS) {
@@ -313,27 +358,23 @@ public final class Transfer {
         }
 
         /**
-         * Handles one request. Returns null after a successful transfer, "bad_request" for an
-         * invalid request (server stays up), "error" for an internal failure (server stops).
+         * Handles one request. Returns DONE after a successful transfer (server stops), KEEP_RUNNING
+         * after an info request (session stays open) and BAD for an invalid request (counts as attempt).
          */
-        private String handleClient(Socket client) throws IOException {
+        private int handleClient(Socket client) throws IOException {
             InputStream in = client.getInputStream();
             OutputStream out = client.getOutputStream();
             byte[] headerBytes = readHeader(in);
             if (headerBytes == null) {
                 respond(out, 400, "{\"ok\":false,\"error\":\"bad_request\"}");
-                return "bad_request";
+                return BAD;
             }
             String head = new String(headerBytes, StandardCharsets.ISO_8859_1);
             String[] lines = head.split("\r\n");
-            if (lines.length == 0) {
-                respond(out, 400, "{\"ok\":false,\"error\":\"bad_request\"}");
-                return "bad_request";
-            }
             String[] first = lines[0].split(" ");
             if (first.length < 2) {
                 respond(out, 400, "{\"ok\":false,\"error\":\"bad_request\"}");
-                return "bad_request";
+                return BAD;
             }
             String method = first[0];
             String target = first[1];
@@ -347,22 +388,33 @@ public final class Transfer {
             String gotToken = queryParam(query, "k");
             if (gotToken == null || !MessageDigest.isEqual(gotToken.getBytes(StandardCharsets.UTF_8), token.getBytes(StandardCharsets.UTF_8))) {
                 respond(out, 403, "{\"ok\":false,\"error\":\"bad_token\"}");
-                return "bad_request";
+                return BAD;
+            }
+            if ("GET".equals(method) && "/info".equals(path)) {
+                // Typed address and code: tell the other device the mode; the session stays open.
+                JSONObject info = new JSONObject();
+                try {
+                    info.put("ok", true);
+                    info.put("m", sendMode ? MODE_SEND : MODE_RECV);
+                    info.put("d", device);
+                } catch (Exception ignored) { }
+                respond(out, 200, info.toString());
+                return KEEP_RUNNING;
             }
             if (sendMode) {
                 if (!"GET".equals(method) || !"/pull".equals(path)) {
                     respond(out, 404, "{\"ok\":false,\"error\":\"not_found\"}");
-                    return "bad_request";
+                    return BAD;
                 }
                 byte[] body = payload.getBytes(StandardCharsets.UTF_8);
                 writeResponse(out, 200, body);
                 stop();
                 listener.onPulled();
-                return null;
+                return DONE;
             }
             if (!"POST".equals(method) || !"/push".equals(path)) {
                 respond(out, 404, "{\"ok\":false,\"error\":\"not_found\"}");
-                return "bad_request";
+                return BAD;
             }
             int length = -1;
             for (int i = 1; i < lines.length; i++) {
@@ -375,7 +427,7 @@ public final class Transfer {
             }
             if (length <= 0 || length > MAX_PAYLOAD) {
                 respond(out, length > MAX_PAYLOAD ? 413 : 400, "{\"ok\":false,\"error\":\"bad_size\"}");
-                return "bad_request";
+                return BAD;
             }
             byte[] body = new byte[length];
             int got = 0;
@@ -383,7 +435,7 @@ public final class Transfer {
                 int n = in.read(body, got, length - got);
                 if (n < 0) {
                     respond(out, 400, "{\"ok\":false,\"error\":\"bad_request\"}");
-                    return "bad_request";
+                    return BAD;
                 }
                 got += n;
             }
@@ -393,25 +445,25 @@ public final class Transfer {
                 parsed = new JSONObject(json);
             } catch (Exception e) {
                 respond(out, 400, "{\"ok\":false,\"error\":\"bad_json\"}");
-                return "bad_request";
+                return BAD;
             }
             if (Prefs.sanitizeTransfer(parsed) == null) {
                 respond(out, 400, "{\"ok\":false,\"error\":\"bad_payload\"}");
-                return "bad_request";
+                return BAD;
             }
             respond(out, 200, "{\"ok\":true}");
             stop();
             listener.onPushed(json);
-            return null;
+            return DONE;
         }
     }
 
     /** Starts the temporary transfer server on a random port (all interfaces). */
-    public static TransferServer startServer(boolean sendMode, String token, String payload, ServerListener listener) throws IOException {
+    public static TransferServer startServer(boolean sendMode, String token, String payload, String device, ServerListener listener) throws IOException {
         ServerSocket ss = new ServerSocket();
         ss.setReuseAddress(true);
         ss.bind(new InetSocketAddress(0));
-        TransferServer srv = new TransferServer(ss, sendMode, token, payload, listener);
+        TransferServer srv = new TransferServer(ss, sendMode, token, payload, device, listener);
         srv.start();
         return srv;
     }
@@ -423,64 +475,72 @@ public final class Transfer {
         if (qr == null) throw new IOException("bad_qr");
         byte[] body = payloadJson.getBytes(StandardCharsets.UTF_8);
         if (body.length > MAX_PAYLOAD) throw new IOException("too_large");
-        IOException last = null;
-        for (String host : qr.hosts) {
-            Socket s = null;
-            try {
-                s = connect(host, qr.port, 4000);
-                s.setSoTimeout(12000);
-                OutputStream out = s.getOutputStream();
-                String head = "POST /push?k=" + qr.token + " HTTP/1.0\r\nHost: " + host + "\r\n"
-                        + "Content-Type: application/json; charset=utf-8\r\nContent-Length: " + body.length
-                        + "\r\nConnection: close\r\n\r\n";
-                out.write(head.getBytes(StandardCharsets.US_ASCII));
-                out.write(body);
-                out.flush();
-                HttpResponse r = readResponse(s.getInputStream());
-                if (r.status == 200) return;
-                last = new IOException("http_" + r.status);
-            } catch (IOException e) {
-                last = e;
-            } finally {
-                closeQuietly(s);
-            }
+        request(qr, "POST", "/push", body);
+    }
+
+    /**
+     * Asks the device at the typed address for its transfer mode and device name. The returned
+     * info works with push and pull like the info parsed from a QR code; the session stays open.
+     */
+    public static QrInfo fetchInfo(QrInfo qr) throws IOException {
+        HttpResponse r = request(qr, "GET", "/info", null);
+        JSONObject o;
+        try {
+            o = new JSONObject(r.body);
+        } catch (Exception e) {
+            throw new IOException("bad_info");
         }
-        throw last != null ? last : new IOException("no_host");
+        String mode = o.optString("m", "");
+        if (!o.optBoolean("ok", false) || (!MODE_SEND.equals(mode) && !MODE_RECV.equals(mode))) {
+            throw new IOException("bad_info");
+        }
+        QrInfo info = new QrInfo();
+        info.sendMode = MODE_SEND.equals(mode);
+        info.hosts.addAll(qr.hosts);
+        info.port = qr.port;
+        info.token = qr.token;
+        info.device = cleanDevice(o.optString("d", ""));
+        return info;
     }
 
     /** Fetches the payload from a device that shows a send QR code. */
     public static String pull(QrInfo qr) throws IOException {
-        if (qr == null) throw new IOException("bad_qr");
+        return request(qr, "GET", "/pull", null).body;
+    }
+
+    /** Sends one HTTP/1.0 request to the first reachable host; an HTTP error stops the retries. */
+    private static HttpResponse request(QrInfo qr, String method, String path, byte[] body) throws IOException {
+        if (qr == null || qr.hosts.isEmpty()) throw new IOException("bad_qr");
         IOException last = null;
         for (String host : qr.hosts) {
-            Socket s = null;
+            String head = method + " " + path + "?k=" + qr.token + " HTTP/1.0\r\nHost: " + host + "\r\n"
+                    + (body != null ? "Content-Type: application/json; charset=utf-8\r\nContent-Length: " + body.length + "\r\n" : "")
+                    + "Connection: close\r\n\r\n";
+            HttpResponse r;
             try {
-                s = connect(host, qr.port, 4000);
-                s.setSoTimeout(12000);
-                OutputStream out = s.getOutputStream();
-                String head = "GET /pull?k=" + qr.token + " HTTP/1.0\r\nHost: " + host + "\r\nConnection: close\r\n\r\n";
-                out.write(head.getBytes(StandardCharsets.US_ASCII));
-                out.flush();
-                HttpResponse r = readResponse(s.getInputStream());
-                if (r.status == 200) return r.body;
-                last = new IOException("http_" + r.status);
+                r = requestOnce(host, qr.port, head, body);
             } catch (IOException e) {
                 last = e;
-            } finally {
-                closeQuietly(s);
+                continue;
             }
+            if (r.status == 200) return r;
+            throw new IOException("http_" + r.status);
         }
         throw last != null ? last : new IOException("no_host");
     }
 
-    private static Socket connect(String host, int port, int timeoutMs) throws IOException {
+    private static HttpResponse requestOnce(String host, int port, String head, byte[] body) throws IOException {
         Socket s = new Socket();
         try {
-            s.connect(new InetSocketAddress(host, port), timeoutMs);
-            return s;
-        } catch (IOException e) {
+            s.connect(new InetSocketAddress(host, port), 4000);
+            s.setSoTimeout(12000);
+            OutputStream out = s.getOutputStream();
+            out.write(head.getBytes(StandardCharsets.US_ASCII));
+            if (body != null) out.write(body);
+            out.flush();
+            return readResponse(s.getInputStream());
+        } finally {
             closeQuietly(s);
-            throw e;
         }
     }
 
@@ -551,7 +611,6 @@ public final class Transfer {
         byte[] header = readHeader(in);
         if (header == null) throw new IOException("bad_response");
         String[] lines = new String(header, StandardCharsets.ISO_8859_1).split("\r\n");
-        if (lines.length == 0) throw new IOException("bad_response");
         String[] first = lines[0].split(" ");
         if (first.length < 2) throw new IOException("bad_response");
         int status;
