@@ -116,7 +116,7 @@ public class ServerActivationActivity extends Activity {
         btnConnect.setOnClickListener(v -> {
             String base = Api.normalizeBase(etServer.getText().toString());
             if (base.isEmpty()) {
-                showStatus("Server-Adresse fehlt", "Bitte die Adresse deines Servers eingeben, z. B. https://dein-server.de/iptv", false, R.color.warn);
+                showStatus(Loc.t("Server-Adresse fehlt", "Server address missing"), Loc.t("Bitte die Adresse deines Servers eingeben, z. B. https://dein-server.de/iptv", "Please enter your server address, e.g. https://your-server.com/iptv"), false, R.color.warn);
                 return;
             }
             etServer.setText(base);
@@ -164,12 +164,12 @@ public class ServerActivationActivity extends Activity {
         if (busy || mac.isEmpty() || destroyed) return;
         final String base = Api.normalizeBase(etServer.getText().toString());
         if (base.isEmpty()) {
-            showStatus("Server-Adresse fehlt", "Bitte die Adresse deines Servers eingeben.", false, R.color.warn);
+            showStatus(Loc.t("Server-Adresse fehlt", "Server address missing"), Loc.t("Bitte die Adresse deines Servers eingeben.", "Please enter your server address."), false, R.color.warn);
             return;
         }
         ui.removeCallbacks(pollTask);
         busy = true;
-        if (!silent) showStatus("Verbinde …", "Kontakt zum Server: " + base, true, R.color.accent);
+        if (!silent) showStatus(Loc.t("Verbinde …", "Connecting …"), Loc.t("Kontakt zum Server: ", "Contacting server: ") + base, true, R.color.accent);
         exec.execute(() -> {
             try {
                 final JSONObject r = api.activate(base, mac, password);
@@ -199,14 +199,14 @@ public class ServerActivationActivity extends Activity {
             pending = false;
             String token = r.optString("token", "");
             if (token.isEmpty()) {
-                showStatus("Fehler", "Der Server hat kein Sitzungs-Token geliefert.", false, R.color.danger);
+                showStatus(Loc.t("Fehler", "Error"), Loc.t("Der Server hat kein Sitzungs-Token geliefert.", "The server did not return a session token."), false, R.color.danger);
                 return;
             }
             prefs.saveSession(base, token, r.optString("name", ""), "active", r.optString("expires", ""));
             prefs.setDevicePolicy(r.optString("pin", ""), r.optJSONArray("hidden_cats"));
             Api.clearCache(getApplicationContext());
             btnOffline.setVisibility(View.GONE);
-            showStatus("Freigegeben", msg.isEmpty() ? "Das Gerät ist freigeschaltet. Viel Spaß mit " + Config.APP_NAME + "!" : msg, false, R.color.ok);
+            showStatus(Loc.t("Freigegeben", "Unlocked"), msg.isEmpty() ? Loc.t("Das Gerät ist freigeschaltet. Viel Spaß mit ", "This device is unlocked. Enjoy ") + Config.APP_NAME + "!" : msg, false, R.color.ok);
             ui.postDelayed(() -> {
                 if (!destroyed && !isFinishing()) {
                     openMain();
@@ -216,8 +216,8 @@ public class ServerActivationActivity extends Activity {
             pending = true;
             prefs.clearToken();
             btnOffline.setVisibility(View.GONE);
-            showStatus("Warte auf Freigabe",
-                    msg.isEmpty() ? "Das Gerät ist beim Server bekannt. Gib deinem Administrator MAC-Adresse und Passwort. Die App prüft automatisch, sobald du freigeschaltet bist." : msg,
+            showStatus(Loc.t("Warte auf Freigabe", "Waiting for approval"),
+                    msg.isEmpty() ? Loc.t("Das Gerät ist beim Server bekannt. Gib deinem Administrator MAC-Adresse und Passwort. Die App prüft automatisch, sobald du freigeschaltet bist.", "This device is known to the server. Give your administrator the MAC address and password. The app checks automatically as soon as you are approved.") : msg,
                     false, R.color.warn);
             ui.removeCallbacks(pollTask);
             ui.postDelayed(pollTask, POLL_PENDING_MS);
@@ -225,8 +225,8 @@ public class ServerActivationActivity extends Activity {
             pending = true;
             prefs.clearToken();
             btnOffline.setVisibility(View.GONE);
-            showStatus("Abgelaufen",
-                    msg.isEmpty() ? "Die Freigabe für dieses Gerät ist abgelaufen. Bitte den Administrator verlängern lassen." : msg,
+            showStatus(Loc.t("Abgelaufen", "Expired"),
+                    msg.isEmpty() ? Loc.t("Die Freigabe für dieses Gerät ist abgelaufen. Bitte den Administrator verlängern lassen.", "The approval for this device has expired. Ask the administrator to extend it.") : msg,
                     false, R.color.warn);
             ui.removeCallbacks(pollTask);
             ui.postDelayed(pollTask, POLL_EXPIRED_MS);
@@ -234,10 +234,10 @@ public class ServerActivationActivity extends Activity {
             pending = false;
             prefs.clearToken();
             btnOffline.setVisibility(View.GONE);
-            showStatus("Gesperrt", msg.isEmpty() ? "Dieses Gerät wurde gesperrt. Wende dich an deinen Administrator." : msg, false, R.color.danger);
+            showStatus(Loc.t("Gesperrt", "Blocked"), msg.isEmpty() ? Loc.t("Dieses Gerät wurde gesperrt. Wende dich an deinen Administrator.", "This device has been blocked. Contact your administrator.") : msg, false, R.color.danger);
         } else {
             pending = false;
-            showStatus("Hinweis", msg.isEmpty() ? "Unerwartete Antwort vom Server." : msg, false, R.color.warn);
+            showStatus(Loc.t("Hinweis", "Notice"), msg.isEmpty() ? Loc.t("Unerwartete Antwort vom Server.", "Unexpected answer from the server.") : msg, false, R.color.warn);
         }
     }
 
@@ -259,15 +259,15 @@ public class ServerActivationActivity extends Activity {
         if (e instanceof Api.ApiException) {
             Api.ApiException ae = (Api.ApiException) e;
             if ("password_mismatch".equals(ae.code) || "bad_password".equals(ae.code)) {
-                msg = "Der Server hat das Passwort dieses Geräts abgelehnt. App und Server müssen denselben PEPPER-Wert verwenden.";
+                msg = Loc.t("Der Server hat das Passwort dieses Geräts abgelehnt. App und Server müssen denselben PEPPER-Wert verwenden.", "The server rejected this device's password. App and server must use the same PEPPER value.");
             } else {
                 msg = ae.getMessage();
             }
         } else {
-            msg = "Server nicht erreichbar. Prüfe die Adresse und deine Internetverbindung.\n(" + e.getMessage() + ")";
+            msg = Loc.t("Server nicht erreichbar. Prüfe die Adresse und deine Internetverbindung.\n(", "Server not reachable. Check the address and your internet connection.\n(") + e.getMessage() + ")";
         }
         btnOffline.setVisibility(prefs.getToken().isEmpty() ? View.GONE : View.VISIBLE);
-        showStatus("Keine Verbindung", msg, false, R.color.danger);
+        showStatus(Loc.t("Keine Verbindung", "No connection"), msg, false, R.color.danger);
     }
 
     /** Handles novatv://setup?server=... links (shared by the administrator via messenger). */
@@ -290,7 +290,7 @@ public class ServerActivationActivity extends Activity {
         prefs.setMode(Prefs.MODE_SERVER);
         etServer.setText(base);
         if (!mac.isEmpty()) {
-            showStatus("Server aus Link übernommen", base, false, R.color.accent);
+            showStatus(Loc.t("Server aus Link übernommen", "Server taken from link"), base, false, R.color.accent);
             maybeAutoStart();
         }
     }
@@ -304,12 +304,12 @@ public class ServerActivationActivity extends Activity {
 
     private void copyIdentity() {
         String base = Api.normalizeBase(etServer.getText().toString());
-        String txt = Config.APP_NAME + " – Geräte-Code\nServer: " + base + "\nMAC: " + mac + "\nPasswort: " + password;
+        String txt = Config.APP_NAME + " – " + Loc.t("Geräte-Code", "Device code") + "\n" + Loc.t("Server: ", "Server: ") + base + "\nMAC: " + mac + "\n" + Loc.t("Passwort: ", "Password: ") + password;
         try {
             ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             if (cm != null) {
                 cm.setPrimaryClip(ClipData.newPlainText("NovaTV", txt));
-                Toast.makeText(this, "MAC, Passwort und Server kopiert.", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Loc.t("MAC, Passwort und Server kopiert.", "MAC, password and server copied."), Toast.LENGTH_SHORT).show();
             }
         } catch (Throwable ignored) { }
     }

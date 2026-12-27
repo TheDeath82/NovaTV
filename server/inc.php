@@ -3,10 +3,30 @@ declare(strict_types=1);
 
 /** Shared helpers for the NovaTV maintenance server. */
 
+/** Maximum number of provider groups (settings defaults and per device). */
+const MAX_PROVIDER_GROUPS = 10;
+
 /** HTML-escapes a value for output. */
 function h($v): string
 {
     return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
+}
+
+/**
+ * Language of an app request: "de" for German, "en" for everything else.
+ * Without an Accept-Language header the old default (German) is kept.
+ */
+function client_lang(): string
+{
+    $al = strtolower(trim((string)($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '')));
+    if ($al === '') return 'de';
+    return strncmp($al, 'de', 2) === 0 ? 'de' : 'en';
+}
+
+/** App-facing message in the request language (German first argument, English second). */
+function T(string $de, string $en): string
+{
+    return client_lang() === 'en' ? $en : $de;
 }
 
 function device_password(string $mac): string
@@ -31,15 +51,8 @@ function db_defaults(): array
         'settings' => [
             'app_name' => 'NovaTV',
             'welcome_message' => 'Willkommen bei NovaTV!',
-            'default_xtream_host' => '',
-            'default_xtream_user' => '',
-            'default_xtream_pass' => '',
-            'default_xtream_host2' => '',
-            'default_xtream_user2' => '',
-            'default_xtream_pass2' => '',
-            'default_xtream_host3' => '',
-            'default_xtream_user3' => '',
-            'default_xtream_pass3' => '',
+            // List of default provider groups: [['name'=>..,'servers'=>[3x host/user/pass],'active'=>0..2], ...]
+            'default_providers' => [],
             'admin_user' => DEFAULT_ADMIN_USER,
             'admin_hash' => '',
             'notify_email' => '',
@@ -58,9 +71,10 @@ function device_defaults(): array
         'name' => '',
         'status' => 'pending',
         'token' => '',
-        'xtream_host' => '',
-        'xtream_user' => '',
-        'xtream_pass' => '',
+        // Own provider groups of this device: [['name'=>..,'servers'=>[3x host/user/pass],'active'=>0..2], ...]
+        'providers' => [],
+        // Index of the active provider group in 'providers'.
+        'xtream_group' => 0,
         'expires' => '',
         'created' => 0,
         'last_seen' => 0,
@@ -69,14 +83,88 @@ function device_defaults(): array
         'last_ip' => '',
         'pin' => '',
         'hidden_cats' => [],
-        'xtream_host2' => '',
-        'xtream_user2' => '',
-        'xtream_pass2' => '',
-        'xtream_host3' => '',
-        'xtream_user3' => '',
-        'xtream_pass3' => '',
-        'active_provider' => 0,
     ];
+}
+
+/** Limit a text to a number of characters (UTF-8 safe when mbstring is available). */
+function str_limit(string $s, int $max): string
+{
+    return function_exists('mb_substr') ? mb_substr($s, 0, $max) : substr($s, 0, $max);
+}
+
+/** Empty three server slots of a provider group. */
+function provider_empty_servers(): array
+{
+    return [
+        0 => ['host' => '', 'user' => '', 'pass' => ''],
+        1 => ['host' => '', 'user' => '', 'pass' => ''],
+        2 => ['host' => '', 'user' => '', 'pass' => ''],
+    ];
+}
+
+/** True when a server slot has host, user name and password. */
+function provider_server_complete($s): bool
+{
+    return is_array($s)
+        && trim((string)($s['host'] ?? '')) !== ''
+        && trim((string)($s['user'] ?? '')) !== ''
+        && trim((string)($s['pass'] ?? '')) !== '';
+}
+
+/**
+ * Sanitises a list of provider groups: at most MAX_PROVIDER_GROUPS, each with a name
+ * and three server slots. A group needs a complete Server 1; Server 3 only exists
+ * with a complete Server 2 (no gaps); incomplete backup slots are cleared. The active
+ * server is clamped to a usable slot.
+ */
+function provider_groups_normalize($raw): array
+{
+    if (!is_array($raw)) return [];
+    $out = [];
+    foreach ($raw as $g) {
+        if (count($out) >= MAX_PROVIDER_GROUPS) break;
+        if (!is_array($g)) continue;
+        $name = str_limit(trim((string)($g['name'] ?? '')), 60);
+        $serversIn = is_array($g['servers'] ?? null) ? array_values($g['servers']) : [];
+        $servers = provider_empty_servers();
+        for ($i = 0; $i < 3; $i++) {
+            $s = is_array($serversIn[$i] ?? null) ? $serversIn[$i] : [];
+            $servers[$i] = [
+                'host' => str_limit(trim((string)($s['host'] ?? '')), 200),
+                'user' => str_limit(trim((string)($s['user'] ?? '')), 120),
+                'pass' => str_limit((string)($s['pass'] ?? ''), 120),
+            ];
+        }
+        if (!provider_server_complete($servers[0])) continue; // Server 1 is required.
+        if (!provider_server_complete($servers[1])) $servers[1] = ['host' => '', 'user' => '', 'pass' => ''];
+        if (!provider_server_complete($servers[1]) || !provider_server_complete($servers[2])) {
+            $servers[2] = ['host' => '', 'user' => '', 'pass' => ''];
+        }
+        $active = (int)($g['active'] ?? 0);
+        if ($active === 2 && !provider_server_complete($servers[2])) $active = provider_server_complete($servers[1]) ? 1 : 0;
+        if ($active === 1 && !provider_server_complete($servers[1])) $active = 0;
+        if ($active !== 1 && $active !== 2) $active = 0;
+        $out[] = ['name' => $name, 'servers' => $servers, 'active' => $active];
+    }
+    return $out;
+}
+
+/**
+ * Builds one legacy provider group from old single-provider fields
+ * (prefix "" for devices: xtream_host..xtream_pass3 + active_provider;
+ * prefix "default_" for settings: default_xtream_host..default_xtream_pass3).
+ */
+function provider_group_legacy(array $src, string $prefix, int $active): array
+{
+    $servers = provider_empty_servers();
+    foreach ([0 => '', 1 => '2', 2 => '3'] as $i => $suf) {
+        $servers[$i] = [
+            'host' => (string)($src[$prefix . 'xtream_host' . $suf] ?? ''),
+            'user' => (string)($src[$prefix . 'xtream_user' . $suf] ?? ''),
+            'pass' => (string)($src[$prefix . 'xtream_pass' . $suf] ?? ''),
+        ];
+    }
+    return ['name' => '', 'servers' => $servers, 'active' => $active];
 }
 
 function valid_hidden_cat(string $c): bool
@@ -88,7 +176,17 @@ function db_normalize(array $db): array
 {
     $def = db_defaults();
     $out = $db + $def;
-    $out['settings'] = (is_array($db['settings'] ?? null) ? $db['settings'] : []) + $def['settings'];
+    $rawSettings = is_array($db['settings'] ?? null) ? $db['settings'] : [];
+    $out['settings'] = $rawSettings + $def['settings'];
+    if (array_key_exists('default_providers', $rawSettings)) {
+        $out['settings']['default_providers'] = provider_groups_normalize($out['settings']['default_providers']);
+    } else {
+        // Old format: one provider with up to three servers in default_xtream_* fields.
+        $out['settings']['default_providers'] = provider_groups_normalize([provider_group_legacy($out['settings'], 'default_', 0)]);
+    }
+    foreach (['default_xtream_host', 'default_xtream_user', 'default_xtream_pass', 'default_xtream_host2', 'default_xtream_user2', 'default_xtream_pass2', 'default_xtream_host3', 'default_xtream_user3', 'default_xtream_pass3'] as $k) {
+        unset($out['settings'][$k]);
+    }
     $out['devices'] = is_array($db['devices'] ?? null) ? $db['devices'] : [];
     $out['log'] = is_array($db['log'] ?? null) ? array_values($db['log']) : [];
     $devDef = device_defaults();
@@ -97,6 +195,7 @@ function db_normalize(array $db): array
             unset($out['devices'][$mac]);
             continue;
         }
+        $rawDev = $d;
         $d = $d + $devDef;
         if (!is_array($d['hidden_cats'])) $d['hidden_cats'] = [];
         $cats = [];
@@ -107,11 +206,19 @@ function db_normalize(array $db): array
         }
         $d['hidden_cats'] = $cats;
         $d['pin'] = (string)$d['pin'];
-        foreach (['xtream_host2', 'xtream_user2', 'xtream_pass2', 'xtream_host3', 'xtream_user3', 'xtream_pass3'] as $k) {
-            $d[$k] = (string)$d[$k];
+        if (array_key_exists('providers', $rawDev)) {
+            $groups = provider_groups_normalize($d['providers']);
+        } else {
+            // Old format: one provider with up to three servers in xtream_* fields.
+            $legacy = provider_group_legacy($rawDev, '', (int)($rawDev['active_provider'] ?? 0));
+            $groups = provider_groups_normalize([$legacy]);
         }
-        $ap = (int)$d['active_provider'];
-        $d['active_provider'] = ($ap === 1 || $ap === 2) ? $ap : 0;
+        $d['providers'] = $groups;
+        $g = (int)($d['xtream_group'] ?? 0);
+        $d['xtream_group'] = ($g >= 0 && $g < count($groups)) ? $g : 0;
+        foreach (['xtream_host', 'xtream_user', 'xtream_pass', 'xtream_host2', 'xtream_user2', 'xtream_pass2', 'xtream_host3', 'xtream_user3', 'xtream_pass3', 'active_provider'] as $k) {
+            unset($d[$k]);
+        }
         $out['devices'][$mac] = $d;
     }
     return $out;
@@ -303,14 +410,14 @@ function find_device_by_token(array $db, string $token): ?array
 function device_state(array $db, array $dev): array
 {
     if (($dev['status'] ?? '') === 'blocked') {
-        return ['ok' => false, 'code' => 'blocked', 'message' => 'Dieses Gerät wurde gesperrt. Wende dich an deinen Administrator.'];
+        return ['ok' => false, 'code' => 'blocked', 'message' => T('Dieses Gerät wurde gesperrt. Wende dich an deinen Administrator.', 'This device is blocked. Contact your administrator.')];
     }
     if (($dev['status'] ?? '') !== 'active') {
-        return ['ok' => false, 'code' => 'inactive', 'message' => 'Dieses Gerät ist nicht freigegeben.'];
+        return ['ok' => false, 'code' => 'inactive', 'message' => T('Dieses Gerät ist nicht freigegeben.', 'This device is not approved.')];
     }
     $exp = trim((string)($dev['expires'] ?? ''));
     if ($exp !== '' && $exp < date('Y-m-d')) {
-        return ['ok' => false, 'code' => 'expired', 'message' => 'Die Freigabe für dieses Gerät ist am ' . $exp . ' abgelaufen.'];
+        return ['ok' => false, 'code' => 'expired', 'message' => T('Die Freigabe für dieses Gerät ist am ' . $exp . ' abgelaufen.', 'The approval for this device expired on ' . $exp . '.')];
     }
     return ['ok' => true, 'code' => 'ok', 'message' => ''];
 }
@@ -339,26 +446,31 @@ function device_answer(array $dev, bool $withToken): array
     $status = (string)($dev['status'] ?? 'pending');
     $exp = trim((string)($dev['expires'] ?? ''));
     if ($status === 'blocked') {
-        return ['status' => 'blocked', 'message' => 'Dieses Gerät wurde gesperrt. Wende dich an deinen Administrator.'] + $out;
+        return ['status' => 'blocked', 'message' => T('Dieses Gerät wurde gesperrt. Wende dich an deinen Administrator.', 'This device is blocked. Contact your administrator.')] + $out;
     }
     if ($status !== 'active') {
-        return ['status' => 'pending', 'message' => 'Das Gerät ist registriert und wartet auf die Freigabe durch den Administrator.'] + $out;
+        return ['status' => 'pending', 'message' => T('Das Gerät ist registriert und wartet auf die Freigabe durch den Administrator.', 'The device is registered and waits for administrator approval.')] + $out;
     }
     if ($exp !== '' && $exp < date('Y-m-d')) {
-        return ['status' => 'expired', 'message' => 'Die Freigabe für dieses Gerät ist am ' . $exp . ' abgelaufen.'] + $out;
+        return ['status' => 'expired', 'message' => T('Die Freigabe für dieses Gerät ist am ' . $exp . ' abgelaufen.', 'The approval for this device expired on ' . $exp . '.')] + $out;
     }
-    $out += ['status' => 'active', 'name' => (string)($dev['name'] ?? ''), 'expires' => $exp, 'message' => 'Das Gerät ist freigegeben.'];
+    $out += ['status' => 'active', 'name' => (string)($dev['name'] ?? ''), 'expires' => $exp, 'message' => T('Das Gerät ist freigegeben.', 'The device is approved.')];
     if ($withToken) $out['token'] = (string)($dev['token'] ?? '');
     return $out;
 }
 
-function device_set_active_provider(string $mac, int $idx): void
+/** Updates the active server slot (0..2) of one provider group of a device. */
+function device_set_active_provider(string $mac, int $groupIdx, int $serverIdx): void
 {
     try {
-        db_mutate(function (array &$db) use ($mac, $idx): void {
-            if (isset($db['devices'][$mac])) {
-                $db['devices'][$mac]['active_provider'] = ($idx === 1 || $idx === 2) ? $idx : 0;
-            }
+        db_mutate(function (array &$db) use ($mac, $groupIdx, $serverIdx): void {
+            if (!isset($db['devices'][$mac]) || !is_array($db['devices'][$mac]['providers'] ?? null)) return;
+            $groups = &$db['devices'][$mac]['providers'];
+            if (!isset($groups[$groupIdx]) || !is_array($groups[$groupIdx])) return;
+            $slot = ($serverIdx === 1 || $serverIdx === 2) ? $serverIdx : 0;
+            $servers = $groups[$groupIdx]['servers'] ?? [];
+            if (!is_array($servers) || !provider_server_complete($servers[$slot] ?? null)) $slot = 0;
+            $groups[$groupIdx]['active'] = $slot;
         });
     } catch (Throwable $e) {
         // non-fatal
@@ -375,43 +487,74 @@ function xtream_base_url(string $host): string
     return rtrim($host, '/');
 }
 
-/**
- * All usable Xtream providers for a device: primary (idx 0), optional backup
- * accounts (idx 1 and idx 2), all from the same provider. Entries without
- * complete credentials are skipped.
- */
-function xtream_providers(array $dev): array
+/** Provider groups stored on a device (already normalised by db_normalize). */
+function xtream_groups(array $dev): array
+{
+    $groups = $dev['providers'] ?? [];
+    return is_array($groups) ? array_values($groups) : [];
+}
+
+/** Index of the active provider group of a device (clamped to the saved groups). */
+function xtream_group_index(array $dev): int
+{
+    $n = count(xtream_groups($dev));
+    if ($n <= 0) return 0;
+    $g = (int)($dev['xtream_group'] ?? 0);
+    return ($g >= 0 && $g < $n) ? $g : 0;
+}
+
+/** Active provider group of a device or null. */
+function xtream_active_group(array $dev): ?array
+{
+    $groups = xtream_groups($dev);
+    if (!$groups) return null;
+    return $groups[xtream_group_index($dev)];
+}
+
+/** Usable server slots of one provider group, in slot order (0..2), with normalised host. */
+function xtream_group_servers(array $group): array
 {
     $out = [];
-    $slots = [
-        0 => ['xtream_host', 'xtream_user', 'xtream_pass'],
-        1 => ['xtream_host2', 'xtream_user2', 'xtream_pass2'],
-        2 => ['xtream_host3', 'xtream_user3', 'xtream_pass3'],
-    ];
-    foreach ($slots as $idx => $keys) {
-        $h = xtream_base_url((string)($dev[$keys[0]] ?? ''));
-        $u = trim((string)($dev[$keys[1]] ?? ''));
-        $p = trim((string)($dev[$keys[2]] ?? ''));
-        if ($h !== '' && $u !== '' && $p !== '') {
-            $out[] = ['idx' => $idx, 'host' => $h, 'user' => $u, 'pass' => $p];
-        }
+    $servers = is_array($group['servers'] ?? null) ? array_values($group['servers']) : [];
+    for ($i = 0; $i < 3; $i++) {
+        $s = $servers[$i] ?? null;
+        if (!provider_server_complete($s)) continue;
+        $h = xtream_base_url((string)$s['host']);
+        $u = trim((string)$s['user']);
+        $p = (string)$s['pass'];
+        if ($h !== '' && $u !== '' && trim($p) !== '') $out[] = ['idx' => $i, 'host' => $h, 'user' => $u, 'pass' => $p];
     }
     return $out;
 }
 
-/** Wanted provider index of a device (0, 1 or 2). */
+/**
+ * Usable servers of the device's ACTIVE provider group (slot 0..2). Other provider
+ * groups are never returned here: they hold different playlists and are only used
+ * when the administrator switches the active provider group.
+ */
+function xtream_providers(array $dev): array
+{
+    $group = xtream_active_group($dev);
+    return $group ? xtream_group_servers($group) : [];
+}
+
+/** Wanted server slot (0..2) inside the active provider group. */
 function xtream_active_index(array $dev): int
 {
-    $want = (int)($dev['active_provider'] ?? 0);
+    $group = xtream_active_group($dev);
+    if (!$group) return 0;
+    $want = (int)($group['active'] ?? 0);
     return ($want === 1 || $want === 2) ? $want : 0;
 }
 
-/** Provider to use for stream redirects (honours active_provider). */
+/** Server to use for stream redirects and EPG (active server of the active provider group). */
 function xtream_target(array $dev): ?array
 {
-    $providers = xtream_providers($dev);
+    $group = xtream_active_group($dev);
+    if (!$group) return null;
+    $providers = xtream_group_servers($group);
     if (!$providers) return null;
-    $want = xtream_active_index($dev);
+    $want = (int)($group['active'] ?? 0);
     foreach ($providers as $p) {
         if ((int)$p['idx'] === $want) return $p;
     }
@@ -446,14 +589,20 @@ function xtream_provider_request(array $prov, array $params, int $timeout): arra
 }
 
 /**
- * player_api.php with automatic fallback to the backup accounts. The active
- * provider is tried first, then the other saved servers. A working server
- * becomes the active_provider (sticky, no automatic switch back).
- * Returns [ok, body, providerIdx, httpCode, errorKind].
+ * player_api.php with automatic fallback to the backup servers OF THE SAME provider
+ * group. The active server is tried first, then the other saved servers of that
+ * group. A working server becomes the active server of the group (sticky, no
+ * automatic switch back). Servers of other provider groups are never tried: they
+ * may deliver a different playlist.
+ * Returns [ok, body, serverIdx(0..2), httpCode, errorKind].
  */
 function xtream_api(array $dev, array $params, int $timeout = 30): array
 {
-    $providers = xtream_providers($dev);
+    $groups = xtream_groups($dev);
+    if (!$groups) return [false, '', 0, 0, 'not_configured'];
+    $gidx = xtream_group_index($dev);
+    $group = $groups[$gidx];
+    $providers = xtream_group_servers($group);
     if (!$providers) return [false, '', 0, 0, 'not_configured'];
     $want = xtream_active_index($dev);
     $ordered = [];
@@ -469,13 +618,57 @@ function xtream_api(array $dev, array $params, int $timeout = 30): array
         if ($ok) {
             $mac = (string)($dev['mac'] ?? '');
             if ($mac !== '' && $want !== (int)$p['idx']) {
-                device_set_active_provider($mac, (int)$p['idx']);
+                device_set_active_provider($mac, $gidx, (int)$p['idx']);
             }
             return [true, $body, (int)$p['idx'], $code, ''];
         }
         $last = [false, '', (int)$p['idx'], $code, $err];
     }
     return $last;
+}
+
+/** Servers of the device's active provider group: active server first, then the backups. */
+function xtream_ordered_servers(array $dev): array
+{
+    $group = xtream_active_group($dev);
+    if (!$group) return [];
+    $providers = xtream_group_servers($group);
+    if (!$providers) return [];
+    $want = (int)($group['active'] ?? 0);
+    $out = [];
+    foreach ($providers as $p) {
+        if ((int)$p['idx'] === $want) $out[] = $p;
+    }
+    foreach ($providers as $p) {
+        if ((int)$p['idx'] !== $want) $out[] = $p;
+    }
+    return $out;
+}
+
+/** Makes the server that just answered the active server (same provider group only, sticky). */
+function xtream_mark_active(array $dev, array $prov): void
+{
+    $mac = (string)($dev['mac'] ?? '');
+    if ($mac === '' || !isset($prov['idx'])) return;
+    if (xtream_active_index($dev) === (int)$prov['idx']) return;
+    device_set_active_provider($mac, xtream_group_index($dev), (int)$prov['idx']);
+}
+
+/** Short TCP check whether a provider server accepts connections (before stream redirects). */
+function xtream_server_reachable(array $prov, float $timeout = 1.2): bool
+{
+    $parts = @parse_url(trim((string)($prov['host'] ?? '')));
+    if (!is_array($parts) || empty($parts['host'])) return false;
+    $scheme = strtolower((string)($parts['scheme'] ?? 'http'));
+    $port = (int)($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
+    $name = trim((string)$parts['host'], '[]');
+    if ($name === '' || $port < 1 || $port > 65535) return false;
+    $errno = 0;
+    $errstr = '';
+    $fp = @fsockopen($name, $port, $errno, $errstr, $timeout);
+    if (!is_resource($fp)) return false;
+    fclose($fp);
+    return true;
 }
 
 // ----------------------------------------------------------------- http + json

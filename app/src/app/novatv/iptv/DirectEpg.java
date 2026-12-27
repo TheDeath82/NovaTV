@@ -35,6 +35,7 @@ import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
@@ -90,6 +91,21 @@ final class DirectEpg {
     private static final Object BG_LOCK = new Object();
     private static boolean bgScheduled = false;
     private static boolean bgForce = false;
+    /** Generation of the EPG data; increased when the account data is cleared. */
+    private static final AtomicLong DATA_GEN = new AtomicLong(1);
+    /** Generation the currently running worker belongs to. */
+    private static volatile long activeGen = 0;
+
+    /**
+     * Lets a running XMLTV refresh discard its result and start again for the new account
+     * (called when cached account data is cleared).
+     */
+    static void invalidate() {
+        DATA_GEN.incrementAndGet();
+        synchronized (BG_LOCK) {
+            if (bgScheduled) bgForce = true;
+        }
+    }
     private static final ExecutorService BG_POOL = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "novatv-epg");
         t.setDaemon(true);
@@ -202,7 +218,7 @@ final class DirectEpg {
                     JSONObject o = new JSONObject();
                     o.put("s", it.s);
                     o.put("e", it.e);
-                    o.put("t", it.t.isEmpty() ? "Ohne Titel" : it.t);
+                    o.put("t", it.t.isEmpty() ? Loc.t("Ohne Titel", "No title") : it.t);
                     o.put("d", it.d);
                     o.put("c", it.c);
                     list.put(o);
@@ -294,6 +310,8 @@ final class DirectEpg {
                 force = bgForce;
                 bgForce = false;
             }
+            final long gen = DATA_GEN.get();
+            activeGen = gen;
             boolean ok = false;
             boolean didWork = false;
             File dir = epgDir(app);
@@ -308,20 +326,27 @@ final class DirectEpg {
                     didWork = true;
                     progress = new Progress(true, PROGRESS_PREPARE, 0, -1, 0);
                     ok = refreshXmltv(app, dir);
-                    if (ok) {
-                        try { new File(dir, "fail.json").delete(); } catch (Throwable ignored) { }
+                    if (DATA_GEN.get() != gen) {
+                        // Account changed while loading: discard the result and run again for the new data.
+                        ok = false;
+                        didWork = false;
                     } else {
-                        try {
-                            writeJson(new File(dir, "fail.json"), new JSONObject().put("retry_at",
-                                    System.currentTimeMillis() / 1000L + FAIL_BACKOFF_MS / 1000L));
-                        } catch (Exception ignored) { }
+                        if (ok) {
+                            try { new File(dir, "fail.json").delete(); } catch (Throwable ignored) { }
+                        } else {
+                            try {
+                                writeJson(new File(dir, "fail.json"), new JSONObject().put("retry_at",
+                                        System.currentTimeMillis() / 1000L + FAIL_BACKOFF_MS / 1000L));
+                            } catch (Exception ignored) { }
+                        }
+                        // Request caches may contain the empty result returned while XMLTV was loading.
+                        Api.clearEpgCache(app);
                     }
-                    // Request caches may contain the empty result returned while XMLTV was loading.
-                    Api.clearEpgCache(app);
                 }
             }
             if (didWork) result = ok;
             synchronized (BG_LOCK) {
+                if (DATA_GEN.get() != gen) bgForce = true; // data was cleared: run again for the new account
                 if (bgForce) continue; // a forced refresh arrived while this run was active
                 bgScheduled = false;
                 refreshing = false;
@@ -481,7 +506,7 @@ final class DirectEpg {
             int b = in.read();
             if (b >= 0) {
                 count++;
-                if (count > max) throw new IOException("XMLTV ist zu groß");
+                if (count > max) throw new IOException(Loc.t("XMLTV ist zu groß", "XMLTV is too large"));
             }
             return b;
         }
@@ -491,7 +516,7 @@ final class DirectEpg {
             int n = in.read(b, off, len);
             if (n > 0) {
                 count += n;
-                if (count > max) throw new IOException("XMLTV ist zu groß");
+                if (count > max) throw new IOException(Loc.t("XMLTV ist zu groß", "XMLTV is too large"));
             }
             return n;
         }
@@ -555,6 +580,7 @@ final class DirectEpg {
             try { counting.close(); } catch (Throwable ignored) { }
             in = null;
             if (!ok) return false;
+            if (activeGen != DATA_GEN.get()) return false; // account data cleared while parsing
 
             JSONObject meta = new JSONObject();
             meta.put("fetched_at", nowSec);
@@ -654,7 +680,7 @@ final class DirectEpg {
                                 Integer old = counts.get(chan);
                                 int n = old == null ? 0 : old;
                                 if (n < MAX_PER_CHANNEL) {
-                                    if (title.isEmpty()) title = "Ohne Titel";
+                                    if (title.isEmpty()) title = Loc.t("Ohne Titel", "No title");
                                     Item it = new Item(s, e, clean(title), clean(desc), clean(cat));
                                     String hash = chan.equals(lastChan) ? lastHash : md5(chan);
                                     lastChan = chan;
@@ -668,6 +694,9 @@ final class DirectEpg {
                         }
                     }
                     seenProgrammes++;
+                    if ((seenProgrammes & 63) == 0 && activeGen != DATA_GEN.get()) {
+                        throw new IOException("stale");
+                    }
                     if ((seenProgrammes & 15) == 0) {
                         long now = System.currentTimeMillis();
                         long bytes = net.count();
@@ -702,6 +731,16 @@ final class DirectEpg {
             File[] after = dir.listFiles();
             if (after != null) {
                 for (File f : after) {
+                    if (f.getName().endsWith(".new")) f.delete();
+                }
+            }
+            return false;
+        }
+        // Account data was cleared while parsing: never replace the cache of the new account.
+        if (activeGen != DATA_GEN.get()) {
+            File[] partial = dir.listFiles();
+            if (partial != null) {
+                for (File f : partial) {
                     if (f.getName().endsWith(".new")) f.delete();
                 }
             }
@@ -809,9 +848,11 @@ final class DirectEpg {
 
     /** Programmes of one stream from get_simple_data_table, cached for 10 minutes. */
     private static List<Item> simpleItems(File dir, Api api, String streamId) throws Api.ApiException {
+        final long gen = DATA_GEN.get();
         File f = new File(dir, "simple_" + md5(streamId) + ".json");
         JSONObject cache = readJson(f);
         if (cache != null && System.currentTimeMillis() - cache.optLong("fetched_at_ms", 0) < SIMPLE_TTL_MS) {
+            if (DATA_GEN.get() != gen) return Collections.emptyList();
             return itemsFromCache(cache);
         }
         try {
@@ -821,13 +862,21 @@ final class DirectEpg {
             JSONObject o = new JSONObject();
             o.put("fetched_at_ms", System.currentTimeMillis());
             o.put("items", toJsonArray(items));
-            writeJson(f, o);
+            // Never write EPG data of the previous account into the cleared folder of the new one.
+            synchronized (BG_LOCK) {
+                if (DATA_GEN.get() != gen) return Collections.emptyList();
+                writeJson(f, o);
+                if (DATA_GEN.get() != gen) {
+                    try { f.delete(); } catch (Throwable ignored) { }
+                    return Collections.emptyList();
+                }
+            }
             return items;
         } catch (Api.ApiException ae) {
             if (Api.isSessionError(ae.code)) throw ae;
-            return cache != null ? itemsFromCache(cache) : Collections.emptyList();
+            return DATA_GEN.get() == gen && cache != null ? itemsFromCache(cache) : Collections.emptyList();
         } catch (Exception e) {
-            return cache != null ? itemsFromCache(cache) : Collections.emptyList();
+            return DATA_GEN.get() == gen && cache != null ? itemsFromCache(cache) : Collections.emptyList();
         }
     }
 
@@ -880,7 +929,7 @@ final class DirectEpg {
             if (e <= s) e = s + 60;
             String t = Models.decodeMaybeBase64(o.optString("title", "")).trim();
             String d = Models.decodeMaybeBase64(o.optString("description", "")).trim();
-            if (t.isEmpty()) t = "Ohne Titel";
+            if (t.isEmpty()) t = Loc.t("Ohne Titel", "No title");
             out.add(new Item(s, e, t, d, ""));
         }
         Collections.sort(out, (x, y) -> Long.compare(x.s, y.s));

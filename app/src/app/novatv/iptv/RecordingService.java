@@ -101,7 +101,7 @@ public class RecordingService extends Service {
                 return START_NOT_STICKY;
             }
             startRecording(url, fallback == null ? "" : fallback,
-                    title == null || title.trim().isEmpty() ? "Aufnahme" : title.trim(), endMs);
+                    title == null || title.trim().isEmpty() ? Loc.t("Aufnahme", "Recording") : title.trim(), endMs);
         }
         return START_NOT_STICKY;
     }
@@ -112,7 +112,7 @@ public class RecordingService extends Service {
         String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
         String safe = title.replaceAll("[^A-Za-z0-9ÄÖÜäöüß._-]+", "_");
         if (safe.length() > 40) safe = safe.substring(0, 40);
-        if (safe.isEmpty()) safe = "Aufnahme";
+        if (safe.isEmpty()) safe = Loc.t("Aufnahme", "Recording");
         File file = new File(dir, safe + "_" + stamp + ".ts");
 
         active = true;
@@ -382,8 +382,8 @@ public class RecordingService extends Service {
     private Notification buildNotification(String title) {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26 && nm != null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Aufnahmen", NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription("Laufende Aufnahmen");
+            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, Loc.t("Aufnahmen", "Recordings"), NotificationManager.IMPORTANCE_LOW);
+            ch.setDescription(Loc.t("Laufende Aufnahmen", "Active recordings"));
             nm.createNotificationChannel(ch);
         }
         Intent stopIntent = new Intent(this, RecordingService.class).setAction(ACTION_STOP);
@@ -393,13 +393,13 @@ public class RecordingService extends Service {
         if (Build.VERSION.SDK_INT >= 26) b = new Notification.Builder(this, CHANNEL_ID);
         else b = new Notification.Builder(this);
         b.setSmallIcon(R.drawable.ic_rec_on)
-                .setContentTitle("Aufnahme läuft")
+                .setContentTitle(Loc.t("Aufnahme läuft", "Recording running"))
                 .setContentText(title)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false);
         try {
-            b.addAction(new Notification.Action.Builder(R.drawable.ic_rec_on, "Stopp", stopPi).build());
+            b.addAction(new Notification.Action.Builder(R.drawable.ic_rec_on, Loc.t("Stopp", "Stop"), stopPi).build());
         } catch (Throwable ignored) { }
         return b.build();
     }

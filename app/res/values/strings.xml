@@ -1,7 +1,96 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">NovaTV</string>
-    <string name="app_tagline">IPTV für Familie &amp; Freunde</string>
-    <string name="server_hint">https://dein-server.de/iptv</string>
+    <string name="app_tagline">IPTV for family &amp; friends</string>
+    <string name="server_hint">https://your-server.com/iptv</string>
     <string name="host_hint">http://anbieter.de:8080</string>
+    <string name="placeholder_dash">—</string>
+    <string name="placeholder_password">••••-••••</string>
+
+    <!-- Main screen -->
+    <string name="main_brand_tag">IPTV</string>
+    <string name="main_search">Search</string>
+    <string name="main_tab_live">Live TV</string>
+    <string name="main_tab_vod">Movies</string>
+    <string name="main_tab_series">Series</string>
+    <string name="main_tab_guide">Guide</string>
+    <string name="main_tab_account">Account</string>
+    <string name="main_search_hint">Search channels, movies, series …</string>
+    <string name="main_search_country_all">Country: All</string>
+    <string name="main_cancel">Cancel</string>
+    <string name="main_categories">Categories</string>
+    <string name="main_guide_prev">‹</string>
+    <string name="main_guide_today">Today</string>
+    <string name="main_guide_next">›</string>
+    <string name="main_guide_now">Now</string>
+    <string name="main_guide_reminders">Reminders</string>
+    <string name="main_guide_empty">No programme data for this channel on this day.</string>
+    <string name="main_retry">Try again</string>
+    <string name="main_acc_default_title">Account &amp; device</string>
+    <string name="main_acc_default_subtitle">This device is identified by its MAC address and device password.</string>
+    <string name="main_acc_mac_label">Device code (MAC address)</string>
+    <string name="main_acc_password_label">Password for this device</string>
+    <string name="main_acc_status_label">Status</string>
+    <string name="main_acc_status_active">Active</string>
+    <string name="main_acc_name_label">Device / name</string>
+    <string name="main_acc_expires_label">Valid until</string>
+    <string name="main_acc_expires_unlimited">Unlimited</string>
+    <string name="main_acc_lock_label">Parental lock</string>
+    <string name="main_acc_lock_off">Off</string>
+    <string name="main_acc_lock_now">Lock now</string>
+    <string name="main_acc_pin_set">Set PIN</string>
+    <string name="main_acc_hide_cats">Hide categories</string>
+    <string name="main_acc_pin_remove">Remove PIN</string>
+    <string name="main_acc_server_label">Server address</string>
+    <string name="main_acc_refresh">Refresh status</string>
+    <string name="main_acc_change_server">Change server address</string>
+    <string name="main_acc_switch_provider">Switch provider</string>
+    <string name="main_acc_switch_server">Switch server</string>
+    <string name="main_acc_check_update">Check for update</string>
+    <string name="main_acc_update_url">Change update address</string>
+    <string name="main_list_guide_title">List &amp; TV guide</string>
+    <string name="main_acc_no_local_data">No local data yet.</string>
+    <string name="main_acc_update_catalog">Update list &amp; TV guide</string>
+    <string name="main_acc_comfort_title">Playback &amp; comfort</string>
+    <string name="main_acc_countries_info">Show only entries with a matching country code (e.g. DE|, ES|). Applies to Live TV, movies, series, guide and search.</string>
+    <string name="main_acc_countries_all">Countries / languages: All</string>
+    <string name="main_acc_zap_fav_off">Zap only through favourites: Off</string>
+    <string name="main_acc_resume_last_off">Resume last channel on start: Off</string>
+    <string name="main_acc_manage_reminders">Manage reminders</string>
+    <string name="main_acc_backup_title">Backup</string>
+    <string name="main_acc_backup_info">Save favourites, watchlist, progress and reminders to a file, or restore them from one. The PIN is not included.</string>
+    <string name="main_acc_export">Back up data (export)</string>
+    <string name="main_acc_import">Restore data (import)</string>
+
+    <!-- Player -->
+    <string name="player_badge_live">LIVE</string>
+    <string name="player_prev">Previous channel</string>
+    <string name="player_play_pause">Play or pause</string>
+    <string name="player_next">Next channel</string>
+    <string name="player_record">Record</string>
+    <string name="player_exit">Exit</string>
+    <string name="player_osd_hint">OK: controls   ·   Up/Down: change channel   ·   Back: exit</string>
+    <string name="player_error_default">The stream could not be loaded.</string>
+    <string name="player_retry">Try again</string>
+    <string name="player_open_external">Open in another player</string>
+
+    <!-- Recordings -->
+    <string name="rec_back">‹ Back</string>
+    <string name="rec_title">Recordings</string>
+    <string name="rec_empty">No recordings yet.\nStart a recording in the live player or schedule one in the guide.</string>
+
+    <!-- Maintenance server activation -->
+    <string name="srv_mac_label">Device code (MAC address)</string>
+    <string name="srv_password_label">Password for this device</string>
+    <string name="srv_password_info">The password is generated from this device and is unique. Give the MAC address and password to your administrator. The device becomes active only after approval on the server.</string>
+    <string name="srv_copy">Copy MAC, password &amp; server</string>
+    <string name="srv_server_label">Server address</string>
+    <string name="srv_ready">Ready</string>
+    <string name="srv_status_hint">Enter your server address and tap “Connect”.</string>
+    <string name="srv_connect">Connect &amp; register</string>
+    <string name="srv_offline">Start without server (last approval)</string>
+    <string name="srv_direct">Own IPTV access (direct)</string>
+
+    <!-- Programme list -->
+    <string name="programme_now">NOW</string>
 </resources>

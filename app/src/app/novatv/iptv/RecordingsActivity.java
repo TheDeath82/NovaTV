@@ -62,17 +62,17 @@ public class RecordingsActivity extends Activity {
             }
             final File f = (File) item;
             if (RecordingService.isRecording() && f.equals(RecordingService.recordingFile())) {
-                Toast.makeText(this, "Diese Aufnahme läuft noch. Beende sie zuerst im Player.", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, Loc.t("Diese Aufnahme läuft noch. Beende sie zuerst im Player.", "This recording is still running. Stop it in the player first."), Toast.LENGTH_LONG).show();
                 return true;
             }
             new AlertDialog.Builder(this)
-                    .setTitle("Aufnahme löschen?")
+                    .setTitle(Loc.t("Aufnahme löschen?", "Delete recording?"))
                     .setMessage(prettyName(f.getName()) + "\n" + sizeText(f.length()))
-                    .setPositiveButton("Löschen", (d, w) -> {
-                        if (f.delete()) Toast.makeText(this, "Gelöscht.", Toast.LENGTH_SHORT).show();
+                    .setPositiveButton(Loc.t("Löschen", "Delete"), (d, w) -> {
+                        if (f.delete()) Toast.makeText(this, Loc.t("Gelöscht.", "Deleted."), Toast.LENGTH_SHORT).show();
                         reload();
                     })
-                    .setNegativeButton("Abbrechen", null)
+                    .setNegativeButton(Loc.t("Abbrechen", "Cancel"), null)
                     .show();
             return true;
         });
@@ -86,14 +86,14 @@ public class RecordingsActivity extends Activity {
         String msg = (title.isEmpty() ? cname : title) + "\n" + cname + "\n"
                 + timeRange(r.optLong("s", 0), r.optLong("e", 0));
         new AlertDialog.Builder(this)
-                .setTitle("Geplante Aufnahme löschen?")
+                .setTitle(Loc.t("Geplante Aufnahme löschen?", "Delete scheduled recording?"))
                 .setMessage(msg)
-                .setPositiveButton("Löschen", (d, w) -> {
+                .setPositiveButton(Loc.t("Löschen", "Delete"), (d, w) -> {
                     ScheduledRecordings.remove(this, cid, s);
-                    Toast.makeText(this, "Geplante Aufnahme gelöscht.", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, Loc.t("Geplante Aufnahme gelöscht.", "Scheduled recording deleted."), Toast.LENGTH_SHORT).show();
                     reload();
                 })
-                .setNegativeButton("Abbrechen", null)
+                .setNegativeButton(Loc.t("Abbrechen", "Cancel"), null)
                 .show();
     }
 
@@ -141,9 +141,10 @@ public class RecordingsActivity extends Activity {
     }
 
     private static String timeRange(long s, long e) {
-        String day = new SimpleDateFormat("dd.MM., HH:mm", Locale.GERMANY).format(new Date(s));
-        String end = new SimpleDateFormat("HH:mm", Locale.GERMANY).format(new Date(e));
-        return day + " – " + end + " Uhr";
+        Locale loc = Loc.german() ? Locale.GERMANY : Locale.US;
+        String day = new SimpleDateFormat(Loc.t("dd.MM., HH:mm", "MMM d, HH:mm"), loc).format(new Date(s));
+        String end = new SimpleDateFormat("HH:mm", loc).format(new Date(e));
+        return day + " – " + end + Loc.t(" Uhr", "");
     }
 
     private class RecAdapter extends BaseAdapter {
@@ -168,14 +169,14 @@ public class RecordingsActivity extends Activity {
                 String title = r.optString("title", "");
                 String cname = r.optString("cname", "");
                 name.setText(title.isEmpty() ? cname : title);
-                info.setText("Geplant · " + cname + " · " + timeRange(r.optLong("s", 0), r.optLong("e", 0)));
+                info.setText(Loc.t("Geplant · ", "Scheduled · ") + cname + " · " + timeRange(r.optLong("s", 0), r.optLong("e", 0)));
                 return v;
             }
             File f = (File) item;
             name.setText(prettyName(f.getName()));
             boolean running = RecordingService.isRecording() && f.equals(RecordingService.recordingFile());
-            String date = new SimpleDateFormat("dd.MM.yyyy, HH:mm", Locale.GERMANY).format(new Date(f.lastModified()));
-            info.setText((running ? "● Läuft gerade · " : "Aufnahme · ") + date + " · " + sizeText(f.length()));
+            String date = new SimpleDateFormat(Loc.t("dd.MM.yyyy, HH:mm", "MMM d, yyyy, HH:mm"), Loc.german() ? Locale.GERMANY : Locale.US).format(new Date(f.lastModified()));
+            info.setText((running ? Loc.t("● Läuft gerade · ", "● Running · ") : Loc.t("Aufnahme · ", "Recording · ")) + date + " · " + sizeText(f.length()));
             return v;
         }
     }

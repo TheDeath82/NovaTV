@@ -19,14 +19,14 @@
             android:layout_marginStart="0dp"
             android:paddingStart="14dp"
             android:paddingEnd="14dp"
-            android:text="‹ Zurück" />
+            android:text="@string/rec_back" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="14dp"
             android:fontFamily="sans-serif-medium"
-            android:text="Aufnahmen"
+            android:text="@string/rec_title"
             android:textColor="@color/text"
             android:textSize="22sp" />
     </LinearLayout>
@@ -60,7 +60,7 @@
             android:gravity="center"
             android:lineSpacingExtra="4dp"
             android:padding="32dp"
-                                android:text="Noch keine Aufnahmen.&#10;Starte eine Aufnahme im Live-Player oder plane sie im Guide."
+                                android:text="@string/rec_empty"
             android:textColor="@color/muted"
             android:textSize="15sp" />
     </FrameLayout>

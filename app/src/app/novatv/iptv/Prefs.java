@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 
 /** Small persistent store (SharedPreferences). */
 public class Prefs {
@@ -35,8 +36,9 @@ public class Prefs {
 
     public boolean isServer() { return MODE_SERVER.equals(getMode()); }
 
-    /** Maximum number of direct provider logins (same provider, one active at a time). */
+    /** Maximum number of servers per provider and of providers saved on this device. */
     public static final int MAX_DIRECT_SERVERS = 3;
+    public static final int MAX_PROVIDERS = 10;
 
     /** One direct provider login (Xtream host, user name, password). */
     public static class DirectServer {
@@ -56,58 +58,61 @@ public class Prefs {
             return !host.isEmpty() && !user.isEmpty() && !pass.isEmpty();
         }
 
+        /**
+         * Same provider account: same user name on the same server host. The password may have
+         * changed and the host may be written with a different case or a trailing slash; both keep
+         * the local profile (favourites, progress, PIN, hidden categories).
+         */
         public boolean sameAccount(DirectServer o) {
-            return o != null && host.equals(o.host) && user.equals(o.user) && pass.equals(o.pass);
+            if (o == null) return false;
+            return user.equals(o.user) && normHost(host).equals(normHost(o.host));
+        }
+
+        private static String normHost(String h) {
+            String s = h == null ? "" : h.trim();
+            while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+            return s.toLowerCase(Locale.US);
         }
     }
 
-    private static int clampDirectIndex(int idx, int count) {
+    /** One provider account: optional name, up to three servers and the active server index. */
+    public static class Provider {
+        public String name = "";
+        public List<DirectServer> servers = new ArrayList<>();
+        public int active = 0;
+    }
+
+    /** User data that belongs to one provider (favourites, progress, PIN, ...). */
+    private static final String[] PROFILE_KEYS = {
+            "fav", "watch", "progress", "reminders", "sched_rec", "last_ch",
+            "sel_cat_0", "sel_cat_1", "sel_cat_2", "guide_ch", "country_filter",
+            "local_pin", "local_hidden", "expiry_warn_day"
+    };
+
+    private static int clampIndex(int idx, int count) {
         if (count <= 0) return 0;
         return idx < 0 || idx >= count ? 0 : idx;
     }
 
-    /** All saved direct logins. Older app versions stored only one login (xt_host/xt_user/xt_pass). */
-    public List<DirectServer> getDirectServers() {
+    private static String cleanProviderName(String name) {
+        if (name == null) return "";
+        String s = name.trim().replaceAll("[\\p{Cntrl}]+", " ");
+        return s.length() > 60 ? s.substring(0, 60).trim() : s;
+    }
+
+    private static List<DirectServer> serversFrom(JSONArray a) {
         List<DirectServer> out = new ArrayList<>();
-        String raw = sp.getString("xt_servers", "");
-        if (!raw.isEmpty()) {
-            try {
-                JSONArray a = new JSONArray(raw);
-                for (int i = 0; i < a.length() && out.size() < MAX_DIRECT_SERVERS; i++) {
-                    JSONObject o = a.optJSONObject(i);
-                    if (o == null) continue;
-                    DirectServer s = new DirectServer(o.optString("host", ""), o.optString("user", ""), o.optString("pass", ""));
-                    if (s.isComplete()) out.add(s);
-                }
-            } catch (Exception ignored) { }
-            return out;
+        if (a == null) return out;
+        for (int i = 0; i < a.length() && out.size() < MAX_DIRECT_SERVERS; i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o == null) continue;
+            DirectServer s = new DirectServer(o.optString("host", ""), o.optString("user", ""), o.optString("pass", ""));
+            if (s.isComplete()) out.add(s);
         }
-        DirectServer legacy = new DirectServer(sp.getString("xt_host", ""), sp.getString("xt_user", ""), sp.getString("xt_pass", ""));
-        if (legacy.isComplete()) out.add(legacy);
         return out;
     }
 
-    /** Index of the active direct server (0 = preferred, clamped to the saved servers). */
-    public int getDirectActiveIndex() {
-        return clampDirectIndex(sp.getInt("xt_active", 0), getDirectServers().size());
-    }
-
-    /** Switches the active direct server. Returns true when the index actually changed. */
-    public boolean setDirectActiveIndex(int idx) {
-        List<DirectServer> servers = getDirectServers();
-        if (servers.isEmpty()) return false;
-        int clamped = clampDirectIndex(idx, servers.size());
-        boolean changed = clamped != getDirectActiveIndex();
-        DirectServer s = servers.get(clamped);
-        sp.edit().putInt("xt_active", clamped)
-                .putString("xt_host", s.host)
-                .putString("xt_user", s.user)
-                .putString("xt_pass", s.pass)
-                .apply();
-        return changed;
-    }
-
-    private static String directServersJson(List<DirectServer> servers) {
+    private static JSONArray serversToJson(List<DirectServer> servers) {
         JSONArray a = new JSONArray();
         if (servers != null) {
             for (DirectServer s : servers) {
@@ -121,71 +126,379 @@ public class Prefs {
                 } catch (Exception ignored) { }
             }
         }
-        return a.toString();
+        return a;
     }
 
-    /** Saves up to three direct logins on this device and drops server-mode session data. */
+    private static JSONArray normalizeServers(JSONArray in) {
+        return serversToJson(serversFrom(in));
+    }
+
+    private static JSONObject cleanProfileData(JSONObject data) {
+        JSONObject out = new JSONObject();
+        if (data == null) return out;
+        for (String k : PROFILE_KEYS) {
+            if (!data.has(k)) continue;
+            Object v = data.opt(k);
+            if (v instanceof String) {
+                try { out.put(k, v); } catch (Exception ignored) { }
+            }
+        }
+        return out;
+    }
+
+    /** Validates the stored provider list (drops incomplete entries, limits count, clamps indices). */
+    private static JSONArray normalizeProviders(JSONArray in) {
+        JSONArray out = new JSONArray();
+        if (in == null) return out;
+        for (int i = 0; i < in.length() && out.length() < MAX_PROVIDERS; i++) {
+            JSONObject o = in.optJSONObject(i);
+            if (o == null) continue;
+            JSONArray servers = normalizeServers(o.optJSONArray("servers"));
+            if (servers.length() == 0) continue;
+            try {
+                JSONObject p = new JSONObject();
+                p.put("name", cleanProviderName(o.optString("name", "")));
+                p.put("servers", servers);
+                p.put("active", clampIndex(o.optInt("active", 0), servers.length()));
+                JSONObject data = cleanProfileData(o.optJSONObject("data"));
+                if (data.length() > 0) p.put("data", data);
+                out.put(p);
+            } catch (Exception ignored) { }
+        }
+        return out;
+    }
+
+    /**
+     * Provider list as stored. Older versions saved one provider with xt_servers/xt_active
+     * (or a single xt_host/xt_user/xt_pass); that data becomes provider 1.
+     */
+    private JSONArray providersRaw() {
+        if (sp.contains("xt_providers")) {
+            try {
+                return normalizeProviders(new JSONArray(sp.getString("xt_providers", "[]")));
+            } catch (Exception e) {
+                return new JSONArray();
+            }
+        }
+        JSONArray servers = new JSONArray();
+        String raw = sp.getString("xt_servers", "");
+        if (!raw.isEmpty()) {
+            try {
+                servers = normalizeServers(new JSONArray(raw));
+            } catch (Exception ignored) { }
+        } else {
+            DirectServer legacy = new DirectServer(sp.getString("xt_host", ""), sp.getString("xt_user", ""), sp.getString("xt_pass", ""));
+            if (legacy.isComplete()) {
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("host", legacy.host);
+                    o.put("user", legacy.user);
+                    o.put("pass", legacy.pass);
+                    servers.put(o);
+                } catch (Exception ignored) { }
+            }
+        }
+        JSONArray out = new JSONArray();
+        if (servers.length() > 0) {
+            try {
+                JSONObject p = new JSONObject();
+                p.put("name", "");
+                p.put("servers", servers);
+                p.put("active", clampIndex(sp.getInt("xt_active", 0), servers.length()));
+                out.put(p);
+            } catch (Exception ignored) { }
+        }
+        return out;
+    }
+
+    private void writeProviders(JSONArray providers, int activeProvider) {
+        JSONArray norm = normalizeProviders(providers);
+        int ap = clampIndex(activeProvider, norm.length());
+        JSONArray activeServers = new JSONArray();
+        int activeServer = 0;
+        JSONObject p = norm.optJSONObject(ap);
+        if (p != null) {
+            JSONArray s = p.optJSONArray("servers");
+            if (s != null) activeServers = s;
+            activeServer = clampIndex(p.optInt("active", 0), activeServers.length());
+        }
+        JSONObject as = activeServers.optJSONObject(activeServer);
+        sp.edit()
+                .putString("xt_providers", norm.toString())
+                .putInt("xt_active_provider", ap)
+                .putString("xt_servers", activeServers.toString())
+                .putInt("xt_active", activeServer)
+                .putString("xt_host", as == null ? "" : as.optString("host", ""))
+                .putString("xt_user", as == null ? "" : as.optString("user", ""))
+                .putString("xt_pass", as == null ? "" : as.optString("pass", ""))
+                .apply();
+    }
+
+    /** Copies the live per-provider user data into the stored provider entry. */
+    private void stashProfile(JSONArray raw, int idx) {
+        JSONObject p = raw.optJSONObject(idx);
+        if (p == null) return;
+        try {
+            JSONObject data = new JSONObject();
+            for (String k : PROFILE_KEYS) {
+                String v = sp.getString(k, null);
+                if (v != null) data.put(k, v);
+            }
+            if (data.length() > 0) p.put("data", data);
+            else p.remove("data");
+            raw.put(idx, p);
+        } catch (Exception ignored) { }
+    }
+
+    private void clearProfileKeys() {
+        SharedPreferences.Editor e = sp.edit();
+        for (String k : PROFILE_KEYS) e.remove(k);
+        e.apply();
+    }
+
+    /** Restores the stored per-provider user data (or clears it for a provider without data). */
+    private void restoreProfile(JSONArray raw, int idx) {
+        SharedPreferences.Editor e = sp.edit();
+        for (String k : PROFILE_KEYS) e.remove(k);
+        JSONObject p = raw.optJSONObject(idx);
+        JSONObject data = p == null ? null : p.optJSONObject("data");
+        if (data != null) {
+            for (String k : PROFILE_KEYS) {
+                if (!data.has(k)) continue;
+                Object v = data.opt(k);
+                if (v instanceof String) e.putString(k, (String) v);
+            }
+        }
+        e.apply();
+    }
+
+    private void clearAccountInfo() {
+        sp.edit().putString("status", "").putString("devname", "").putString("expires", "").apply();
+    }
+
+    /** All saved providers (server 1..3 each). */
+    public List<Provider> getProviders() {
+        List<Provider> out = new ArrayList<>();
+        JSONArray raw = providersRaw();
+        for (int i = 0; i < raw.length(); i++) {
+            JSONObject o = raw.optJSONObject(i);
+            if (o == null) continue;
+            Provider p = new Provider();
+            p.name = o.optString("name", "");
+            p.servers = serversFrom(o.optJSONArray("servers"));
+            p.active = clampIndex(o.optInt("active", 0), p.servers.size());
+            if (!p.servers.isEmpty()) out.add(p);
+        }
+        return out;
+    }
+
+    /** Index of the active provider (0 when none is saved). */
+    public int getActiveProviderIndex() {
+        return clampIndex(sp.getInt("xt_active_provider", 0), providersRaw().length());
+    }
+
+    /** Saved display name of a provider (empty = caller shows the default name). */
+    public String getProviderName(int idx) {
+        JSONArray raw = providersRaw();
+        if (idx < 0 || idx >= raw.length()) return "";
+        JSONObject p = raw.optJSONObject(idx);
+        return p == null ? "" : p.optString("name", "");
+    }
+
+    /** Localized display name: the saved name or "Anbieter N" / "Provider N". */
+    public String getProviderDisplayName(int idx) {
+        String n = getProviderName(idx);
+        if (!n.isEmpty()) return n;
+        return Loc.t("Anbieter ", "Provider ") + (idx + 1);
+    }
+
+    /** All saved servers of the active provider. */
+    public List<DirectServer> getDirectServers() {
+        JSONArray raw = providersRaw();
+        if (raw.length() == 0) return new ArrayList<>();
+        JSONObject p = raw.optJSONObject(clampIndex(sp.getInt("xt_active_provider", 0), raw.length()));
+        return p == null ? new ArrayList<DirectServer>() : serversFrom(p.optJSONArray("servers"));
+    }
+
+    /** Index of the active server of the active provider. */
+    public int getDirectActiveIndex() {
+        JSONArray raw = providersRaw();
+        if (raw.length() == 0) return 0;
+        JSONObject p = raw.optJSONObject(clampIndex(sp.getInt("xt_active_provider", 0), raw.length()));
+        if (p == null) return 0;
+        return clampIndex(p.optInt("active", 0), serversFrom(p.optJSONArray("servers")).size());
+    }
+
+    /** Switches the active server of the active provider. Returns true when the index changed. */
+    public boolean setDirectActiveIndex(int idx) {
+        JSONArray raw = providersRaw();
+        if (raw.length() == 0) return false;
+        int ap = clampIndex(sp.getInt("xt_active_provider", 0), raw.length());
+        JSONObject p = raw.optJSONObject(ap);
+        if (p == null) return false;
+        int n = serversFrom(p.optJSONArray("servers")).size();
+        if (n == 0) return false;
+        int clamped = clampIndex(idx, n);
+        int old = clampIndex(p.optInt("active", 0), n);
+        if (clamped == old) return false;
+        try {
+            p.put("active", clamped);
+            raw.put(ap, p);
+        } catch (Exception e) {
+            return false;
+        }
+        writeProviders(raw, ap);
+        return true;
+    }
+
+    /** Saves up to three servers of the active provider and drops server-mode session data. */
     public void saveDirectServers(List<DirectServer> servers, int active) {
         saveDirectServers(servers, active, false);
     }
 
     /**
-     * Saves up to three direct logins. With keepLocal the device settings of the same account
-     * (PIN, hidden categories, last channel, expiry info) stay; a new account starts clean.
+     * Saves up to three servers of the active provider (creates the first provider when none
+     * exists). With keepLocal the device settings of the same account stay; a new account starts clean.
      */
     public void saveDirectServers(List<DirectServer> servers, int active, boolean keepLocal) {
-        List<DirectServer> clean = new ArrayList<>();
-        if (servers != null) {
-            for (DirectServer s : servers) {
-                if (s != null && s.isComplete() && clean.size() < MAX_DIRECT_SERVERS) clean.add(s);
-            }
-        }
-        int idx = clampDirectIndex(active, clean.size());
-        android.content.SharedPreferences.Editor e = sp.edit()
-                .putString("mode", MODE_DIRECT)
-                .putString("xt_servers", directServersJson(clean))
-                .putInt("xt_active", idx)
-                .putString("xt_host", clean.isEmpty() ? "" : clean.get(idx).host)
-                .putString("xt_user", clean.isEmpty() ? "" : clean.get(idx).user)
-                .putString("xt_pass", clean.isEmpty() ? "" : clean.get(idx).pass)
-                .putString("token", "");
-        if (!keepLocal) {
-            e.putString("status", "")
-                    .putString("pin", "")
-                    .putString("hidden", "[]")
-                    .putString("devname", "")
-                    .putString("expires", "")
-                    .remove("last_ch");
-        }
-        e.apply();
+        JSONArray raw = providersRaw();
+        int ap = raw.length() == 0 ? -1 : clampIndex(sp.getInt("xt_active_provider", 0), raw.length());
+        saveProviderAt(ap, ap < 0 ? "" : getProviderName(ap), servers, active, true, !keepLocal);
     }
 
+    /**
+     * Adds (idx < 0) or updates one provider. makeActive makes it the active provider (stashes the
+     * previous provider's user data and restores the target's). clearProfile drops the provider's
+     * saved user data (new account); otherwise the data stays. Returns true when it was saved.
+     */
+    public boolean saveProviderAt(int idx, String name, List<DirectServer> servers, int activeServer,
+                                  boolean makeActive, boolean clearProfile) {
+        JSONArray raw = providersRaw();
+        int oldActive = raw.length() == 0 ? -1 : clampIndex(sp.getInt("xt_active_provider", 0), raw.length());
+        JSONArray cleanServers = serversToJson(servers);
+        if (cleanServers.length() == 0) return false;
+        boolean isNew = idx < 0 || idx >= raw.length();
+        if (isNew && raw.length() >= MAX_PROVIDERS) return false;
+        try {
+            JSONObject p = isNew ? new JSONObject() : raw.optJSONObject(idx);
+            if (p == null) return false;
+            p.put("name", cleanProviderName(name));
+            p.put("servers", cleanServers);
+            p.put("active", clampIndex(activeServer, cleanServers.length()));
+            if (clearProfile) p.remove("data");
+            if (isNew) {
+                raw.put(p);
+                idx = raw.length() - 1;
+            } else {
+                raw.put(idx, p);
+            }
+        } catch (Exception e) {
+            return false;
+        }
+        if (idx == oldActive && clearProfile) {
+            clearProfileKeys();
+            clearAccountInfo();
+        }
+        int targetActive = oldActive;
+        if (makeActive) {
+            if (oldActive >= 0 && oldActive != idx) stashProfile(raw, oldActive);
+            targetActive = idx;
+            if (idx != oldActive) {
+                if (clearProfile || isNew) {
+                    clearProfileKeys();
+                } else {
+                    restoreProfile(raw, idx);
+                }
+                clearAccountInfo();
+            }
+        }
+        writeProviders(raw, targetActive);
+        sp.edit().putString("mode", MODE_DIRECT).putString("token", "").apply();
+        return true;
+    }
+
+    /**
+     * Switches the active provider and its active server. The old provider's user data is stashed
+     * and the target provider's data is restored, so favourites, progress, PIN etc. never mix.
+     * Returns true when the active provider changed.
+     */
+    public boolean switchActiveProvider(int idx, int activeServer) {
+        JSONArray raw = providersRaw();
+        if (raw.length() == 0) return false;
+        int old = clampIndex(sp.getInt("xt_active_provider", 0), raw.length());
+        if (idx < 0 || idx >= raw.length()) return false;
+        JSONObject target = raw.optJSONObject(idx);
+        if (target == null) return false;
+        int n = serversFrom(target.optJSONArray("servers")).size();
+        if (n == 0) return false;
+        if (activeServer >= 0) {
+            try {
+                target.put("active", clampIndex(activeServer, n));
+                raw.put(idx, target);
+            } catch (Exception ignored) { }
+        }
+        if (idx == old) {
+            writeProviders(raw, old);
+            return false;
+        }
+        stashProfile(raw, old);
+        restoreProfile(raw, idx);
+        clearAccountInfo();
+        writeProviders(raw, idx);
+        return true;
+    }
+
+    /**
+     * Deletes one provider. If it was active, the neighbouring provider becomes active and its
+     * saved user data is restored; if none is left, the direct login is cleared.
+     */
+    public boolean deleteProviderAt(int idx) {
+        JSONArray raw = providersRaw();
+        if (idx < 0 || idx >= raw.length()) return false;
+        int old = clampIndex(sp.getInt("xt_active_provider", 0), raw.length());
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < raw.length(); i++) {
+            if (i != idx) out.put(raw.opt(i));
+        }
+        if (idx == old) {
+            clearProfileKeys();
+            clearAccountInfo();
+            int newActive = idx >= out.length() ? out.length() - 1 : Math.max(0, idx);
+            if (out.length() > 0) restoreProfile(out, newActive);
+            writeProviders(out, newActive);
+        } else {
+            writeProviders(out, old > idx ? old - 1 : old);
+        }
+        return true;
+    }
+
+    /** Drops all direct providers and their local user data (login failed on every server). */
     public void clearDirect() {
-        sp.edit().putString("xt_servers", "[]")
+        clearProfileKeys();
+        clearAccountInfo();
+        sp.edit().putString("xt_providers", "[]")
+                .putInt("xt_active_provider", 0)
+                .putString("xt_servers", "[]")
                 .remove("xt_active")
                 .putString("xt_host", "")
                 .putString("xt_user", "")
                 .putString("xt_pass", "")
-                .putString("status", "")
-                .putString("devname", "")
-                .putString("expires", "")
-                .remove("last_ch")
                 .apply();
     }
 
     public String getDirectHost() {
         List<DirectServer> l = getDirectServers();
-        return l.isEmpty() ? "" : l.get(clampDirectIndex(sp.getInt("xt_active", 0), l.size())).host;
+        return l.isEmpty() ? "" : l.get(clampIndex(getDirectActiveIndex(), l.size())).host;
     }
 
     public String getDirectUser() {
         List<DirectServer> l = getDirectServers();
-        return l.isEmpty() ? "" : l.get(clampDirectIndex(sp.getInt("xt_active", 0), l.size())).user;
+        return l.isEmpty() ? "" : l.get(clampIndex(getDirectActiveIndex(), l.size())).user;
     }
 
     public String getDirectPass() {
         List<DirectServer> l = getDirectServers();
-        return l.isEmpty() ? "" : l.get(clampDirectIndex(sp.getInt("xt_active", 0), l.size())).pass;
+        return l.isEmpty() ? "" : l.get(clampIndex(getDirectActiveIndex(), l.size())).pass;
     }
 
     public boolean hasDirectCreds() {

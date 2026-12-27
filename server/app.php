@@ -30,20 +30,20 @@ if ($action === 'config') {
 if ($action === 'activate') {
     $ip = client_ip();
     if (!rate_limit_check('activate', $ip, 10, 600)) {
-        json_error('rate_limited', 'Zu viele Fehlversuche. Bitte später erneut versuchen.', 429);
+        json_error('rate_limited', T('Zu viele Fehlversuche. Bitte später erneut versuchen.', 'Too many failed attempts. Please try again later.'), 429);
     }
 
     $mac = strtoupper(trim((string)($_POST['mac'] ?? '')));
     $password = strtoupper(trim((string)($_POST['password'] ?? '')));
     if (!preg_match('/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/', $mac)) {
-        json_error('bad_mac', 'Ungültige MAC-Adresse.', 400);
+        json_error('bad_mac', T('Ungültige MAC-Adresse.', 'Invalid MAC address.'), 400);
     }
     if (!hash_equals(device_password($mac), $password)) {
         $cnt = rate_limit_fail('activate', $ip, 10, 600);
         if ($cnt === 10) {
             log_event('rate_limit', 'Geräte-Aktivierung für 10 Minuten gesperrt (zu viele Fehlversuche, ' . $ip . ')');
         }
-        json_error('password_mismatch', 'Das Geräte-Passwort passt nicht zu diesem Server.', 403);
+        json_error('password_mismatch', T('Das Geräte-Passwort passt nicht zu diesem Server.', 'The device password does not match this server.'), 403);
     }
     rate_limit_reset('activate', $ip);
 
@@ -72,7 +72,7 @@ if ($action === 'activate') {
             $notifyEmail = trim((string)($db['settings']['notify_email'] ?? ''));
         });
     } catch (Throwable $e) {
-        json_error('server_error', 'Serverfehler: ' . $e->getMessage(), 500);
+        json_error('server_error', T('Serverfehler: ', 'Server error: ') . $e->getMessage(), 500);
     }
 
     if ($isNew && $notifyEmail !== '' && filter_var($notifyEmail, FILTER_VALIDATE_EMAIL)) {
@@ -101,10 +101,10 @@ if ($action === 'activate') {
 
 if ($action === 'ping') {
     $token = trim((string)($_POST['token'] ?? ''));
-    if ($token === '') json_error('unauthorized', 'Keine Sitzung vorhanden.', 401);
+    if ($token === '') json_error('unauthorized', T('Keine Sitzung vorhanden.', 'No session.'), 401);
     $db = db_read();
     $dev = find_device_by_token($db, $token);
-    if (!$dev) json_error('unauthorized', 'Die Sitzung ist ungültig. Bitte das Gerät neu freigeben.', 401);
+    if (!$dev) json_error('unauthorized', T('Die Sitzung ist ungültig. Bitte das Gerät neu freigeben.', 'The session is invalid. Please approve the device again.'), 401);
 
     $answer = device_answer($dev, false);
     if ($answer['status'] === 'active') {
@@ -123,4 +123,4 @@ if ($action === 'ping') {
     json_out($answer);
 }
 
-json_error('unknown_action', 'Unbekannte Aktion.', 400);
+json_error('unknown_action', T('Unbekannte Aktion.', 'Unknown action.'), 400);

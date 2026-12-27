@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NovaTV</string>
+    <string name="app_tagline">IPTV für Familie &amp; Freunde</string>
+    <string name="server_hint">https://dein-server.de/iptv</string>
+    <string name="host_hint">http://anbieter.de:8080</string>
+    <string name="placeholder_dash">—</string>
+    <string name="placeholder_password">••••-••••</string>
+
+    <!-- Hauptbildschirm -->
+    <string name="main_brand_tag">IPTV</string>
+    <string name="main_search">Suchen</string>
+    <string name="main_tab_live">Live TV</string>
+    <string name="main_tab_vod">Filme</string>
+    <string name="main_tab_series">Serien</string>
+    <string name="main_tab_guide">Guide</string>
+    <string name="main_tab_account">Konto</string>
+    <string name="main_search_hint">Sender, Filme, Serien suchen …</string>
+    <string name="main_search_country_all">Land: Alle</string>
+    <string name="main_cancel">Abbrechen</string>
+    <string name="main_categories">Kategorien</string>
+    <string name="main_guide_prev">‹</string>
+    <string name="main_guide_today">Heute</string>
+    <string name="main_guide_next">›</string>
+    <string name="main_guide_now">Jetzt</string>
+    <string name="main_guide_reminders">Erinnerungen</string>
+    <string name="main_guide_empty">Keine Programmdaten für diesen Sender an diesem Tag.</string>
+    <string name="main_retry">Erneut versuchen</string>
+    <string name="main_acc_default_title">Konto &amp; Gerät</string>
+    <string name="main_acc_default_subtitle">Dieses Gerät wird über seine MAC-Adresse und das Geräte-Passwort erkannt.</string>
+    <string name="main_acc_mac_label">Geräte-Code (MAC-Adresse)</string>
+    <string name="main_acc_password_label">Passwort für dieses Gerät</string>
+    <string name="main_acc_status_label">Status</string>
+    <string name="main_acc_status_active">Aktiv</string>
+    <string name="main_acc_name_label">Gerät / Name</string>
+    <string name="main_acc_expires_label">Gültig bis</string>
+    <string name="main_acc_expires_unlimited">Unbegrenzt</string>
+    <string name="main_acc_lock_label">Kindersicherung</string>
+    <string name="main_acc_lock_off">Aus</string>
+    <string name="main_acc_lock_now">Jetzt sperren</string>
+    <string name="main_acc_pin_set">PIN setzen</string>
+    <string name="main_acc_hide_cats">Kategorien ausblenden</string>
+    <string name="main_acc_pin_remove">PIN entfernen</string>
+    <string name="main_acc_server_label">Server-Adresse</string>
+    <string name="main_acc_refresh">Status aktualisieren</string>
+    <string name="main_acc_change_server">Server-Adresse ändern</string>
+    <string name="main_acc_switch_provider">Anbieter wechseln</string>
+    <string name="main_acc_switch_server">Server wechseln</string>
+    <string name="main_acc_check_update">Nach Update suchen</string>
+    <string name="main_acc_update_url">Update-Adresse ändern</string>
+    <string name="main_list_guide_title">Liste &amp; TV-Guide</string>
+    <string name="main_acc_no_local_data">Noch keine lokalen Daten.</string>
+    <string name="main_acc_update_catalog">Liste &amp; TV-Guide aktualisieren</string>
+    <string name="main_acc_comfort_title">Wiedergabe &amp; Komfort</string>
+    <string name="main_acc_countries_info">Nur Einträge mit passendem Länder-Kürzel zeigen (z. B. DE|, ES|). Gilt für Live TV, Filme, Serien, Guide und Suche.</string>
+    <string name="main_acc_countries_all">Länder / Sprachen: Alle</string>
+    <string name="main_acc_zap_fav_off">Zappen nur durch Favoriten: Aus</string>
+    <string name="main_acc_resume_last_off">Letzten Sender beim Start fortsetzen: Aus</string>
+    <string name="main_acc_manage_reminders">Erinnerungen verwalten</string>
+    <string name="main_acc_backup_title">Sicherung</string>
+    <string name="main_acc_backup_info">Favoriten, Merkliste, Fortschritt und Erinnerungen in eine Datei sichern oder daraus wiederherstellen. Die PIN wird nicht mitgesichert.</string>
+    <string name="main_acc_export">Daten sichern (Export)</string>
+    <string name="main_acc_import">Daten wiederherstellen (Import)</string>
+
+    <!-- Player -->
+    <string name="player_badge_live">LIVE</string>
+    <string name="player_prev">Vorheriger Sender</string>
+    <string name="player_play_pause">Abspielen oder Pause</string>
+    <string name="player_next">Nächster Sender</string>
+    <string name="player_record">Aufnehmen</string>
+    <string name="player_exit">Beenden</string>
+    <string name="player_osd_hint">OK: Steuerung   ·   Hoch/Runter: Sender wechseln   ·   Zurück: Beenden</string>
+    <string name="player_error_default">Der Stream konnte nicht geladen werden.</string>
+    <string name="player_retry">Erneut versuchen</string>
+    <string name="player_open_external">In anderem Player öffnen</string>
+
+    <!-- Aufnahmen -->
+    <string name="rec_back">‹ Zurück</string>
+    <string name="rec_title">Aufnahmen</string>
+    <string name="rec_empty">Noch keine Aufnahmen.\nStarte eine Aufnahme im Live-Player oder plane sie im Guide.</string>
+
+    <!-- Wartungsserver-Aktivierung -->
+    <string name="srv_mac_label">Geräte-Code (MAC-Adresse)</string>
+    <string name="srv_password_label">Passwort für dieses Gerät</string>
+    <string name="srv_password_info">Das Passwort wird aus diesem Gerät erzeugt und ist einzigartig. Gib MAC-Adresse und Passwort deinem Administrator. Erst nach der Freigabe auf dem Server ist das Gerät aktiv.</string>
+    <string name="srv_copy">MAC, Passwort &amp; Server kopieren</string>
+    <string name="srv_server_label">Server-Adresse</string>
+    <string name="srv_ready">Bereit</string>
+    <string name="srv_status_hint">Adresse deines Servers eingeben und auf „Verbinden“ drücken.</string>
+    <string name="srv_connect">Verbinden &amp; registrieren</string>
+    <string name="srv_offline">Ohne Server starten (letzte Freigabe)</string>
+    <string name="srv_direct">Eigener IPTV-Zugang (direkt)</string>
+
+    <!-- Programmzeile -->
+    <string name="programme_now">JETZT</string>
+</resources>

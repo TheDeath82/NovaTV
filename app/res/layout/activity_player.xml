@@ -75,7 +75,7 @@
                 android:paddingTop="4dp"
                 android:paddingEnd="10dp"
                 android:paddingBottom="4dp"
-                android:text="LIVE"
+                android:text="@string/player_badge_live"
                 android:textColor="@color/accent"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -97,7 +97,7 @@
                 android:layout_height="58dp"
                 android:layout_margin="8dp"
                 android:background="@drawable/bg_osd_btn"
-                android:contentDescription="Vorheriger Sender"
+                android:contentDescription="@string/player_prev"
                 android:focusable="true"
                 android:padding="15dp"
                 android:scaleType="fitCenter"
@@ -109,7 +109,7 @@
                 android:layout_height="68dp"
                 android:layout_margin="8dp"
                 android:background="@drawable/bg_osd_btn"
-                android:contentDescription="Abspielen oder Pause"
+                android:contentDescription="@string/player_play_pause"
                 android:focusable="true"
                 android:padding="18dp"
                 android:scaleType="fitCenter"
@@ -121,7 +121,7 @@
                 android:layout_height="58dp"
                 android:layout_margin="8dp"
                 android:background="@drawable/bg_osd_btn"
-                android:contentDescription="Nächster Sender"
+                android:contentDescription="@string/player_next"
                 android:focusable="true"
                 android:padding="15dp"
                 android:scaleType="fitCenter"
@@ -137,7 +137,7 @@
                 android:focusable="true"
                 android:fontFamily="sans-serif-black"
                 android:gravity="center"
-                android:text="LIVE"
+                android:text="@string/player_badge_live"
                 android:textColor="@color/accent"
                 android:textSize="13sp"
                 android:visibility="gone" />
@@ -148,7 +148,7 @@
                 android:layout_height="58dp"
                 android:layout_margin="8dp"
                 android:background="@drawable/bg_osd_btn"
-                android:contentDescription="Aufnehmen"
+                android:contentDescription="@string/player_record"
                 android:focusable="true"
                 android:padding="15dp"
                 android:scaleType="fitCenter"
@@ -161,7 +161,7 @@
                 android:layout_height="58dp"
                 android:layout_margin="8dp"
                 android:background="@drawable/bg_osd_btn"
-                android:contentDescription="Beenden"
+                android:contentDescription="@string/player_exit"
                 android:focusable="true"
                 android:padding="17dp"
                 android:scaleType="fitCenter"
@@ -174,7 +174,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:gravity="center"
-            android:text="OK: Steuerung   ·   Hoch/Runter: Sender wechseln   ·   Zurück: Beenden"
+            android:text="@string/player_osd_hint"
             android:textColor="@color/muted"
             android:textSize="12sp" />
     </LinearLayout>
@@ -195,7 +195,7 @@
             android:layout_height="wrap_content"
             android:gravity="center"
             android:lineSpacingExtra="4dp"
-            android:text="Der Stream konnte nicht geladen werden."
+            android:text="@string/player_error_default"
             android:textColor="@color/text"
             android:textSize="17sp" />
 
@@ -212,7 +212,7 @@
             android:paddingStart="26dp"
             android:paddingEnd="26dp"
             android:stateListAnimator="@null"
-            android:text="Erneut versuchen"
+            android:text="@string/player_retry"
             android:textAllCaps="false"
             android:textColor="#04251C"
             android:textSize="16sp" />
@@ -230,7 +230,7 @@
             android:paddingStart="24dp"
             android:paddingEnd="24dp"
             android:stateListAnimator="@null"
-            android:text="In anderem Player öffnen"
+            android:text="@string/player_open_external"
             android:textAllCaps="false"
             android:textColor="@color/text"
             android:textSize="15sp"

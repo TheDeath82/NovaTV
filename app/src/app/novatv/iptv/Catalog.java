@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -57,11 +58,22 @@ final class Catalog {
 
     private static final String[] CAT_ACTIONS = {"get_live_categories", "get_vod_categories", "get_series_categories"};
     private static final String[] LIST_ACTIONS = {"get_live_streams", "get_vod_streams", "get_series"};
-    private static final String[] TYPE_NAMES = {"Live", "Filme", "Serien"};
     private static final String[] PREFIXES = {"live", "vod", "series"};
 
     private static final Object REFRESH_LOCK = new Object();
     private static final Object SCHEMA_LOCK = new Object();
+    /** Generation of the local cache; increased when the account data is cleared. */
+    private static final AtomicLong DATA_GEN = new AtomicLong(1);
+    /** Generation the currently importing list belongs to (checked inside the import loop). */
+    private static volatile long storeGen = 0;
+
+    /** Lets running refreshes discard their result (called when cached account data is cleared). */
+    static void invalidate() { DATA_GEN.incrementAndGet(); }
+
+    /** Ends a running refresh silently when the cached account data was cleared meanwhile. */
+    private static final class StaleDataException extends RuntimeException {
+        StaleDataException() { super("stale"); }
+    }
     /** Country/language code at the start of a name: "DE|Sport", "POR|..." (2-3 letters before '|'). */
     private static final Pattern COUNTRY_PREFIX = Pattern.compile("^\\s*([A-Za-z]{2,3})\\s*\\|");
 
@@ -238,10 +250,13 @@ final class Catalog {
         if (hasTypeInternal(ctx, type)) return;
         synchronized (REFRESH_LOCK) {
             if (hasTypeInternal(ctx, type)) return;
+            final long gen = DATA_GEN.get();
             refreshing = true;
             setProgress(true, type, PHASE_PREPARE, 0, -1, 0);
             try {
-                refreshTypeInternal(ctx, api, type);
+                refreshTypeInternal(ctx, api, type, gen);
+            } catch (StaleDataException ignored) {
+                // Account data was cleared while downloading: drop the result.
             } finally {
                 refreshing = false;
                 setProgress(false, 0, PHASE_IDLE, 0, -1, 0);
@@ -258,11 +273,13 @@ final class Catalog {
     static RefreshResult refreshAll(Context ctx, Api api, boolean force, RefreshListener listener) {
         RefreshResult res = new RefreshResult();
         synchronized (REFRESH_LOCK) {
+            final long gen = DATA_GEN.get();
             refreshing = true;
             setProgress(true, 0, PHASE_PREPARE, 0, -1, 0);
             try {
                 boolean allOk = true;
                 for (int t = 0; t < 3; t++) {
+                    if (DATA_GEN.get() != gen) return res;
                     boolean fresh = isTypeFreshInternal(ctx, t);
                     if (!force && fresh) {
                         res.counts[t] = countItemsInternal(ctx, t);
@@ -270,23 +287,28 @@ final class Catalog {
                     }
                     setProgress(true, t, PHASE_PREPARE, 0, -1, 0);
                     try {
-                        res.counts[t] = refreshTypeInternal(ctx, api, t);
+                        res.counts[t] = refreshTypeInternal(ctx, api, t, gen);
+                        if (DATA_GEN.get() != gen) return res;
                         res.listsChanged = true;
                         if (listener != null) {
                             try { listener.onTypeFinished(t); } catch (Throwable ignored) { }
                         }
+                    } catch (StaleDataException ignored) {
+                        // Account data was cleared while downloading: drop the result silently.
+                        return res;
                     } catch (Api.ApiException ae) {
                         if (Api.isSessionError(ae.code)) {
                             res.sessionError = ae;
                             return res;
                         }
                         allOk = false;
-                        res.error = addError(res.error, TYPE_NAMES[t] + ": " + ae.getMessage());
+                        res.error = addError(res.error, typeName(t) + ": " + ae.getMessage());
                     } catch (Exception e) {
                         allOk = false;
-                        res.error = addError(res.error, TYPE_NAMES[t] + ": " + safeMessage(e));
+                        res.error = addError(res.error, typeName(t) + ": " + safeMessage(e));
                     }
                 }
+                if (DATA_GEN.get() != gen) return res;
                 boolean complete = true;
                 for (int t = 0; t < 3; t++) {
                     if (!isTypeFreshInternal(ctx, t)) complete = false;
@@ -302,7 +324,7 @@ final class Catalog {
                     }
                 }
                 // Server mode: the maintenance server builds EPG windows on demand; drop old ones.
-                if (!new Prefs(ctx).isDirect() && (force || res.listsChanged)) {
+                if (DATA_GEN.get() == gen && !new Prefs(ctx).isDirect() && (force || res.listsChanged)) {
                     Api.clearEpgCache(ctx);
                 }
                 return res;
@@ -317,6 +339,12 @@ final class Catalog {
         return refreshAll(ctx, api, force, null);
     }
 
+    private static String typeName(int type) {
+        if (type == TYPE_LIVE) return Loc.t("Live", "Live");
+        if (type == TYPE_VOD) return Loc.t("Filme", "Movies");
+        return Loc.t("Serien", "Series");
+    }
+
     private static String addError(String old, String msg) {
         if (msg == null || msg.isEmpty()) return old;
         return old == null || old.isEmpty() ? msg : old + " · " + msg;
@@ -324,22 +352,26 @@ final class Catalog {
 
     private static String safeMessage(Throwable t) {
         String m = t == null ? "" : t.getMessage();
-        return m == null || m.isEmpty() ? "Unbekannter Fehler" : m;
+        return m == null || m.isEmpty() ? Loc.t("Unbekannter Fehler", "Unknown error") : m;
     }
 
-    private static int refreshTypeInternal(Context ctx, Api api, int type) throws IOException, JSONException {
+    private static int refreshTypeInternal(Context ctx, Api api, int type, long gen) throws IOException, JSONException {
         Prefs prefs = new Prefs(ctx);
         setProgress(true, type, PHASE_PREPARE, 0, -1, 0);
+        if (DATA_GEN.get() != gen) throw new StaleDataException();
         JSONObject cr = api.xtream(prefs.getServer(), prefs.getToken(), CAT_ACTIONS[type], null);
+        if (DATA_GEN.get() != gen) throw new StaleDataException();
         List<Models.Category> catList = Models.parseCategories(Api.asArray(cr));
 
         File tmp = new File(ctx.getCacheDir(), "novatv-catalog-" + type + ".tmp");
         int count;
         try {
-            downloadList(api, type, tmp);
+            downloadList(api, type, tmp, gen);
+            if (DATA_GEN.get() != gen) throw new StaleDataException();
             long size = tmp.length();
             setProgress(true, type, PHASE_PARSE, 0, size > 0 ? size : -1, 0);
-            count = storeFile(ctx, type, tmp, catList);
+            count = storeFile(ctx, type, tmp, catList, gen);
+            if (DATA_GEN.get() != gen) throw new StaleDataException();
         } finally {
             //noinspection ResultOfMethodCallIgnored
             tmp.delete();
@@ -351,15 +383,17 @@ final class Catalog {
      * Streams one full list to a temp file with a hard size limit of 2 GB and reports bytes.
      * In direct mode the other saved servers are tried when the active server fails.
      */
-    private static void downloadList(Api api, int type, File out) throws IOException {
+    private static void downloadList(Api api, int type, File out, long gen) throws IOException {
         List<Api.RequestTarget> targets = api.requestTargets(LIST_ACTIONS[type], null);
-        if (targets.isEmpty()) throw new IOException("Kein IPTV-Zugang gespeichert.");
+        if (targets.isEmpty()) throw new IOException(Loc.t("Kein IPTV-Zugang gespeichert.", "No IPTV access saved."));
         IOException otherErr = null;
         IOException sessionErr = null;
         for (Api.RequestTarget target : targets) {
             try {
-                downloadListFrom(target.url, type, out);
-                if (!looksLikeJson(out)) throw new IOException("Die Liste enthält kein gültiges JSON.");
+                if (DATA_GEN.get() != gen) throw new StaleDataException();
+                downloadListFrom(target.url, type, out, gen);
+                if (DATA_GEN.get() != gen) throw new StaleDataException();
+                if (!looksLikeJson(out)) throw new IOException(Loc.t("Die Liste enthält kein gültiges JSON.", "The list does not contain valid JSON."));
                 api.targetSucceeded(target);
                 return;
             } catch (Api.ApiException ae) {
@@ -377,7 +411,7 @@ final class Catalog {
         // Only a session error when every server rejected the login; a dead server never logs out.
         if (otherErr != null) throw otherErr;
         if (sessionErr != null) throw sessionErr;
-        throw new IOException("Die Liste konnte nicht geladen werden.");
+        throw new IOException(Loc.t("Die Liste konnte nicht geladen werden.", "The list could not be loaded."));
     }
 
     /** Quick check that the downloaded list starts with JSON (catches HTML error pages of a broken server). */
@@ -402,11 +436,12 @@ final class Catalog {
         }
     }
 
-    private static void downloadListFrom(String url, int type, File out) throws IOException {
+    private static void downloadListFrom(String url, int type, File out, long gen) throws IOException {
         HttpURLConnection c = null;
         InputStream in = null;
         OutputStream fos = null;
         try {
+            if (DATA_GEN.get() != gen) throw new StaleDataException();
             c = (HttpURLConnection) new URL(url).openConnection();
             c.setConnectTimeout(15000);
             c.setReadTimeout(180000);
@@ -420,7 +455,7 @@ final class Catalog {
             }
             long declared = parseLongHeader(c.getHeaderField("Content-Length"));
             if (declared > MAX_DOWNLOAD_BYTES) {
-                throw new IOException("Die Liste ist größer als 2 GB und wurde nicht geladen.");
+                throw new IOException(Loc.t("Die Liste ist größer als 2 GB und wurde nicht geladen.", "The list is larger than 2 GB and was not loaded."));
             }
             long totalHeader = declared > 0 ? declared : -1;
             setProgress(true, type, PHASE_DOWNLOAD, 0, totalHeader, 0);
@@ -432,9 +467,10 @@ final class Catalog {
             long lastTime = System.currentTimeMillis();
             int n;
             while ((n = in.read(buf)) > 0) {
+                if (DATA_GEN.get() != gen) throw new StaleDataException();
                 total += n;
                 if (total > MAX_DOWNLOAD_BYTES) {
-                    throw new IOException("Die Liste ist größer als 2 GB und wurde nicht geladen.");
+                    throw new IOException(Loc.t("Die Liste ist größer als 2 GB und wurde nicht geladen.", "The list is larger than 2 GB and was not loaded."));
                 }
                 fos.write(buf, 0, n);
                 long now = System.currentTimeMillis();
@@ -484,18 +520,21 @@ final class Catalog {
                 msg = o.optString("message", "");
             }
         } catch (Exception ignored) { }
-        if (!err.isEmpty()) return new Api.ApiException(err, msg.isEmpty() ? "Der Server hat die Anfrage abgelehnt." : msg);
-        if (httpCode == 401) return new Api.ApiException("unauthorized", "Die Sitzung ist ungültig. Bitte neu anmelden.");
-        return new Api.ApiException("http_" + httpCode, "Server-Fehler HTTP " + httpCode);
+        if (!err.isEmpty()) return new Api.ApiException(err, msg.isEmpty() ? Loc.t("Der Server hat die Anfrage abgelehnt.", "The server rejected the request.") : msg);
+        if (httpCode == 401) return new Api.ApiException("unauthorized", Loc.t("Die Sitzung ist ungültig. Bitte neu anmelden.", "The session is invalid. Please sign in again."));
+        return new Api.ApiException("http_" + httpCode, Loc.t("Server-Fehler HTTP ", "Server error HTTP ") + httpCode);
     }
 
-    private static int storeFile(Context ctx, int type, File file, List<Models.Category> initialCats)
+    private static int storeFile(Context ctx, int type, File file, List<Models.Category> initialCats, long gen)
             throws IOException, JSONException {
         SQLiteDatabase db = null;
         SQLiteStatement insCat = null;
         SQLiteStatement insItem = null;
+        storeGen = gen;
         db = open(ctx);
         try {
+            // An account change may have cleared the database while this list was downloading.
+            if (DATA_GEN.get() != gen) throw new StaleDataException();
             // Bulk import: one transaction, journal still protects a process crash, faster commit.
             // Non-exclusive (IMMEDIATE) keeps WAL readers running: old list and search stay usable
             // while a large list (e.g. 800,000 channels) is imported for 30 seconds or more.
@@ -516,7 +555,7 @@ final class Catalog {
                 if (initialCats != null) {
                     for (Models.Category c : initialCats) {
                         if (c != null && c.id != null && !c.id.isEmpty() && !allCats.containsKey(c.id)) {
-                            allCats.put(c.id, c.name == null || c.name.isEmpty() ? "Kategorie " + c.id : c.name);
+                            allCats.put(c.id, c.name == null || c.name.isEmpty() ? Loc.t("Kategorie ", "Category ") + c.id : c.name);
                         }
                     }
                 }
@@ -605,7 +644,12 @@ final class Catalog {
 
         void itemDone() {
             count++;
-            if ((count & 511L) == 0L) report(false);
+            if ((count & 1023L) == 0L) {
+                if (storeGen != DATA_GEN.get()) throw new StaleDataException();
+                report(false);
+            } else if ((count & 511L) == 0L) {
+                report(false);
+            }
         }
 
         void report(boolean force) {
@@ -678,23 +722,23 @@ final class Catalog {
                 }
                 if (r.peek() == JsonToken.END_OBJECT) r.endObject();
                 if (!sawArray) {
-                    if (authFailed) throw new Api.ApiException("unauthorized", "Der IPTV-Anbieter hat Benutzername oder Passwort abgelehnt.");
+                    if (authFailed) throw new Api.ApiException("unauthorized", Loc.t("Der IPTV-Anbieter hat Benutzername oder Passwort abgelehnt.", "The IPTV provider rejected the user name or password."));
                     String st = status == null ? "" : status.trim().toLowerCase(Locale.US);
                     if ("banned".equals(st) || "disabled".equals(st) || "blocked".equals(st)) {
-                        throw new Api.ApiException("blocked", "Dieser IPTV-Zugang ist gesperrt.");
+                        throw new Api.ApiException("blocked", Loc.t("Dieser IPTV-Zugang ist gesperrt.", "This IPTV access is blocked."));
                     }
-                    if ("expired".equals(st)) throw new Api.ApiException("expired", "Dieser IPTV-Zugang ist abgelaufen.");
-                    if (!errCode.isEmpty()) throw new Api.ApiException(errCode, errMsg.isEmpty() ? "Der Server hat die Anfrage abgelehnt." : errMsg);
-                    if (!okFlag) throw new Api.ApiException("error", errMsg.isEmpty() ? "Der Server hat die Anfrage abgelehnt." : errMsg);
-                    throw new Api.ApiException("bad_response", "Der Server hat keine gültige Liste geliefert.");
+                    if ("expired".equals(st)) throw new Api.ApiException("expired", Loc.t("Dieser IPTV-Zugang ist abgelaufen.", "This IPTV access has expired."));
+                    if (!errCode.isEmpty()) throw new Api.ApiException(errCode, errMsg.isEmpty() ? Loc.t("Der Server hat die Anfrage abgelehnt.", "The server rejected the request.") : errMsg);
+                    if (!okFlag) throw new Api.ApiException("error", errMsg.isEmpty() ? Loc.t("Der Server hat die Anfrage abgelehnt.", "The server rejected the request.") : errMsg);
+                    throw new Api.ApiException("bad_response", Loc.t("Der Server hat keine gültige Liste geliefert.", "The server did not deliver a valid list."));
                 }
                 return count;
             }
-            throw new Api.ApiException("bad_response", "Der Server hat keine gültige Liste geliefert.");
+            throw new Api.ApiException("bad_response", Loc.t("Der Server hat keine gültige Liste geliefert.", "The server did not deliver a valid list."));
         } catch (Api.ApiException ae) {
             throw ae;
         } catch (IllegalStateException ise) {
-            throw new IOException("Ungültige Listen-Antwort: " + safeMessage(ise));
+            throw new IOException(Loc.t("Ungültige Listen-Antwort: ", "Invalid list response: ") + safeMessage(ise));
         } finally {
             if (r != null) try { r.close(); } catch (Exception ignored) { }
         }
@@ -712,7 +756,7 @@ final class Catalog {
             }
         }
         pin.close();
-        throw new IOException("Die Liste enthält kein gültiges JSON.");
+        throw new IOException(Loc.t("Die Liste enthält kein gültiges JSON.", "The list does not contain valid JSON."));
     }
 
     private static String nextScalar(JsonReader r) throws IOException {
@@ -790,9 +834,9 @@ final class Catalog {
         r.endObject();
         String id = type == TYPE_SERIES ? firstNonEmpty(seriesId, altId, streamId) : firstNonEmpty(streamId, altId);
         if (id.isEmpty()) return false;
-        if (name.isEmpty()) name = (type == TYPE_LIVE ? "Sender " : (type == TYPE_VOD ? "Film " : "Serie ")) + id;
+        if (name.isEmpty()) name = (type == TYPE_LIVE ? Loc.t("Sender ", "Channel ") : (type == TYPE_VOD ? Loc.t("Film ", "Movie ") : Loc.t("Serie ", "Series "))) + id;
         String logo = type == TYPE_SERIES ? firstNonEmpty(cover, streamIcon, icon) : firstNonEmpty(streamIcon, icon);
-        if (!cat.isEmpty() && !allCats.containsKey(cat)) allCats.put(cat, "Kategorie " + cat);
+        if (!cat.isEmpty() && !allCats.containsKey(cat)) allCats.put(cat, Loc.t("Kategorie ", "Category ") + cat);
         String sub = "";
         int arch = 0;
         String useExt = "";

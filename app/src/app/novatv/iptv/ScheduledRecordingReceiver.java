@@ -24,7 +24,7 @@ public class ScheduledRecordingReceiver extends BroadcastReceiver {
         if (e <= now) return;
         if (RecordingService.isRecording()) {
             try {
-                Toast.makeText(context, "Geplante Aufnahme nicht gestartet: Es läuft bereits eine Aufnahme.", Toast.LENGTH_LONG).show();
+                Toast.makeText(context, Loc.t("Geplante Aufnahme nicht gestartet: Es läuft bereits eine Aufnahme.", "Scheduled recording not started: a recording is already running."), Toast.LENGTH_LONG).show();
             } catch (Throwable ignored) { }
             return;
         }
@@ -36,7 +36,7 @@ public class ScheduledRecordingReceiver extends BroadcastReceiver {
             RecordingService.start(context, url, fallback, label, e);
         } catch (Throwable t) {
             try {
-                Toast.makeText(context, "Geplante Aufnahme konnte nicht gestartet werden.", Toast.LENGTH_LONG).show();
+                Toast.makeText(context, Loc.t("Geplante Aufnahme konnte nicht gestartet werden.", "Scheduled recording could not be started."), Toast.LENGTH_LONG).show();
             } catch (Throwable ignored) { }
         }
     }

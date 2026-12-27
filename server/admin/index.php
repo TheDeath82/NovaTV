@@ -3,9 +3,11 @@ declare(strict_types=1);
 
 /**
  * NovaTV – admin panel
- * Login, device approval (MAC + device password), Xtream credentials per device,
- * backup accounts (up to three servers of one provider), parental lock (PIN + hidden categories), expiry dates,
- * block/delete, default settings, activity log and backup download.
+ * Login, device approval (MAC + device password), multiple provider groups per device
+ * (each with up to three servers of one provider; the active provider group is selected
+ * here, the active server per group is stored sticky), default provider groups for new
+ * devices, parental lock (PIN + hidden categories), expiry dates, block/delete, default
+ * settings, activity log and backup download.
  *
  * Security: until the default admin password has been replaced the panel only
  * allows changing the password in the settings.
@@ -42,6 +44,124 @@ function check_csrf(): void
         http_response_code(400);
         exit('Ungültiges CSRF-Token. Bitte Seite neu laden.');
     }
+}
+
+/**
+ * Reads one provider group from the admin form fields p_name, p_host/user/pass
+ * (+ "2" and "3") and p_active. Returns the normalised group or null (error in $err).
+ */
+function provider_group_from_post(?string &$err = null): ?array
+{
+    $err = '';
+    $name = str_limit(trim((string)($_POST['p_name'] ?? '')), 60);
+    $servers = provider_empty_servers();
+    $partial = [];
+    foreach ([0 => '', 1 => '2', 2 => '3'] as $i => $suf) {
+        $h = trim((string)($_POST['p_host' . $suf] ?? ''));
+        $u = trim((string)($_POST['p_user' . $suf] ?? ''));
+        $p = (string)($_POST['p_pass' . $suf] ?? '');
+        $any = $h !== '' || $u !== '' || $p !== '';
+        if ($any && ($h === '' || $u === '' || $p === '')) $partial[] = $i + 1;
+        $servers[$i] = ['host' => str_limit($h, 200), 'user' => str_limit($u, 120), 'pass' => str_limit($p, 120)];
+    }
+    if (!provider_server_complete($servers[0])) {
+        $err = 'Bitte Server 1 vollständig ausfüllen (Adresse, Benutzername, Passwort).';
+        return null;
+    }
+    if ($partial) {
+        $err = 'Bitte Server ' . $partial[0] . ' vollständig ausfüllen oder die Felder leer lassen.';
+        return null;
+    }
+    if (provider_server_complete($servers[2]) && !provider_server_complete($servers[1])) {
+        $err = 'Server 3 braucht Server 2. Bitte zuerst Server 2 ausfüllen.';
+        return null;
+    }
+    $active = (int)($_POST['p_active'] ?? 0);
+    if ($active === 2 && !provider_server_complete($servers[2])) $active = provider_server_complete($servers[1]) ? 1 : 0;
+    if ($active === 1 && !provider_server_complete($servers[1])) $active = 0;
+    if ($active !== 1 && $active !== 2) $active = 0;
+    return ['name' => $name, 'servers' => $servers, 'active' => $active];
+}
+
+/**
+ * Renders the edit form of one provider group plus its delete button.
+ * $mode "device" (per device) or "default" (settings defaults); $idx is the group index
+ * or '' for a new, not yet saved group.
+ */
+function provider_form_html(string $mode, $idx, ?array $g, string $mac = ''): string
+{
+    $isDev = $mode === 'device';
+    $action = $isDev ? 'save_device_provider' : 'save_default_provider';
+    $delAction = $isDev ? 'delete_device_provider' : 'delete_default_provider';
+    $g = $g ?? ['name' => '', 'servers' => provider_empty_servers(), 'active' => 0];
+    $serversIn = is_array($g['servers'] ?? null) ? array_values($g['servers']) : [];
+    $servers = provider_empty_servers();
+    for ($i = 0; $i < 3; $i++) {
+        $s = is_array($serversIn[$i] ?? null) ? $serversIn[$i] : [];
+        $servers[$i] = ['host' => (string)($s['host'] ?? ''), 'user' => (string)($s['user'] ?? ''), 'pass' => (string)($s['pass'] ?? '')];
+    }
+    $active = (int)($g['active'] ?? 0);
+    $idp = ($isDev ? 'd' : 's') . ($idx === '' ? 'new' : (string)$idx);
+    $name = (string)($g['name'] ?? '');
+    $title = $idx === '' ? 'Neuer Anbieter' : ('Anbieter ' . ((int)$idx + 1) . ($name !== '' ? ' – ' . $name : ''));
+    ob_start();
+    ?>
+    <div class="provider" style="border:1px solid #1e2c45;border-radius:12px;padding:16px;margin:14px 0;background:#0a1322">
+        <form method="post" action="index.php">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="<?= h($action) ?>">
+            <?php if ($isDev): ?><input type="hidden" name="mac" value="<?= h($mac) ?>"><?php endif; ?>
+            <input type="hidden" name="idx" value="<?= h((string)$idx) ?>">
+            <div class="subhead" style="margin-top:0"><?= h($title) ?></div>
+            <div class="grid">
+                <div class="field">
+                    <label for="<?= h($idp) ?>_name">Name (optional)</label>
+                    <input type="text" id="<?= h($idp) ?>_name" name="p_name" value="<?= h($name) ?>" placeholder="z. B. Haupt-Anbieter" autocomplete="off">
+                </div>
+                <div class="field">
+                    <label for="<?= h($idp) ?>_active">Aktiver Server dieses Anbieters</label>
+                    <select id="<?= h($idp) ?>_active" name="p_active">
+                        <option value="0" <?= $active === 0 ? 'selected' : '' ?>>Server 1 (Standard)</option>
+                        <option value="1" <?= $active === 1 ? 'selected' : '' ?>>Server 2</option>
+                        <option value="2" <?= $active === 2 ? 'selected' : '' ?>>Server 3</option>
+                    </select>
+                </div>
+            </div>
+            <?php foreach ([0 => ['Server 1 (Pflicht)', '1'], 1 => ['Server 2 (Ersatz, optional)', '2'], 2 => ['Server 3 (Ersatz, optional)', '3']] as $i => $meta):
+                $suf = $i === 0 ? '' : (string)($i + 1);
+                ?>
+                <div class="subhead" style="margin-top:14px"><?= h($meta[0]) ?></div>
+                <div class="grid">
+                    <div class="field">
+                        <label for="<?= h($idp) ?>_host<?= h($suf) ?>">Server <?= $i + 1 ?> – Host</label>
+                        <input type="text" id="<?= h($idp) ?>_host<?= h($suf) ?>" name="p_host<?= h($suf) ?>" value="<?= h($servers[$i]['host']) ?>" placeholder="http://iptv-anbieter.de:8080">
+                    </div>
+                    <div class="field">
+                        <label for="<?= h($idp) ?>_user<?= h($suf) ?>">Server <?= $i + 1 ?> – Benutzername</label>
+                        <input type="text" id="<?= h($idp) ?>_user<?= h($suf) ?>" name="p_user<?= h($suf) ?>" value="<?= h($servers[$i]['user']) ?>" autocomplete="off">
+                    </div>
+                    <div class="field">
+                        <label for="<?= h($idp) ?>_pass<?= h($suf) ?>">Server <?= $i + 1 ?> – Passwort</label>
+                        <input type="text" id="<?= h($idp) ?>_pass<?= h($suf) ?>" name="p_pass<?= h($suf) ?>" value="<?= h($servers[$i]['pass']) ?>" autocomplete="off">
+                    </div>
+                </div>
+            <?php endforeach; ?>
+            <div class="row-actions">
+                <button type="submit">Anbieter speichern</button>
+            </div>
+        </form>
+        <?php if ($idx !== ''): ?>
+        <form method="post" action="index.php" onsubmit="return confirm('Anbieter wirklich löschen?')" style="margin-top:8px">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="<?= h($delAction) ?>">
+            <?php if ($isDev): ?><input type="hidden" name="mac" value="<?= h($mac) ?>"><?php endif; ?>
+            <input type="hidden" name="idx" value="<?= h((string)$idx) ?>">
+            <button class="btn-danger btn-sm" type="submit">Anbieter löschen</button>
+        </form>
+        <?php endif; ?>
+    </div>
+    <?php
+    return (string)ob_get_clean();
 }
 
 $action = (string)($_POST['action'] ?? '');
@@ -163,9 +283,6 @@ if ($method === 'POST') {
         $name = trim((string)($_POST['name'] ?? ''));
         $status = (string)($_POST['status'] ?? 'pending');
         if (!in_array($status, ['pending', 'active', 'blocked'], true)) $status = 'pending';
-        $host = trim((string)($_POST['xtream_host'] ?? ''));
-        $user = trim((string)($_POST['xtream_user'] ?? ''));
-        $pass = trim((string)($_POST['xtream_pass'] ?? ''));
         $expires = trim((string)($_POST['expires'] ?? ''));
         if ($expires !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $expires)) $expires = '';
         $rotate = !empty($_POST['rotate_token']);
@@ -187,13 +304,9 @@ if ($method === 'POST') {
                 }
             }
         }
-        $backupGiven = [];
-        foreach (['xtream_host2', 'xtream_user2', 'xtream_pass2', 'xtream_host3', 'xtream_user3', 'xtream_pass3'] as $k) {
-            if (array_key_exists($k, $_POST)) $backupGiven[$k] = trim((string)$_POST[$k]);
-        }
-        $activePosted = array_key_exists('active_provider', $_POST) ? (int)$_POST['active_provider'] : null;
+        $groupPosted = array_key_exists('xtream_group', $_POST) ? (int)$_POST['xtream_group'] : null;
         $err = '';
-        db_mutate(function (array &$db) use ($mac, $name, $status, $host, $user, $pass, $expires, $rotate, $pinGiven, $pin, $hiddenCats, $backupGiven, $activePosted, &$err): void {
+        db_mutate(function (array &$db) use ($mac, $name, $status, $expires, $rotate, $pinGiven, $pin, $hiddenCats, $groupPosted, &$err): void {
             if (!isset($db['devices'][$mac])) {
                 $err = 'Gerät nicht gefunden.';
                 return;
@@ -201,50 +314,113 @@ if ($method === 'POST') {
             $d = &$db['devices'][$mac];
             $d['name'] = substr($name, 0, 80);
             $d['status'] = $status;
-            $d['xtream_host'] = substr($host, 0, 200);
-            $d['xtream_user'] = substr($user, 0, 120);
-            $d['xtream_pass'] = substr($pass, 0, 120);
             $d['expires'] = $expires;
             if ($pinGiven) $d['pin'] = $pin;
             if ($hiddenCats !== null) $d['hidden_cats'] = $hiddenCats;
-            if (isset($backupGiven['xtream_host2'])) $d['xtream_host2'] = substr($backupGiven['xtream_host2'], 0, 200);
-            if (isset($backupGiven['xtream_user2'])) $d['xtream_user2'] = substr($backupGiven['xtream_user2'], 0, 120);
-            if (isset($backupGiven['xtream_pass2'])) $d['xtream_pass2'] = substr($backupGiven['xtream_pass2'], 0, 120);
-            if (isset($backupGiven['xtream_host3'])) $d['xtream_host3'] = substr($backupGiven['xtream_host3'], 0, 200);
-            if (isset($backupGiven['xtream_user3'])) $d['xtream_user3'] = substr($backupGiven['xtream_user3'], 0, 120);
-            if (isset($backupGiven['xtream_pass3'])) $d['xtream_pass3'] = substr($backupGiven['xtream_pass3'], 0, 120);
-            // Server 2 is the first backup; Server 3 only exists together with Server 2.
-            if (trim((string)$d['xtream_host2']) === '') {
-                $d['xtream_host2'] = '';
-                $d['xtream_user2'] = '';
-                $d['xtream_pass2'] = '';
+            $groups = is_array($d['providers'] ?? null) ? array_values($d['providers']) : [];
+            if ($groups && $groupPosted !== null) {
+                $want = ($groupPosted >= 0 && $groupPosted < count($groups)) ? $groupPosted : 0;
+                $d['xtream_group'] = $want;
+            } elseif (!$groups) {
+                $d['xtream_group'] = 0;
             }
-            if (trim((string)$d['xtream_host3']) === '') {
-                $d['xtream_host3'] = '';
-                $d['xtream_user3'] = '';
-                $d['xtream_pass3'] = '';
-            }
-            if (trim((string)$d['xtream_host2']) === '' || trim((string)$d['xtream_user2']) === '' || trim((string)$d['xtream_pass2']) === '') {
-                $d['xtream_host3'] = '';
-                $d['xtream_user3'] = '';
-                $d['xtream_pass3'] = '';
-            }
-            $usable = [];
-            foreach ([0 => ['xtream_host', 'xtream_user', 'xtream_pass'], 1 => ['xtream_host2', 'xtream_user2', 'xtream_pass2'], 2 => ['xtream_host3', 'xtream_user3', 'xtream_pass3']] as $slot => $keys) {
-                $usable[$slot] = trim((string)$d[$keys[0]]) !== '' && trim((string)$d[$keys[1]]) !== '' && trim((string)$d[$keys[2]]) !== '';
-            }
-            $want = $activePosted !== null ? $activePosted : (int)($d['active_provider'] ?? 0);
-            if ($want !== 1 && $want !== 2) $want = 0;
-            if ($want === 1 && !$usable[1]) $want = 0;
-            if ($want === 2 && (!$usable[2] || !$usable[1])) $want = $usable[1] ? 1 : 0;
-            if (!$usable[0] && $usable[1]) $want = 1;
-            $d['active_provider'] = $want;
             if ($rotate) $d['token'] = $status === 'active' ? new_token() : '';
             elseif ($status === 'active' && ($d['token'] ?? '') === '') $d['token'] = new_token();
             log_add($db, 'save', 'Gerät gespeichert: ' . $mac . ($name !== '' ? ' (' . $name . ')' : ''));
         });
         flash($err !== '' ? 'err' : 'ok', $err !== '' ? $err : 'Gerät gespeichert.');
         go('index.php?edit=' . rawurlencode($mac) . '#edit');
+    }
+
+    if ($action === 'save_device_provider' || $action === 'save_default_provider') {
+        $isDevice = $action === 'save_device_provider';
+        $mac = $isDevice ? strtoupper(trim((string)($_POST['mac'] ?? ''))) : '';
+        $idxRaw = trim((string)($_POST['idx'] ?? ''));
+        $idx = $idxRaw === '' ? -1 : (int)$idxRaw;
+        $where = $isDevice ? 'index.php?edit=' . rawurlencode($mac) . '#providers' : 'index.php#defaultproviders';
+        $perr = '';
+        $group = provider_group_from_post($perr);
+        if ($group === null) {
+            flash('err', $perr);
+            go($where);
+        }
+        $err = '';
+        db_mutate(function (array &$db) use ($isDevice, $mac, $idx, $group, &$err): void {
+            if ($isDevice) {
+                if (!isset($db['devices'][$mac])) {
+                    $err = 'Gerät nicht gefunden.';
+                    return;
+                }
+                $target = &$db['devices'][$mac];
+            } else {
+                $target = &$db['settings'];
+            }
+            $key = $isDevice ? 'providers' : 'default_providers';
+            $groups = is_array($target[$key] ?? null) ? array_values($target[$key]) : [];
+            if ($idx < 0) {
+                if (count($groups) >= MAX_PROVIDER_GROUPS) {
+                    $err = 'Maximal ' . MAX_PROVIDER_GROUPS . ' Anbieter sind möglich.';
+                    return;
+                }
+                $groups[] = $group;
+                $newIdx = count($groups) - 1;
+            } else {
+                if (!isset($groups[$idx])) {
+                    $err = 'Anbieter nicht gefunden.';
+                    return;
+                }
+                $groups[$idx] = $group;
+                $newIdx = $idx;
+            }
+            $target[$key] = $groups;
+            if ($isDevice) {
+                $g = (int)($target['xtream_group'] ?? 0);
+                if ($g < 0 || $g >= count($groups)) $target['xtream_group'] = 0;
+                log_add($db, 'save', 'Anbieter ' . ($newIdx + 1) . ' für Gerät gespeichert: ' . $mac . ($group['name'] !== '' ? ' (' . $group['name'] . ')' : ''));
+            } else {
+                log_add($db, 'settings', 'Standard-Anbieter ' . ($newIdx + 1) . ' gespeichert' . ($group['name'] !== '' ? ': ' . $group['name'] : ''));
+            }
+        });
+        flash($err !== '' ? 'err' : 'ok', $err !== '' ? $err : 'Anbieter gespeichert.');
+        go($where);
+    }
+
+    if ($action === 'delete_device_provider' || $action === 'delete_default_provider') {
+        $isDevice = $action === 'delete_device_provider';
+        $mac = $isDevice ? strtoupper(trim((string)($_POST['mac'] ?? ''))) : '';
+        $idx = (int)($_POST['idx'] ?? -1);
+        $err = '';
+        db_mutate(function (array &$db) use ($isDevice, $mac, $idx, &$err): void {
+            if ($isDevice) {
+                if (!isset($db['devices'][$mac])) {
+                    $err = 'Gerät nicht gefunden.';
+                    return;
+                }
+                $target = &$db['devices'][$mac];
+            } else {
+                $target = &$db['settings'];
+            }
+            $key = $isDevice ? 'providers' : 'default_providers';
+            $groups = is_array($target[$key] ?? null) ? array_values($target[$key]) : [];
+            if (!isset($groups[$idx])) {
+                $err = 'Anbieter nicht gefunden.';
+                return;
+            }
+            $removed = $groups[$idx];
+            array_splice($groups, $idx, 1);
+            $target[$key] = $groups;
+            if ($isDevice) {
+                $g = (int)($target['xtream_group'] ?? 0);
+                if ($idx < $g) $g--;
+                if ($g < 0 || $g >= count($groups)) $g = 0;
+                $target['xtream_group'] = $g;
+                log_add($db, 'save', 'Anbieter ' . ($idx + 1) . ' von Gerät gelöscht: ' . $mac . (($removed['name'] ?? '') !== '' ? ' (' . $removed['name'] . ')' : ''));
+            } else {
+                log_add($db, 'settings', 'Standard-Anbieter ' . ($idx + 1) . ' gelöscht' . (($removed['name'] ?? '') !== '' ? ': ' . $removed['name'] : ''));
+            }
+        });
+        flash($err !== '' ? 'err' : 'ok', $err !== '' ? $err : 'Anbieter gelöscht.');
+        go($isDevice ? 'index.php?edit=' . rawurlencode($mac) . '#providers' : 'index.php#defaultproviders');
     }
 
     if ($action === 'approve_device') {
@@ -256,36 +432,23 @@ if ($method === 'POST') {
                 return;
             }
             $d = &$db['devices'][$mac];
-            $s = $db['settings'];
-            if (trim((string)($d['xtream_host'] ?? '')) === '') $d['xtream_host'] = (string)($s['default_xtream_host'] ?? '');
-            if (trim((string)($d['xtream_user'] ?? '')) === '') $d['xtream_user'] = (string)($s['default_xtream_user'] ?? '');
-            if (trim((string)($d['xtream_pass'] ?? '')) === '') $d['xtream_pass'] = (string)($s['default_xtream_pass'] ?? '');
-            if (trim((string)($d['xtream_host2'] ?? '')) === '' && trim((string)($d['xtream_user2'] ?? '')) === '' && trim((string)($d['xtream_pass2'] ?? '')) === '') {
-                $d['xtream_host2'] = (string)($s['default_xtream_host2'] ?? '');
-                $d['xtream_user2'] = (string)($s['default_xtream_user2'] ?? '');
-                $d['xtream_pass2'] = (string)($s['default_xtream_pass2'] ?? '');
+            $groups = is_array($d['providers'] ?? null) ? array_values($d['providers']) : [];
+            if (!$groups) {
+                // A device without own providers gets the default provider groups (deep copy).
+                $def = is_array($db['settings']['default_providers'] ?? null) ? array_values($db['settings']['default_providers']) : [];
+                $groups = provider_groups_normalize($def);
+                if ($groups) {
+                    $d['providers'] = $groups;
+                    $d['xtream_group'] = 0;
+                }
             }
-            if (trim((string)($d['xtream_host3'] ?? '')) === '' && trim((string)($d['xtream_user3'] ?? '')) === '' && trim((string)($d['xtream_pass3'] ?? '')) === '') {
-                $d['xtream_host3'] = (string)($s['default_xtream_host3'] ?? '');
-                $d['xtream_user3'] = (string)($s['default_xtream_user3'] ?? '');
-                $d['xtream_pass3'] = (string)($s['default_xtream_pass3'] ?? '');
-            }
-            if (trim((string)($d['xtream_host'] ?? '')) === '' || trim((string)($d['xtream_user'] ?? '')) === '' || trim((string)($d['xtream_pass'] ?? '')) === '') {
+            if (!$groups) {
                 $err = 'Bitte zuerst Xtream-Zugangsdaten beim Gerät oder in den Einstellungen hinterlegen.';
                 return;
             }
-            // Server 3 needs a complete Server 2; an incomplete active backup falls back to Server 1.
-            if (trim((string)($d['xtream_host2'] ?? '')) === '' || trim((string)($d['xtream_user2'] ?? '')) === '' || trim((string)($d['xtream_pass2'] ?? '')) === '') {
-                $d['xtream_host3'] = '';
-                $d['xtream_user3'] = '';
-                $d['xtream_pass3'] = '';
-            }
-            $has2 = trim((string)($d['xtream_host2'] ?? '')) !== '' && trim((string)($d['xtream_user2'] ?? '')) !== '' && trim((string)($d['xtream_pass2'] ?? '')) !== '';
-            $has3 = trim((string)($d['xtream_host3'] ?? '')) !== '' && trim((string)($d['xtream_user3'] ?? '')) !== '' && trim((string)($d['xtream_pass3'] ?? '')) !== '';
-            $ap = xtream_active_index($d);
-            if ($ap === 1 && !$has2) $ap = 0;
-            if ($ap === 2 && !$has3) $ap = $has2 ? 1 : 0;
-            $d['active_provider'] = $ap;
+            $g = (int)($d['xtream_group'] ?? 0);
+            if ($g < 0 || $g >= count($groups)) $g = 0;
+            $d['xtream_group'] = $g;
             $d['status'] = 'active';
             if (($d['token'] ?? '') === '') $d['token'] = new_token();
             log_add($db, 'approve', 'Gerät freigegeben: ' . $mac . (($d['name'] ?? '') !== '' ? ' (' . $d['name'] . ')' : ''));
@@ -332,15 +495,6 @@ if ($method === 'POST') {
         $appName = trim((string)($_POST['app_name'] ?? 'NovaTV'));
         if ($appName === '') $appName = 'NovaTV';
         $welcome = trim((string)($_POST['welcome_message'] ?? ''));
-        $dh = trim((string)($_POST['default_xtream_host'] ?? ''));
-        $du = trim((string)($_POST['default_xtream_user'] ?? ''));
-        $dp = trim((string)($_POST['default_xtream_pass'] ?? ''));
-        $dh2 = trim((string)($_POST['default_xtream_host2'] ?? ''));
-        $du2 = trim((string)($_POST['default_xtream_user2'] ?? ''));
-        $dp2 = trim((string)($_POST['default_xtream_pass2'] ?? ''));
-        $dh3 = trim((string)($_POST['default_xtream_host3'] ?? ''));
-        $du3 = trim((string)($_POST['default_xtream_user3'] ?? ''));
-        $dp3 = trim((string)($_POST['default_xtream_pass3'] ?? ''));
         $adminUser = trim((string)($_POST['admin_user'] ?? 'admin'));
         if ($adminUser === '') $adminUser = 'admin';
         $notify = array_key_exists('notify_email', $_POST)
@@ -362,33 +516,10 @@ if ($method === 'POST') {
             flash('err', $err);
             go('index.php#settings');
         }
-        db_mutate(function (array &$db) use ($appName, $welcome, $dh, $du, $dp, $dh2, $du2, $dp2, $dh3, $du3, $dp3, $adminUser, $notify, $newPass): void {
+        db_mutate(function (array &$db) use ($appName, $welcome, $adminUser, $notify, $newPass): void {
             $s = &$db['settings'];
             $s['app_name'] = substr($appName, 0, 40);
             $s['welcome_message'] = substr($welcome, 0, 300);
-            $s['default_xtream_host'] = substr($dh, 0, 200);
-            $s['default_xtream_user'] = substr($du, 0, 120);
-            $s['default_xtream_pass'] = substr($dp, 0, 120);
-            $s['default_xtream_host2'] = substr($dh2, 0, 200);
-            $s['default_xtream_user2'] = substr($du2, 0, 120);
-            $s['default_xtream_pass2'] = substr($dp2, 0, 120);
-            $s['default_xtream_host3'] = substr($dh3, 0, 200);
-            $s['default_xtream_user3'] = substr($du3, 0, 120);
-            $s['default_xtream_pass3'] = substr($dp3, 0, 120);
-            // Server 2 is the first backup; Server 3 only exists together with a complete Server 2.
-            if ($s['default_xtream_host2'] === '' || $s['default_xtream_user2'] === '' || $s['default_xtream_pass2'] === '') {
-                $s['default_xtream_host2'] = '';
-                $s['default_xtream_user2'] = '';
-                $s['default_xtream_pass2'] = '';
-                $s['default_xtream_host3'] = '';
-                $s['default_xtream_user3'] = '';
-                $s['default_xtream_pass3'] = '';
-            }
-            if ($s['default_xtream_host3'] === '' || $s['default_xtream_user3'] === '' || $s['default_xtream_pass3'] === '') {
-                $s['default_xtream_host3'] = '';
-                $s['default_xtream_user3'] = '';
-                $s['default_xtream_pass3'] = '';
-            }
             $s['admin_user'] = substr($adminUser, 0, 60);
             $s['notify_email'] = substr($notify, 0, 190);
             if ($newPass !== '') $s['admin_hash'] = password_hash($newPass, PASSWORD_DEFAULT);
@@ -467,10 +598,10 @@ $catError = '';
 if ($editDev !== null && !empty($_GET['cats'])) {
     $showCats = true;
     $tmpDev = $editDev;
-    if (trim((string)($tmpDev['xtream_host'] ?? '')) === '') {
-        $tmpDev['xtream_host'] = (string)$settings['default_xtream_host'];
-        $tmpDev['xtream_user'] = (string)$settings['default_xtream_user'];
-        $tmpDev['xtream_pass'] = (string)$settings['default_xtream_pass'];
+    if (!xtream_groups($tmpDev)) {
+        // No own providers yet: preview the categories of the default provider groups.
+        $tmpDev['providers'] = provider_groups_normalize($settings['default_providers'] ?? []);
+        $tmpDev['xtream_group'] = 0;
     }
     unset($tmpDev['mac']);
     $acts = ['live' => 'get_live_categories', 'vod' => 'get_vod_categories', 'series' => 'get_series_categories'];
@@ -598,7 +729,7 @@ foreach ($devices as $d) {
             <form method="post" action="index.php">
                 <?= csrf_field() ?>
                 <input type="hidden" name="action" value="save_settings">
-                <?php foreach (['app_name', 'welcome_message', 'default_xtream_host', 'default_xtream_user', 'default_xtream_pass', 'default_xtream_host2', 'default_xtream_user2', 'default_xtream_pass2', 'default_xtream_host3', 'default_xtream_user3', 'default_xtream_pass3', 'admin_user', 'notify_email'] as $k): ?>
+                <?php foreach (['app_name', 'welcome_message', 'admin_user', 'notify_email'] as $k): ?>
                     <input type="hidden" name="<?= h($k) ?>" value="<?= h((string)($settings[$k] ?? '')) ?>">
                 <?php endforeach; ?>
                 <div class="grid">
@@ -648,34 +779,36 @@ foreach ($devices as $d) {
                 $badgeClass = $isExpired ? 'b-expired' : ('b-' . $st);
                 $badgeText = $isExpired ? 'Abgelaufen' : ($st === 'active' ? 'Aktiv' : ($st === 'pending' ? 'Wartet' : 'Gesperrt'));
                 $hasPin = trim((string)($d['pin'] ?? '')) !== '';
-                $hasBackup = trim((string)($d['xtream_host2'] ?? '')) !== '';
-                $hasBackup3 = trim((string)($d['xtream_host3'] ?? '')) !== '';
+                $groups = xtream_groups($d);
+                $groupCount = count($groups);
+                $gidx = xtream_group_index($d);
+                $group = $groups[$gidx] ?? null;
                 $providers = xtream_providers($d);
-                $providerCount = count($providers);
-                $activeProv = 0;
-                foreach ($providers as $p) {
-                    if ((int)$p['idx'] === xtream_active_index($d)) $activeProv = (int)$p['idx'];
-                }
+                $serverCount = count($providers);
+                $activeServer = xtream_active_index($d);
+                $target = xtream_target($d);
+                $groupName = ($group !== null && trim((string)($group['name'] ?? '')) !== '') ? (string)$group['name'] : ('Anbieter ' . ($gidx + 1));
                 ?>
                 <tr>
                     <td><span class="badge <?= h($badgeClass) ?>"><?= h($badgeText) ?></span></td>
                     <td>
                         <div class="mono"><?= h($mac) ?></div>
                         <div class="muted small"><?= h(($d['name'] ?? '') !== '' ? $d['name'] : '—') ?><?= !empty($d['model']) ? ' · ' . h($d['model']) : '' ?><?= !empty($d['app_version']) ? ' · v' . h($d['app_version']) : '' ?></div>
-                        <?php if ($hasPin || $hasBackup || $hasBackup3 || $activeProv > 0): ?>
+                        <?php if ($hasPin || $groupCount > 1 || $serverCount > 1 || $activeServer > 0): ?>
                             <div class="badges">
                                 <?php if ($hasPin): ?><span class="badge b-pin">PIN</span><?php endif; ?>
-                                <?php if ($hasBackup): ?><span class="badge b-active">Ersatz<?= $hasBackup3 ? ' 1+2' : '' ?></span><?php endif; ?>
-                                <?php if ($activeProv === 1): ?><span class="badge b-expired">Server 2 aktiv</span><?php endif; ?>
-                                <?php if ($activeProv === 2): ?><span class="badge b-expired">Server 3 aktiv</span><?php endif; ?>
+                                <?php if ($groupCount > 1): ?><span class="badge b-pin">Anbieter <?= $gidx + 1 ?> aktiv</span><?php endif; ?>
+                                <?php if ($serverCount > 1): ?><span class="badge b-active">Ersatz<?= $serverCount > 2 ? ' 1+2' : '' ?></span><?php endif; ?>
+                                <?php if ($activeServer === 1): ?><span class="badge b-expired">Server 2 aktiv</span><?php endif; ?>
+                                <?php if ($activeServer === 2): ?><span class="badge b-expired">Server 3 aktiv</span><?php endif; ?>
                             </div>
                         <?php endif; ?>
                     </td>
                     <td class="mono"><?= h((string)($d['password'] ?? '')) ?></td>
                     <td class="small">
-                        <?php if (trim((string)($d['xtream_host'] ?? '')) !== ''): ?>
-                            <div class="mono"><?= h((string)$d['xtream_host']) ?></div>
-                            <div class="muted">Benutzer: <?= h((string)($d['xtream_user'] ?? '—')) ?><?= $providerCount > 1 ? ' · ' . $providerCount . ' Server' : '' ?></div>
+                        <?php if ($target !== null): ?>
+                            <div class="mono"><?= h((string)$target['host']) ?></div>
+                            <div class="muted"><?= h($groupName) ?> · Benutzer: <?= h((string)$target['user']) ?><?= $serverCount > 1 ? ' · ' . $serverCount . ' Server' : '' ?><?= $groupCount > 1 ? ' · ' . $groupCount . ' Anbieter' : '' ?></div>
                         <?php else: ?><span class="muted">—</span><?php endif; ?>
                     </td>
                     <td class="small"><?= $exp !== '' ? h(date('d.m.Y', strtotime($exp))) : '<span class="muted">unbegrenzt</span>' ?></td>
@@ -712,11 +845,9 @@ foreach ($devices as $d) {
 
     <?php if ($editDev !== null):
         $st = (string)($editDev['status'] ?? 'pending');
-        $editProviders = xtream_providers($editDev);
-        $editActiveProv = 0;
-        foreach ($editProviders as $p) {
-            if ((int)$p['idx'] === xtream_active_index($editDev)) $editActiveProv = (int)$p['idx'];
-        }
+        $editGroups = xtream_groups($editDev);
+        $editGroupIdx = xtream_group_index($editDev);
+        $editNewProv = !empty($_GET['newprov']) && count($editGroups) < MAX_PROVIDER_GROUPS;
         $hiddenCats = is_array($editDev['hidden_cats'] ?? null) ? $editDev['hidden_cats'] : [];
         $hiddenCatsText = implode(', ', $hiddenCats);
         ?>
@@ -741,16 +872,16 @@ foreach ($devices as $d) {
                     </select>
                 </div>
                 <div class="field">
-                    <label for="f_host">Xtream Host (mit http:// oder https://)</label>
-                    <input type="text" id="f_host" name="xtream_host" value="<?= h((string)($editDev['xtream_host'] ?? '')) ?>" placeholder="http://iptv-anbieter.de:8080">
-                </div>
-                <div class="field">
-                    <label for="f_user">Xtream Benutzername</label>
-                    <input type="text" id="f_user" name="xtream_user" value="<?= h((string)($editDev['xtream_user'] ?? '')) ?>" autocomplete="off">
-                </div>
-                <div class="field">
-                    <label for="f_pass">Xtream Passwort</label>
-                    <input type="text" id="f_pass" name="xtream_pass" value="<?= h((string)($editDev['xtream_pass'] ?? '')) ?>" autocomplete="off">
+                    <label for="f_group">Aktiver Anbieter</label>
+                    <?php if ($editGroups): ?>
+                        <select id="f_group" name="xtream_group">
+                            <?php foreach ($editGroups as $gi => $gg): ?>
+                                <option value="<?= $gi ?>" <?= $gi === $editGroupIdx ? 'selected' : '' ?>><?= h('Anbieter ' . ($gi + 1) . (trim((string)($gg['name'] ?? '')) !== '' ? ' – ' . $gg['name'] : '')) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    <?php else: ?>
+                        <input type="text" id="f_group" value="Noch keine Anbieter" disabled>
+                    <?php endif; ?>
                 </div>
                 <div class="field">
                     <label for="f_exp">Gültig bis (leer = unbegrenzt)</label>
@@ -758,49 +889,7 @@ foreach ($devices as $d) {
                 </div>
             </div>
 
-            <div class="subhead">Ersatz-Zugänge (optional, gleicher Anbieter)</div>
-            <p class="desc">Die App nutzt immer nur einen Server. Fällt er aus, wechselt sie automatisch zum nächsten Ersatz-Server. Der aktive Server bleibt gespeichert; ein Wechsel zurück ist hier oder in der App unter „Server wechseln“ möglich. Server 3 braucht Server 2; leere Felder = nicht genutzt.</p>
-            <div class="grid">
-                <div class="field">
-                    <label for="f_active">Aktiver Server</label>
-                    <select id="f_active" name="active_provider">
-                        <option value="0" <?= $editActiveProv === 0 ? 'selected' : '' ?>>Server 1 (Standard)</option>
-                        <option value="1" <?= $editActiveProv === 1 ? 'selected' : '' ?>>Server 2</option>
-                        <option value="2" <?= $editActiveProv === 2 ? 'selected' : '' ?>>Server 3</option>
-                    </select>
-                </div>
-            </div>
-            <div class="subhead" style="margin-top:14px">Server 2</div>
-            <div class="grid">
-                <div class="field">
-                    <label for="f_host2">Server 2 – Host</label>
-                    <input type="text" id="f_host2" name="xtream_host2" value="<?= h((string)($editDev['xtream_host2'] ?? '')) ?>" placeholder="http://server2-anbieter.de:8080">
-                </div>
-                <div class="field">
-                    <label for="f_user2">Server 2 – Benutzername</label>
-                    <input type="text" id="f_user2" name="xtream_user2" value="<?= h((string)($editDev['xtream_user2'] ?? '')) ?>" autocomplete="off">
-                </div>
-                <div class="field">
-                    <label for="f_pass2">Server 2 – Passwort</label>
-                    <input type="text" id="f_pass2" name="xtream_pass2" value="<?= h((string)($editDev['xtream_pass2'] ?? '')) ?>" autocomplete="off">
-                </div>
-            </div>
-            <div class="subhead" style="margin-top:14px">Server 3</div>
-            <div class="grid">
-                <div class="field">
-                    <label for="f_host3">Server 3 – Host</label>
-                    <input type="text" id="f_host3" name="xtream_host3" value="<?= h((string)($editDev['xtream_host3'] ?? '')) ?>" placeholder="http://server3-anbieter.de:8080">
-                </div>
-                <div class="field">
-                    <label for="f_user3">Server 3 – Benutzername</label>
-                    <input type="text" id="f_user3" name="xtream_user3" value="<?= h((string)($editDev['xtream_user3'] ?? '')) ?>" autocomplete="off">
-                </div>
-                <div class="field">
-                    <label for="f_pass3">Server 3 – Passwort</label>
-                    <input type="text" id="f_pass3" name="xtream_pass3" value="<?= h((string)($editDev['xtream_pass3'] ?? '')) ?>" autocomplete="off">
-                </div>
-            </div>
-
+            <p class="desc">Die Anbieter (IPTV-Zugänge) dieses Geräts werden weiter unten verwaltet. Ein Gerät kann mehrere Anbieter mit je bis zu drei Servern haben; aktiv ist immer nur ein Anbieter.</p>
             <hr class="sep">
             <div class="subhead">Kindersicherung</div>
             <p class="desc">PIN (4–6 Ziffern) schützt in der App die Bereiche Filme und Serien. Ausgeblendete Kategorien erscheinen auf diesem Gerät gar nicht. Leer lassen = aus.</p>
@@ -839,11 +928,34 @@ foreach ($devices as $d) {
             </div>
         </form>
     </div>
+
+    <div class="card" id="providers">
+        <h2>Anbieter (IPTV-Zugänge)</h2>
+        <p class="desc">Bis zu <?= MAX_PROVIDER_GROUPS ?> Anbieter pro Gerät. Jeder Anbieter hat bis zu drei Server (gleiche Playlist), Server 1 ist Pflicht, Server 3 braucht Server 2. Die App nutzt immer nur einen Anbieter und innerhalb dieses Anbieters immer nur einen Server. Fällt der aktive Server aus, wechselt die App automatisch zum nächsten Server <b>desselben Anbieters</b> (aktiver Server bleibt gespeichert). Andere Anbieter werden nie automatisch verwendet – sie können eine andere Playlist haben. Den aktiven Anbieter des Geräts wählst du oben unter „Gerät bearbeiten“.</p>
+        <?php if (!$editGroups): ?>
+            <p class="desc"><b>Noch keine eigenen Anbieter.</b> Beim Freigeben werden die Standard-Anbieter aus den Einstellungen kopiert, oder du legst hier eigene an.</p>
+        <?php endif; ?>
+        <?php foreach ($editGroups as $gi => $gg): ?>
+            <?php if ($gi === $editGroupIdx): ?><p class="desc" style="margin-bottom:0"><span class="badge b-active">Aktiver Anbieter des Geräts</span></p><?php endif; ?>
+            <?= provider_form_html('device', $gi, $gg, $editMac) ?>
+        <?php endforeach; ?>
+        <?php if ($editNewProv): ?>
+            <?= provider_form_html('device', '', null, $editMac) ?>
+        <?php else: ?>
+            <div class="row-actions">
+                <?php if (count($editGroups) < MAX_PROVIDER_GROUPS): ?>
+                    <a class="btn btn-ghost btn-sm" href="index.php?edit=<?= h(rawurlencode($editMac)) ?>&amp;newprov=1#providers">Anbieter hinzufügen</a>
+                <?php else: ?>
+                    <span class="muted small">Maximal <?= MAX_PROVIDER_GROUPS ?> Anbieter erreicht.</span>
+                <?php endif; ?>
+            </div>
+        <?php endif; ?>
+    </div>
     <?php endif; ?>
 
     <div class="card" id="settings">
         <h2>Einstellungen</h2>
-        <p class="desc">Standard-Xtream-Zugang: wird beim Freigeben neuer Geräte übernommen, die noch keine eigenen Zugangsdaten haben. Jedes Gerät kann danach eigene Zugangsdaten bekommen. Optional lassen sich bis zu drei Server desselben Anbieters hinterlegen.</p>
+        <p class="desc">Anzeigename, Willkommenstext, Benachrichtigungen und Admin-Passwort. Die Standard-Anbieter (IPTV-Zugänge) stehen im Abschnitt darunter.</p>
         <form method="post" action="index.php">
             <?= csrf_field() ?>
             <input type="hidden" name="action" value="save_settings">
@@ -855,42 +967,6 @@ foreach ($devices as $d) {
                 <div class="field">
                     <label for="s_welcome">Willkommenstext</label>
                     <input type="text" id="s_welcome" name="welcome_message" value="<?= h((string)$settings['welcome_message']) ?>">
-                </div>
-                <div class="field">
-                    <label for="s_dh">Standard Xtream Host</label>
-                    <input type="text" id="s_dh" name="default_xtream_host" value="<?= h((string)$settings['default_xtream_host']) ?>" placeholder="http://iptv-anbieter.de:8080">
-                </div>
-                <div class="field">
-                    <label for="s_du">Standard Xtream Benutzer</label>
-                    <input type="text" id="s_du" name="default_xtream_user" value="<?= h((string)$settings['default_xtream_user']) ?>" autocomplete="off">
-                </div>
-                <div class="field">
-                    <label for="s_dp">Standard Xtream Passwort</label>
-                    <input type="text" id="s_dp" name="default_xtream_pass" value="<?= h((string)$settings['default_xtream_pass']) ?>" autocomplete="off">
-                </div>
-                <div class="field">
-                    <label for="s_dh2">Standard Server 2 – Host (optional)</label>
-                    <input type="text" id="s_dh2" name="default_xtream_host2" value="<?= h((string)($settings['default_xtream_host2'] ?? '')) ?>" placeholder="http://server2-anbieter.de:8080">
-                </div>
-                <div class="field">
-                    <label for="s_du2">Standard Server 2 – Benutzer</label>
-                    <input type="text" id="s_du2" name="default_xtream_user2" value="<?= h((string)($settings['default_xtream_user2'] ?? '')) ?>" autocomplete="off">
-                </div>
-                <div class="field">
-                    <label for="s_dp2">Standard Server 2 – Passwort</label>
-                    <input type="text" id="s_dp2" name="default_xtream_pass2" value="<?= h((string)($settings['default_xtream_pass2'] ?? '')) ?>" autocomplete="off">
-                </div>
-                <div class="field">
-                    <label for="s_dh3">Standard Server 3 – Host (optional)</label>
-                    <input type="text" id="s_dh3" name="default_xtream_host3" value="<?= h((string)($settings['default_xtream_host3'] ?? '')) ?>" placeholder="http://server3-anbieter.de:8080">
-                </div>
-                <div class="field">
-                    <label for="s_du3">Standard Server 3 – Benutzer</label>
-                    <input type="text" id="s_du3" name="default_xtream_user3" value="<?= h((string)($settings['default_xtream_user3'] ?? '')) ?>" autocomplete="off">
-                </div>
-                <div class="field">
-                    <label for="s_dp3">Standard Server 3 – Passwort</label>
-                    <input type="text" id="s_dp3" name="default_xtream_pass3" value="<?= h((string)($settings['default_xtream_pass3'] ?? '')) ?>" autocomplete="off">
                 </div>
                 <div class="field">
                     <label for="s_mail">E-Mail für Benachrichtigungen (leer = aus)</label>
@@ -914,6 +990,45 @@ foreach ($devices as $d) {
         </form>
     </div>
 
+    <div class="card" id="defaultproviders">
+        <?php
+        $defGroups = is_array($settings['default_providers'] ?? null) ? array_values($settings['default_providers']) : [];
+        $newDefProv = !empty($_GET['newprov']) && $editDev === null && count($defGroups) < MAX_PROVIDER_GROUPS;
+        ?>
+        <h2>Standard-Anbieter</h2>
+        <p class="desc">Diese Anbieter werden beim Freigeben eines Geräts kopiert, das noch keine eigenen Anbieter hat. Danach kann jedes Gerät eigene Anbieter bekommen. Bis zu <?= MAX_PROVIDER_GROUPS ?> Anbieter mit je bis zu drei Servern (gleiche Playlist innerhalb eines Anbieters).</p>
+        <?php if (!$defGroups): ?>
+            <p class="desc"><b>Noch keine Standard-Anbieter.</b> Ohne Anbieter können neue Geräte nicht freigegeben werden, bis du beim Gerät oder hier Zugangsdaten hinterlegst.</p>
+        <?php endif; ?>
+        <?php foreach ($defGroups as $gi => $gg): ?>
+            <?= provider_form_html('default', $gi, $gg) ?>
+        <?php endforeach; ?>
+        <?php if ($newDefProv): ?>
+            <?= provider_form_html('default', '', null) ?>
+        <?php else: ?>
+            <div class="row-actions">
+                <?php if (count($defGroups) < MAX_PROVIDER_GROUPS): ?>
+                    <a class="btn btn-ghost btn-sm" href="index.php?newprov=1#defaultproviders">Anbieter hinzufügen</a>
+                <?php else: ?>
+                    <span class="muted small">Maximal <?= MAX_PROVIDER_GROUPS ?> Anbieter erreicht.</span>
+                <?php endif; ?>
+            </div>
+        <?php endif; ?>
+    </div>
+
+    <?php
+    $tCfg = $editDev;
+    if ($tCfg !== null && !xtream_groups($tCfg)) {
+        $tCfg['providers'] = provider_groups_normalize($settings['default_providers'] ?? []);
+        $tCfg['xtream_group'] = 0;
+    }
+    $tTarget = $tCfg !== null ? xtream_target($tCfg) : null;
+    if ($tTarget === null) {
+        $defs = provider_groups_normalize($settings['default_providers'] ?? []);
+        $defServers = $defs ? xtream_group_servers($defs[0]) : [];
+        $tTarget = $defServers[0] ?? null;
+    }
+    ?>
     <div class="card" id="test">
         <h2>Xtream-Verbindung testen</h2>
         <p class="desc">Prüft Host, Benutzername und Passwort direkt gegen <code>player_api.php</code> des IPTV-Anbieters.</p>
@@ -921,8 +1036,8 @@ foreach ($devices as $d) {
             <?= csrf_field() ?>
             <input type="hidden" name="action" value="test_xtream">
             <div class="grid">
-                <div class="field"><label for="t_h">Host</label><input type="text" id="t_h" name="test_host" value="<?= h((string)($editDev['xtream_host'] ?? $settings['default_xtream_host'])) ?>" placeholder="http://iptv-anbieter.de:8080"></div>
-                <div class="field"><label for="t_u">Benutzer</label><input type="text" id="t_u" name="test_user" value="<?= h((string)($editDev['xtream_user'] ?? $settings['default_xtream_user'])) ?>" autocomplete="off"></div>
+                <div class="field"><label for="t_h">Host</label><input type="text" id="t_h" name="test_host" value="<?= h((string)($tTarget['host'] ?? '')) ?>" placeholder="http://iptv-anbieter.de:8080"></div>
+                <div class="field"><label for="t_u">Benutzer</label><input type="text" id="t_u" name="test_user" value="<?= h((string)($tTarget['user'] ?? '')) ?>" autocomplete="off"></div>
                 <div class="field"><label for="t_p">Passwort</label><input type="text" id="t_p" name="test_pass" value="" autocomplete="off" placeholder="Passwort eingeben"></div>
             </div>
             <div class="row-actions"><button class="btn-ghost" type="submit">Verbindung testen</button></div>

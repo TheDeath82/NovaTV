@@ -54,7 +54,7 @@ public final class DeviceIdentity {
             String c = code.toString();
             return c.substring(0, 4) + "-" + c.substring(4);
         } catch (Exception e) {
-            throw new IllegalStateException("Passwort konnte nicht erzeugt werden", e);
+            throw new IllegalStateException(Loc.t("Passwort konnte nicht erzeugt werden", "Password could not be created"), e);
         }
     }
 

@@ -1,10 +1,12 @@
-# NovaTV 2.7.0 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
+# NovaTV 2.8.0 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
 
 Repository: <https://github.com/TheDeath82/NovaTV>
 
 NovaTV ist eine eigenständige Android-IPTV-App (APK, kein PWA) auf Basis der Xtream-Codes-API.
 Sie übernimmt den direkten Zugang mit einmaliger Eingabe der Zugangsdaten von **TiviMate** und die
 Geräte-Bindung per MAC-Adresse von **Smart IPTV** – ohne Code oder Grafiken dieser Apps zu kopieren.
+
+**Neu in 2.8.0:** Die App speichert jetzt **bis zu zehn Anbieter** mit je **ein bis drei Servern**. Alle Server eines Anbieters liefern dieselbe Playlist. Die App wechselt den Server deshalb nur, wenn die Playlist nicht synchronisiert werden kann oder der Server nicht erreichbar ist; der neue Server bleibt aktiv (kein automatischer Rückweg). **Anbieter wechselt man nur von Hand** (Konto → Anbieter wechseln, mit Test der Server des Ziel-Anbieters); die App wechselt nie von selbst zu einem anderen Anbieter. Jeder Anbieter hat ein eigenes Profil (Favoriten, Weiterschauen, Erinnerungen, Aufnahmen, letzter Sender, gemerkte Rubriken, Länderfilter, PIN, ausgeblendete Kategorien, Ablauf-Hinweis); beim Wechsel wird es gespeichert und beim Zurückwechseln wiederhergestellt. **Zugang ändern** behält Profil und Cache, wenn Host und Benutzername gleich bleiben – auch bei neuem Passwort oder anderer Schreibweise der Adresse. Lehnt ein Anbieter die Zugangsdaten ab, wird nur dieser Anbieter entfernt; die anderen bleiben erhalten. Dazu kommt **Mehrsprachigkeit**: Ist die Systemsprache Deutsch, ist die App deutsch; sonst ist sie englisch (Layouts in `res/values` = Englisch, `res/values-de` = Deutsch, Java-Texte über `Loc.t(de, en)`). Auch die App-Meldungen des Wartungsservers (`xtream.php`, `epg.php`, `stream.php`, `app.php`) folgen der Sprache des Geräts (`Accept-Language`), der Admin-Bereich bleibt deutsch. Der Wartungsserver bildet mehrere Anbieter-Gruppen je Gerät ab (bis zu 3 Server, aktiver Server je Gruppe); `xtream.php`, `epg.php` und `stream.php` fallen nur innerhalb der aktiven Gruppe auf Ersatz-Server zurück. Außerdem: Katalog- und Guide-Cache sind gegen alte Antworten nach einem Anbieterwechsel abgesichert (Generationszähler), Server-Passwörter behalten Leerzeichen am Rand, und der Anbieter-Dialog in der Anmeldung ist während eines laufenden Logins gesperrt. Geprüft: 240 Server-Prüfungen, Emulator-Tests auf Handy (Deutsch und Englisch) und Android TV (Englisch), Code-Review mit Korrekturen.
 
 **Neu in 2.7.0:** Bis zu **drei Server-Zugänge desselben Anbieters** sind jetzt möglich (Server 1 ist Pflicht, Server 2 und 3 sind optional; Server 3 nur zusammen mit Server 2). Die App nutzt **immer nur einen Server**: Server 1 zuerst, sonst der zuletzt aktive. Fällt der aktive Server bei einem Abruf oder Stream aus, testet die App die Ersatz-Server der Reihe nach und wechselt automatisch (Server 2 vor Server 3); von selbst wechselt sie nicht zurück. In Konto zeigt die Serverkarte z. B. „Server 2 von 3 aktiv“, und **Server wechseln** erlaubt den manuellen Wechsel nach einem Test. **Zugang ändern** prüft den bisher aktiven Server zuerst und behält Katalog, TV-Guide, PIN, ausgeblendete Kategorien und letzten Sender, wenn der Zugang gleich bleibt. Lehnen alle Server die Zugangsdaten ab, meldet die App ab; sind nur Server oder Netz nicht erreichbar, bleibt das Konto erhalten („Server nicht erreichbar“). Auch die Wiedergabe prüft bei einem Stream-Fehler im Hintergrund den Anbieter-Zugang und startet den Stream auf dem nächsten Server neu. Der Wartungsserver (Webportal) bildet drei Server-Slots pro Gerät und in den Standard-Einstellungen ab; der Admin wählt den aktiven Server (0–2) und sieht „Server 2 aktiv“ bzw. „Server 3 aktiv“. Dazu: 172 Server-Prüfungen bestanden, Emulator-Tests auf Android TV und Handy, Code-Review mit Korrekturen (z. B. Server-1-Pflicht, Race beim Serverwechsel, Wiedergabe-Fallback).
 
@@ -51,8 +53,9 @@ Der bisherige Wartungsserver mit Geräte-Freigabe bleibt als zweite Option erhal
 
 | Pfad | Inhalt |
 |---|---|
-| `dist/NovaTV-2.7.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
-| `dist/NovaTV-2.7.0-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.7.0.apk` (die App enthält keine nativen Bibliotheken) |
+| `dist/NovaTV-2.8.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
+| `dist/NovaTV-2.8.0-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.8.0.apk` (die App enthält keine nativen Bibliotheken) |
+| `screenshots/2.8.0/` | 37 Bildschirmfotos aus den Android-11-Tests: Handy auf Deutsch und Englisch (Konto, Zugang ändern, Anbieterliste, Ablauf-Hinweis, Live/Filme/Guide, Anbieterwechsel, Fallback Server 2, Server wechseln, Session verloren, drei Anbieter, Anbieter löschen, nach Löschen des aktiven Anbieters) und Android TV auf Englisch (Anmeldung, Live, Konto, Server wechseln, Anbieterliste, Ablauf-Hinweis, Anbieter B, Anbieter wechseln, Guide) |
 | `screenshots/2.7.0/` | 17 Bildschirmfotos aus den Android-11-Tests: TV (Anmeldung, Live-Liste, Konto mit Server 2/3/1, Server-wechseln-Dialog, Zugang ändern) und Handy (Anmeldung, alle drei Server, ausgefülltes Formular, Live, Fallback Server 2, Server-wechseln-Dialog, Server 3, Serverkarte, Hinweis „Server 1 fehlt“, Fallback Server 3) |
 | `screenshots/2.6.2/` | 14 Bildschirmfotos aus den Android-11-Tests: Live-Liste mit EPG-Fortschritt, Guide wartet auf EPG, Guide-Suche wartet auf EPG und automatische Treffer, Suche wartet auf Listen (TV), Guide-Suche (Handy); 07–09: 800.000 Sender im TV-Emulator (Live-Liste und Suche bleiben während der Aktualisierung bedienbar, Suchergebnis während des ersten Ladens); 10–14: 800.000 Sender im Handy-Emulator (Suche wartet beim ersten Laden, Suchergebnis, Live-Liste und Suche während der Aktualisierung, Guide mit Ersatz-EPG) |
 | `screenshots/2.6.1/` | 5 Bildschirmfotos aus den Android-11-Tests der Vorversion 2.6.1: Guide-Suche mit 2 Treffern (TV/Handy), Favoriten-Player, Resume aus Favoriten nach Kaltstart, Konto-Länderdialog (Handy) |
@@ -69,7 +72,7 @@ Der bisherige Wartungsserver mit Geräte-Freigabe bleibt als zweite Option erhal
 | `app/` | Quellcode der App (Java, Android SDK, ohne Gradle) |
 | `app/libs/` | ExoPlayer 2.15.1 + Guava (Apache-2.0) als JARs für die Wiedergabe |
 | `tools/build_apk.sh` | Build-Skript (aapt2 + javac + d8 + zipalign + apksigner) |
-| `tools/test_server.py` | End-to-End-Test des Servers mit Mock-Xtream-Server (172 Prüfungen, inkl. drei Server-Zugänge) |
+| `tools/test_server.py` | End-to-End-Test des Servers mit Mock-Xtream-Server (240 Prüfungen, inkl. mehrerer Anbieter mit je bis zu drei Servern, Server-Fallback für Listen, EPG und Streams, Passwörter mit Leerzeichen) |
 | `keystore/` | **Signaturschlüssel – unbedingt aufbewahren!** Liegt nur lokal, nicht im Repository. Nur damit lassen sich Updates installieren, die die alte APK ersetzen. |
 | `Muster/` | die beiden Original-APKs (unverändert) – liegen nur lokal, nicht im Repository |
 
@@ -103,10 +106,13 @@ Der Server- und App-Code ist neu geschrieben.
   (fragt die Daten erneut ab); lokale Kindersicherung
   (PIN, Kategorien ausblenden), Update-Adresse für In-App-Updates ohne Server, Sicherung/Wiederherstellung.
   Die Kindersicherung per Admin gibt es nur über den Server.
-- **Mehrere Server (bis 3):** In der Anmeldung können unter Server 1 optional Server 2 und Server 3 mit eigenen Zugangsdaten
-  eingetragen werden (gleicher Anbieter, keine Lücke). Die App nutzt immer nur einen Server und wechselt bei einem
-  Netz- oder Serverfehler automatisch auf den nächsten erreichbaren Server; **Konto → Server wechseln** testet und wechselt
-  manuell. Beim Stream-Fehler prüft auch der Player den Zugang und startet den Stream auf dem nächsten Server neu.
+- **Mehrere Anbieter, je bis zu 3 Server:** In der Anmeldung trägt man einen Anbieter mit Server 1 und optional Server 2 und 3
+  ein (gleicher Anbieter, keine Lücke). Über **Anbieter: …** öffnet man die Liste, legt einen neuen Anbieter an, bearbeitet oder
+  löscht einen (höchstens 10). Jeder Anbieter hat einen eigenen aktiven Server und ein eigenes Profil. Die App nutzt immer nur
+  einen Anbieter und einen Server; sie wechselt nur innerhalb des aktiven Anbieters auf einen Ersatz-Server, wenn die Playlist
+  nicht synchronisiert werden kann oder der Server nicht erreichbar ist. **Konto → Server wechseln** testet und wechselt den
+  Server von Hand; **Konto → Anbieter wechseln** testet die Server des Ziel-Anbieters und wechselt den Anbieter von Hand.
+  Beim Stream-Fehler prüft auch der Player den Zugang und startet den Stream auf dem nächsten Server desselben Anbieters neu.
 - Kein Wartungsserver, kein Hoster, keine Freigabe nötig. Es gelten die Zugangsdaten und Verbindungsgrenzen des Anbieters.
 
 **Wartungsserver (optional, wie bisher)**
@@ -235,14 +241,15 @@ APK-Download und die neueste Versionsinfo.
 
 ## App installieren und verbinden
 
-1. `dist/NovaTV-2.7.0.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
+1. `dist/NovaTV-2.8.0.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
    („Unbekannte Quellen“ bzw. „Dieser Quelle vertrauen“ erlauben). Voraussetzung: Android 5.0 oder neuer.
 2. App starten. Beim ersten Start erscheint **IPTV-Zugang (Xtream Codes)**: Anbieter-Adresse (z. B. `http://anbieter.de:8080`),
    Benutzername und Passwort eingeben und „Anmelden & speichern“ drücken. Optional Server 2 und Server 3 mit eigenen
    Zugangsdaten desselben Anbieters eintragen (Server 1 muss ausgefüllt sein). Mit der Fernbedienung: Nach der Eingabe mit
    **Zurück** die Bildschirmtastatur schließen, mit **Runter** zum nächsten Feld, am Ende **OK** auf „Anmelden & speichern“.
    Die Daten werden nur auf dem Gerät gespeichert; danach startet die App direkt (auch nach Neustart).
-   Zugangsdaten ändern: **Konto → Zugang ändern**; Server manuell wechseln: **Konto → Server wechseln**.
+   Zugangsdaten ändern: **Konto → Zugang ändern**; Server manuell wechseln: **Konto → Server wechseln**; weiteren Anbieter
+   anlegen oder Anbieter wechseln: **Anbieter: …** in der Anmeldung bzw. **Konto → Anbieter wechseln**.
 3. **Nur für den Wartungsserver:** Auf dem Startbildschirm „Wartungsserver (Geräte-Freigabe)“ wählen (oder den Setup-Link
    des Servers öffnen). Im Feld **Server-Adresse** die Adresse deines Servers eingeben, z. B. `https://deine-domain.tld/iptv`
    (auch `.../app.php` oder `.../admin` werden automatisch zur Basis-Adresse umgeschrieben).
@@ -316,9 +323,9 @@ eigenen Server (Stream-Weiterleitung, EPG-Abruf) weniger zuverlässig.
 | `POST app.php` `action=activate&mac=..&password=..&app_version=..&model=..` | Gerät registrieren / Status abfragen (`pending`, `active` + Token + `pin` + `hidden_cats`, `blocked`, `expired`) |
 | `POST app.php` `action=ping&token=..` | Sitzung, Freigabe und Kindersicherungs-Einstellungen prüfen |
 | `GET app.php?action=config` | App-Name, Willkommenstext, Serverzeit |
-| `GET xtream.php?token=..&action=get_live_categories` (usw.) | Xtream-Aufrufe, Parameter `category_id`, `stream_id`, `series_id`, `limit` werden durchgereicht; nutzt den aktiven Server zuerst und fällt bei Fehler auf die Ersatz-Server (bis zu 3) zurück |
-| `GET epg.php?token=..&action=window&from=<unix>&to=<unix>&channels=101,102` | TV-Guide-Fenster: `{"ok":true,"channels":{"101":[{"s":..,"e":..,"t":"Titel","d":"Beschreibung","c":"Kategorie"}]}}` (Unix-Sekunden) |
-| `GET stream.php?token=..&kind=live\|movie\|series&id=..&ext=..` | 302-Redirect zum Anbieter-Stream nach Token- und Statusprüfung |
+| `GET xtream.php?token=..&action=get_live_categories` (usw.) | Xtream-Aufrufe, Parameter `category_id`, `stream_id`, `series_id`, `limit` werden durchgereicht; nutzt den aktiven Server der aktiven Anbieter-Gruppe zuerst und fällt bei Fehler auf deren Ersatz-Server (bis zu 3) zurück – nie auf einen anderen Anbieter |
+| `GET epg.php?token=..&action=window&from=<unix>&to=<unix>&channels=101,102` | TV-Guide-Fenster: `{"ok":true,"channels":{"101":[{"s":..,"e":..,"t":"Titel","d":"Beschreibung","c":"Kategorie"}]}}` (Unix-Sekunden); fällt innerhalb der aktiven Anbieter-Gruppe auf Ersatz-Server zurück, wenn der aktive Server weder XMLTV noch Senderliste liefert |
+| `GET stream.php?token=..&kind=live\|movie\|series&id=..&ext=..` | 302-Redirect zum Anbieter-Stream nach Token- und Statusprüfung; wählt den ersten erreichbaren Server der aktiven Anbieter-Gruppe (aktiver Server zuerst) |
 | `GET stream.php?token=..&kind=catchup&id=..&start=YYYY-MM-DD:HH-MM&dur=1..600` | 302 auf `{host}/timeshift/{user}/{pass}/{dur}/{start}/{id}.ts` (Catch-up) |
 | `GET download/version.json`, `GET download/novatv.apk` | Versionsinfo und APK für das In-App-Update (ohne Token erreichbar) |
 
@@ -347,12 +354,109 @@ Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`,
   1. Datenlogik: Xtream-Client, direkter Zugang, SQLite-Katalog (Live/Filme/Serien, Paging, Länderfilter), XMLTV/Ersatz-EPG, Einstellungen und Backup (JSON), Update-Prüfung über `version.json`.
   2. Oberfläche: Tabs Live TV, Filme, Serien, Guide, Suche, Konto; Tastatur-/Fernbedienungs-Navigation (Pfeile, Enter, Zurück, Ziffern), Maus/Touch.
   3. Player: libmpv (Live, Zappen, OSD, Timeshift, Catch-up, Filme/Serien/Weiterschauen, Aufnahmen als `.ts`/`.mp4`), Fehlerdialog/Retry.
-  4. Komfort wie 2.7.0: letzten Sender fortsetzen, Ablauf-Warnung, Update-Suche, Export/Import der Sicherung, Länderfilter, Kindersicherung (PIN), bis zu drei Server-Zugänge.
+  4. Komfort wie 2.8.0: letzten Sender fortsetzen, Ablauf-Warnung, Update-Suche, Export/Import der Sicherung, Länderfilter, Kindersicherung (PIN), bis zu zehn Anbieter mit je bis zu drei Server-Zugängen.
   5. Verpackung: selbstenthaltenes Setup (MSIX oder NSIS/Inno Setup), signierte EXE, Update über GitHub-`version.json` + Setup-Download; Tests in einer Windows-10/11-VM (x64, ARM64 optional).
 - **Aufwand:** Datenlogik und Oberfläche sind der Hauptteil; mit libmpv/LibVLCSharp ist der Player der kleinste Teil. Grobe Schätzung: 4–8 Wochen Nebenarbeit bis zur ersten stabilen Version. Lizenzen beachten: libmpv = GPL (Quellen/Nots mitliefern), LibVLCSharp = LGPL.
 - **Gemeinsam nutzbar:** Backup-Datei (`novatv-backup.json`), Update-Format (`version.json`) und Xtream-Zugang bleiben identisch; Android, Windows und webOS können dieselben Zugangsdaten und Sicherungen verwenden.
 
-## Geprüft / nicht geprüft (Version 2.7.0)
+## Geprüft / nicht geprüft (Version 2.8.0)
+
+- **Gebaut (2.8.0)**: APK erfolgreich kompiliert, verlinkt und mit v1/v2/v3 sowie demselben Zertifikat wie 2.7.0
+  signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`, SHA-256 `3c08c5332c88ff33f57a8aadb2fa713d00a7662a8cf0f4182cad39bbbf48e4ba`);
+  `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 21, versionName 2.8.0, `sdkVersion 21`, `targetSdkVersion 34`,
+  Label NovaTV. `dist/NovaTV-2.8.0.apk` (1.921.002 Bytes, sha256
+  `6977193c131389d36380925f2ce08e844bf52b8da421d933e664f2b2018fcc7d`) ist identisch mit `dist/NovaTV-2.8.0-armv7.apk`,
+  `server/download/novatv.apk` und `server/download/version.json` (code 21, name 2.8.0, apk `novatv.apk`); die `.idsig`-Datei
+  wurde entfernt. `tools/checkapp.sh`: `JAVAC_OK`; `php -l` für alle `server/*.php` und `server/admin/index.php` ohne Fehler.
+- **Server-Test (`tools/test_server.py`, PHP 8.5 + Mock-Xtream)**: **240 Prüfungen bestanden**. Neu: mehrere Anbieter-Gruppen
+  je Gerät (Anlegen, Bearbeiten, Löschen, Grenze 10, aktive Gruppe, aktiver Server je Gruppe), strikte Isolation (alle Server
+  des aktiven Anbieters down → HTTP 502, ein anderer Anbieter wird nie automatisch versucht), Server-Fallback für Listen,
+  **EPG** und **Stream-Redirect** innerhalb der aktiven Gruppe (aktiver Server down → Ersatz-Server antwortet, wird sticky
+  aktiv), keine EPG-Dateien für den falschen Server, Passwörter mit führenden/abschließenden Leerzeichen bleiben erhalten,
+  App-Meldungen auf Deutsch/Englisch über `Accept-Language`.
+- **Änderungen 2.8.0 (App):**
+  - `Prefs`: bis zu 10 Anbieter (`MAX_PROVIDERS`) als JSON (`xt_providers`: Name, Server 1–3, aktiver Server, Profil-Daten),
+    aktiver Anbieter (`xt_active_provider`), Legacy-Spiegelung für alte Daten; Migration von 2.7.0 übernimmt Anbieter, Server
+    und aktiven Server. Jeder Anbieter hat ein eigenes Profil (`fav`, `watch`, `progress`, `reminders`, `sched_rec`,
+    `last_ch`, `sel_cat_0..2`, `guide_ch`, `country_filter`, `local_pin`, `local_hidden`, `expiry_warn_day`); beim Wechsel
+    werden die Profildaten des alten Anbieters gespeichert und die des neuen wiederhergestellt, Status/Benutzer/Ablauf werden
+    geleert. `DirectServer.sameAccount` vergleicht Benutzername und normalisierten Host (Kleinschreibung, ohne `/` am Ende)
+    und ignoriert das Passwort.
+  - `ActivationActivity`: Anbieter-Auswahl (`Anbieter: …`), neuer Anbieter, Bearbeiten, Löschen mit Rückfrage, Hinweis
+    „Anbieter N von M“; beim Login wird zuerst der aktive Server getestet, danach die Ersatz-Server; während des Tests sind
+    Anbieterliste, Löschen, Zurück und Wartungsserver gesperrt; das getestete Anbieter-Feld wird festgehalten und vor dem
+    Speichern geprüft, damit eine geänderte Liste keinen falschen Anbieter überschreibt. Gleiches Konto (Host + Benutzer)
+    behält Profil und Cache, sonst werden sie geleert.
+  - `MainActivity`: Anbieter wechseln (Dialog mit allen Anbietern, Test der Server des Ziel-Anbieters, dann Neustart mit
+    `NEW_TASK|CLEAR_TASK`); Wechsel blockiert, solange Listen geladen werden; Session-Verlust entfernt nur den aktiven
+    Anbieter und öffnet die Anmeldung mit Fehlermeldung und den restlichen Anbietern; nach manuellem Serverwechsel wird der
+    Guide-Cache verworfen; `Api.clearCache` leert Katalog und EPG.
+  - **Mehrsprachigkeit:** `Loc.t(de, en)` in Java, alle Layout-Texte als `@string` (`res/values/strings.xml` englisch,
+    `res/values-de/strings.xml` deutsch, je 105 Einträge, keine fehlenden Verweise); Systemsprache Deutsch → Deutsch, sonst
+    Englisch. `Api` sendet `Accept-Language` an den Wartungsserver.
+  - `Catalog`/`DirectEpg`: Generationszähler (`DATA_GEN`) verwerfen alte Download-, Import-, XMLTV- und Ersatz-EPG-Antworten
+    nach einem Anbieterwechsel; `simpleItems` schreibt nur in den Cache, wenn die Generation unverändert ist, und löscht eine
+    Datei, falls der Wechsel währenddessen passiert.
+  - Version 2.8.0 / versionCode 21.
+- **Änderungen 2.8.0 (Wartungsserver):**
+  - `inc.php`: Anbieter-Gruppen je Gerät (`providers`, `xtream_group`) und in den Standard-Einstellungen (`default_providers`),
+    Normalisierung, `xtream_ordered_servers`, `xtream_mark_active`, `xtream_server_reachable`; `xtream_api` fällt innerhalb der
+    aktiven Gruppe zurück und setzt den antwortenden Server sticky; `epg.php` probiert die Server der aktiven Gruppe durch
+    (XMLTV + Senderliste) und merkt den antwortenden Server; `stream.php` wählt den ersten per TCP erreichbaren Server der
+    aktiven Gruppe (aktiver Server zuerst) und merkt ihn; Passwörter werden nicht mehr getrimmt.
+  - `admin/index.php`: mehrere Anbieter je Gerät anlegen/bearbeiten/löschen, aktiver Server je Anbieter, Standard-Anbieter,
+    Passwörter ohne Trim; Admin bleibt deutsch.
+  - `T($de, $en)`/`Accept-Language` für App-Meldungen (Deutsch nur bei `de`, sonst Englisch).
+- **Code-Review (frischer Blick) und Korrekturen:**
+  - `ActivationActivity`: Wettlauf behoben (Anbieterliste konnte sich während des Login-Tests ändern → Speichern im falschen
+    Anbieter); Liste, Löschen, Zurück und Wartungsserver sind während `busy` gesperrt, das Start-Feld wird festgehalten und
+    vor dem Speichern abgeglichen.
+  - `Prefs.sameAccount`: Passwortänderung oder andere Host-Schreibweise löscht das Profil bei „Zugang ändern“ nicht mehr.
+  - `DirectEpg.simpleItems`: schreibt keine Ersatz-EPG-Dateien des alten Anbieters in den Ordner des neuen.
+  - Server: `epg.php` und `stream.php` nutzen jetzt auch den Server-Fallback innerhalb der aktiven Anbieter-Gruppe (vorher nur
+    `xtream.php`); Server-Passwörter behalten Leerzeichen am Rand (vorher trim: Anmeldung konnte fehlschlagen).
+  - Englische Schreibweise vereinheitlicht („favourites“).
+- **Handy-Test 2.8.0** (Pixel-5-Emulator Android 11/API 30, 1080×2340, Mock mit Anbieter A = 3 Server, B = 2 Server, C = 1 Server;
+  Systemsprache Deutsch und Englisch):
+  - Upgrade 2.7.0 → 2.8.0: Anbieter/Server übernommen, Profil (`sel_cat_0=11`) erhalten, Anzeige Englisch (Systemsprache Englisch).
+  - „Zugang ändern“: Server 3 korrigiert, Konto gleich → Profil und Cache erhalten; Anbieter B (2 Server) neu angelegt → nur
+    Server 18084 kontaktiert, B aktiv, Profil von A gespeichert, Ablauf-Hinweis auf Englisch; Live/Filme/Serien/Guide B geladen.
+  - Anbieterwechsel über Dialog → A (nur 18081, Profil `sel_cat_0=11` wieder da, B inkl. `expiry_warn_day` gespeichert);
+    nicht erreichbaren Anbieter testen → je 1 Login auf 18084/18085, bleibt bei A; Fallback A mit Server 1 down → Server 2
+    übernimmt („Server 2 von 3 aktiv“), bleibt aktiv; manueller Wechsel zurück zu Server 1; Session-Verlust A (alle 3 Server
+    lehnen ab) → nur A gelöscht, B bleibt, Anmeldebildschirm mit Fehlermeldung und B vorbefüllt, Login B ok, kein erneuter
+    Ablauf-Dialog, B-Profil erhalten.
+  - Validierung leerer Server 1; Anbieter C (1 Server) angelegt und gelöscht (nur C weg, A bleibt aktiv); A mit Server 1 down
+    neu angelegt → Fallback auf Server 2 sticky; Dialog mit 3 Anbietern; aktiven Anbieter A gelöscht → B wird aktiv, B-Profil
+    und Cache korrekt.
+  - Deutsch: Tabs, Kategorien, Live, Suche, Guide („Heute, 26.12.“), Konto („15.01.2027“, „Anbieter / Server“, „Server 2 von
+    3 aktiv · bei Ausfall automatischer Wechsel“, Schaltflächen), Anbieterwechsel-Dialog, Aktivierung mit Anbieter-Auswahl,
+    Löschdialog. „Kategorie 99“ (synthetischer Name) erschien nach Sprachwechsel erst nach Aktualisierung lokalisiert.
+- **Android-TV-Test 2.8.0** (AOSP-TV-Emulator Android 11/API 30, 1920×1080, Fernbedienung, Systemsprache Englisch):
+  - Frische Anmeldung mit Anbieter A (3 Server, Server 1 down) per D-Pad/TAB → 18081 1× Login, 18082 antwortet, „Server 2 of
+    3 active“; „Switch server“ mit Test und manuellem Wechsel auf Server 1.
+  - Anbieter B über „Change access“ → Anbieterliste → „New provider“ mit 1 Server (18084) angelegt → B aktiv, Ablauf-Dialog
+    Englisch, B-Live; Konto B „PROVIDER / SERVER“, „Switch provider“ sichtbar, „Switch server“ ausgeblendet; Wechsel zurück
+    zu A über Dialog → 18081 13 Treffer, A-Live; Guide Englisch („CHANNELS“, „Now: …“).
+- **Bildschirmfotos:** `screenshots/2.8.0/`: Handy 02–26 (EN: Konto, Zugang bearbeiten, Anbieterliste, Ablauf-Hinweis, Live B,
+  Konto B, Anbieter wechseln, zurück zu A, Fallback Server 2, Server wechseln, Session verloren, A mit Server 2, drei Anbieter,
+  Anbieter löschen; DE: Live, Konto, Konto B, Anbieter wechseln, Live B, Filme, Guide, Live A, Zugang bearbeiten, Anbieterliste,
+  nach Löschen des aktiven Anbieters B); TV 01–12 (Anmeldung, Live, Konto A, Server wechseln, Konto Server 1, Anbieterliste,
+  Ablauf-Hinweis, Live B, Konto B, Anbieter wechseln, Live A, Guide).
+- **Nach den Emulator-Tests eingebaute Review-Korrekturen:** Der finale Build wurde auf dem Handy installiert; dabei wurden eine
+  frische Anmeldung (Anbieter B, deutscher Ablauf-Dialog, deutsche Live-Liste) und die Anzeige geprüft. Die Korrekturen selbst
+  (Login-Sperre, Passwortwechsel bei „Zugang ändern“, `simpleItems`-Schutz, Server-Failover inkl. Leerzeichen-Passwörter) sind
+  durch Code-Prüfung, `checkapp.sh`, PHP-Lint und die 240 Server-Prüfungen abgedeckt; der letzte Emulator-Durchklick des
+  Passwortwechsels wurde nicht abgeschlossen.
+- **Nicht geprüft (2.8.0):** echte Geräte und echter Anbieter (Test mit lokalem Mock, Streams ohne Videoinhalt); Android 5–10 und
+  Android 12+ (nur API-30-Emulatoren); Wartungsserver-Mehr-Anbieter-Betrieb auf einem Emulator (nur PHP-Tests); deutsche
+  Oberfläche auf dem TV-Emulator (Production-Build ohne `adb root`, Systemsprache nicht änderbar – Deutsch auf dem Handy geprüft);
+  echtes Abspielen von Videos, Aufnahmen, Timeshift, Länderfilter, Kindersicherung, Resume, Update-Dialog und Backup wurden in
+  2.8.0 nicht erneut vollständig durchgeklickt (Regressionstests dazu in den Berichten 2.6.x/2.7.0). Bekannte Kleinigkeiten:
+  unbenannte Anbieter heißen „Anbieter N“ nach ihrer Position (nach dem Löschen eines Anbieters kann sich die Nummer ändern);
+  synthetische Ersatz-Namen (z. B. „Kategorie 99“) werden in der Sprache des Imports gespeichert.
+
+## Geprüft / nicht geprüft (Version 2.7.0, durch 2.8.0 ersetzt)
 
 - **Gebaut (2.7.0)**: APK erfolgreich kompiliert, verlinkt und mit v1/v2/v3 sowie demselben Zertifikat wie 2.6.2
   signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`, SHA-256 `3c08c5332c88ff33f57a8aadb2fa713d00a7662a8cf0f4182cad39bbbf48e4ba`);

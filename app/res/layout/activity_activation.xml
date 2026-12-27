@@ -43,23 +43,65 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="24dp"
-                android:text="IPTV-Zugang (Xtream Codes)" />
+                android:text="@string/act_heading" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:lineSpacingExtra="3dp"
-                android:text="Bis zu drei Server desselben Anbieters. Die App nutzt immer nur einen Server und wechselt bei einem Ausfall automatisch zum nächsten. Die Daten bleiben auf diesem Gerät gespeichert."
+                android:text="@string/act_intro"
                 android:textColor="@color/muted"
                 android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/tvProviderLabel"
+                style="@style/Label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:text="@string/act_provider_label"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btnPickProvider"
+                style="@style/BtnGhost"
+                android:layout_marginTop="8dp"
+                android:text="@string/act_provider_pick"
+                android:visibility="gone" />
 
             <TextView
                 style="@style/Label"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="18dp"
-                android:text="Server 1 (bevorzugt)" />
+                android:text="@string/act_name_label" />
+
+            <EditText
+                android:id="@+id/etProviderName"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_input"
+                android:fontFamily="sans-serif"
+                android:hint="@string/act_name_hint"
+                android:imeOptions="actionNext"
+                android:inputType="textCapSentences"
+                android:maxLength="60"
+                android:nextFocusDown="@+id/etHost"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:singleLine="true"
+                android:textColor="@color/text"
+                android:textColorHint="@color/muted"
+                android:textSize="15sp" />
+
+            <TextView
+                style="@style/Label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:text="@string/act_server1_label" />
 
             <EditText
                 android:id="@+id/etHost"
@@ -86,7 +128,7 @@
                 android:layout_marginTop="8dp"
                 android:background="@drawable/bg_input"
                 android:fontFamily="sans-serif"
-                android:hint="Server 1 – Benutzername"
+                android:hint="@string/act_user1_hint"
                 android:imeOptions="actionNext"
                 android:inputType="text"
                 android:nextFocusDown="@+id/etPass"
@@ -104,7 +146,7 @@
                 android:layout_marginTop="8dp"
                 android:background="@drawable/bg_input"
                 android:fontFamily="sans-serif"
-                android:hint="Server 1 – Passwort"
+                android:hint="@string/act_pass1_hint"
                 android:imeOptions="actionNext"
                 android:inputType="textPassword"
                 android:nextFocusDown="@+id/etHost2"
@@ -120,7 +162,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
-                android:text="Server 2 (Ersatz, optional)" />
+                android:text="@string/act_server2_label" />
 
             <EditText
                 android:id="@+id/etHost2"
@@ -129,7 +171,7 @@
                 android:layout_marginTop="8dp"
                 android:background="@drawable/bg_input"
                 android:fontFamily="sans-serif"
-                android:hint="Server 2 – Adresse"
+                android:hint="@string/act_host2_hint"
                 android:imeOptions="actionNext"
                 android:inputType="textUri"
                 android:nextFocusDown="@+id/etUser2"
@@ -147,7 +189,7 @@
                 android:layout_marginTop="8dp"
                 android:background="@drawable/bg_input"
                 android:fontFamily="sans-serif"
-                android:hint="Server 2 – Benutzername"
+                android:hint="@string/act_user2_hint"
                 android:imeOptions="actionNext"
                 android:inputType="text"
                 android:nextFocusDown="@+id/etPass2"
@@ -165,7 +207,7 @@
                 android:layout_marginTop="8dp"
                 android:background="@drawable/bg_input"
                 android:fontFamily="sans-serif"
-                android:hint="Server 2 – Passwort"
+                android:hint="@string/act_pass2_hint"
                 android:imeOptions="actionNext"
                 android:inputType="textPassword"
                 android:nextFocusDown="@+id/etHost3"
@@ -181,7 +223,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
-                android:text="Server 3 (Ersatz, optional)" />
+                android:text="@string/act_server3_label" />
 
             <EditText
                 android:id="@+id/etHost3"
@@ -190,7 +232,7 @@
                 android:layout_marginTop="8dp"
                 android:background="@drawable/bg_input"
                 android:fontFamily="sans-serif"
-                android:hint="Server 3 – Adresse"
+                android:hint="@string/act_host3_hint"
                 android:imeOptions="actionNext"
                 android:inputType="textUri"
                 android:nextFocusDown="@+id/etUser3"
@@ -208,7 +250,7 @@
                 android:layout_marginTop="8dp"
                 android:background="@drawable/bg_input"
                 android:fontFamily="sans-serif"
-                android:hint="Server 3 – Benutzername"
+                android:hint="@string/act_user3_hint"
                 android:imeOptions="actionNext"
                 android:inputType="text"
                 android:nextFocusDown="@+id/etPass3"
@@ -226,7 +268,7 @@
                 android:layout_marginTop="8dp"
                 android:background="@drawable/bg_input"
                 android:fontFamily="sans-serif"
-                android:hint="Server 3 – Passwort"
+                android:hint="@string/act_pass3_hint"
                 android:imeOptions="actionDone"
                 android:inputType="textPassword"
                 android:nextFocusDown="@+id/btnLogin"
@@ -250,7 +292,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
-                    android:text="Bereit"
+                    android:text="@string/act_status_title_default"
                     android:textColor="@color/accent"
                     android:textSize="15sp" />
 
@@ -260,7 +302,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:lineSpacingExtra="3dp"
-                    android:text="Zugangsdaten deines IPTV-Anbieters eingeben und auf „Anmelden“ drücken."
+                    android:text="@string/act_status_default"
                     android:textColor="@color/text_soft"
                     android:textSize="13sp" />
 
@@ -279,13 +321,20 @@
                 android:id="@+id/btnLogin"
                 style="@style/BtnPrimary"
                 android:layout_marginTop="18dp"
-                android:text="Anmelden &amp; speichern" />
+                android:text="@string/act_login_button" />
+
+            <Button
+                android:id="@+id/btnDeleteProvider"
+                style="@style/BtnGhost"
+                android:layout_marginTop="10dp"
+                android:text="@string/act_delete_button"
+                android:visibility="gone" />
 
             <Button
                 android:id="@+id/btnServer"
                 style="@style/BtnGhost"
                 android:layout_marginTop="10dp"
-                android:text="Wartungsserver (Geräte-Freigabe)" />
+                android:text="@string/act_server_button" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

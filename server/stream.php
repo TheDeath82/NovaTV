@@ -5,8 +5,9 @@ declare(strict_types=1);
  * Stream redirect. The player requests this URL; the server checks the device
  * token and redirects (302) to the real provider stream. Provider credentials
  * appear only in this redirect URL, never in the app's API calls. Host +
- * credentials follow the device's active_provider (0 = server 1, 1 = server 2,
- * 2 = server 3). Only this one server is used for the redirect.
+ * credentials follow the active server of the device's active provider group
+ * (no cross-provider switch: another group may deliver a different playlist).
+ * Only this one server is used for the redirect.
  *
  *   GET stream.php?token=..&kind=live|movie|series&id=123&ext=ts|mp4|mkv|m3u8
  *   GET stream.php?token=..&kind=catchup&id=123&start=YYYY-MM-DD:HH-MM&dur=60
@@ -25,10 +26,10 @@ function stream_deny(int $httpCode, string $msg): void
 
 $db = db_read();
 $token = trim((string)($_GET['token'] ?? ''));
-if ($token === '') stream_deny(403, 'Zugriff verweigert.');
+if ($token === '') stream_deny(403, T('Zugriff verweigert.', 'Access denied.'));
 
 $dev = find_device_by_token($db, $token);
-if (!$dev) stream_deny(403, 'Zugriff verweigert.');
+if (!$dev) stream_deny(403, T('Zugriff verweigert.', 'Access denied.'));
 
 $state = device_state($db, $dev);
 if (!$state['ok']) stream_deny(403, $state['message']);
@@ -39,13 +40,13 @@ $ext = trim((string)($_GET['ext'] ?? ''));
 
 if (!in_array($kind, ['live', 'movie', 'series', 'catchup'], true)) {
     http_response_code(400);
-    exit('Ungültige Anfrage.');
+    exit(T('Ungültige Anfrage.', 'Invalid request.'));
 }
 $id = preg_replace('/[^A-Za-z0-9_\-]/', '', $id);
 $ext = preg_replace('/[^A-Za-z0-9]/', '', $ext);
 if ($id === '') {
     http_response_code(400);
-    exit('Ungültige Anfrage.');
+    exit(T('Ungültige Anfrage.', 'Invalid request.'));
 }
 
 $start = '';
@@ -59,10 +60,10 @@ if ($kind === 'catchup') {
         if ($dt === false || $dt->format('Y-m-d:H-i') !== $start) $dt = null;
     }
     if ($dt === null) {
-        json_error('bad_request', 'Ungültiger Start-Zeitpunkt (erwartet YYYY-MM-DD:HH-MM).', 400);
+        json_error('bad_request', T('Ungültiger Start-Zeitpunkt (erwartet YYYY-MM-DD:HH-MM).', 'Invalid start time (expected YYYY-MM-DD:HH-MM).'), 400);
     }
     if (!preg_match('/^\d{1,3}$/', $durRaw) || (int)$durRaw < 1 || (int)$durRaw > 600) {
-        json_error('bad_request', 'Ungültige Dauer (1 bis 600 Minuten).', 400);
+        json_error('bad_request', T('Ungültige Dauer (1 bis 600 Minuten).', 'Invalid duration (1 to 600 minutes).'), 400);
     }
     $dur = (int)$durRaw;
     $ext = 'ts';
@@ -70,9 +71,19 @@ if ($kind === 'catchup') {
     if ($ext === '') $ext = $kind === 'live' ? 'ts' : 'mp4';
 }
 
-$target = xtream_target($dev);
-if ($target === null) {
-    stream_deny(409, 'Für dieses Gerät sind keine IPTV-Zugangsdaten hinterlegt.');
+$candidates = xtream_ordered_servers($dev);
+if (!$candidates) {
+    stream_deny(409, T('Für dieses Gerät sind keine IPTV-Zugangsdaten hinterlegt.', 'No IPTV credentials are stored for this device.'));
+}
+// Active server first; if it does not accept connections, use the next reachable backup of the
+// same provider (sticky, never across providers).
+$target = $candidates[0];
+foreach ($candidates as $cand) {
+    if (xtream_server_reachable($cand)) {
+        $target = $cand;
+        xtream_mark_active($dev, $target);
+        break;
+    }
 }
 $host = (string)$target['host'];
 $user = (string)$target['user'];

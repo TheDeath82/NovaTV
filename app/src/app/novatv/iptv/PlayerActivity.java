@@ -83,8 +83,15 @@ public class PlayerActivity extends Activity {
     private static final long RESUME_MIN_MS = 5000;
     private static final long RESUME_END_MARGIN_MS = 15000;
     private static final long DAY_MS = 24L * 60L * 60L * 1000L;
-    private static final String LIVE_HINT = "OK: Steuerung   ·   Hoch/Runter: Sender   ·   Zahl: Sender wählen   ·   0: letzter Sender   ·   Zurück: Beenden";
-    private static final String TS_HINT = "OK: Steuerung   ·   Links/Rechts: 10 Sek.   ·   LIVE: zurück zu Live";
+    private static String liveHint() {
+        return Loc.t("OK: Steuerung   ·   Hoch/Runter: Sender   ·   Zahl: Sender wählen   ·   0: letzter Sender   ·   Zurück: Beenden",
+                "OK: Controls   ·   Up/Down: Channel   ·   Number: Select channel   ·   0: Last channel   ·   Back: Exit");
+    }
+
+    private static String tsHint() {
+        return Loc.t("OK: Steuerung   ·   Links/Rechts: 10 Sek.   ·   LIVE: zurück zu Live",
+                "OK: Controls   ·   Left/Right: 10 sec   ·   LIVE: Back to live");
+    }
 
     private Prefs prefs;
     private Api api;
@@ -261,7 +268,7 @@ public class PlayerActivity extends Activity {
             btnNext.setVisibility(View.VISIBLE);
             btnRec.setVisibility(View.VISIBLE);
             btnGoLive.setVisibility(View.GONE);
-            osdHint.setText(LIVE_HINT);
+            osdHint.setText(liveHint());
             buffering.setVisibility(View.VISIBLE);
             updateRecIcon();
             loadChannelsAndPlay();
@@ -272,17 +279,18 @@ public class PlayerActivity extends Activity {
             btnNext.setVisibility(View.GONE);
             btnRec.setVisibility(View.GONE);
             btnGoLive.setVisibility(View.GONE);
-            osdHint.setText("OK: Steuerung   ·   Links/Rechts: 10 Sek. spulen   ·   Zurück: Beenden");
+            osdHint.setText(Loc.t("OK: Steuerung   ·   Links/Rechts: 10 Sek. spulen   ·   Zurück: Beenden",
+                    "OK: Controls   ·   Left/Right: Seek 10 sec   ·   Back: Exit"));
             osdTitle.setText(title);
             if ("catchup".equals(kind)) {
                 osdBadge.setText("CATCH-UP");
-                osdSub.setText("Sendung nachholen");
+                osdSub.setText(Loc.t("Sendung nachholen", "Catch-up"));
             } else if ("local".equals(kind)) {
-                osdBadge.setText("AUFNAHME");
-                osdSub.setText("Aufnahme");
+                osdBadge.setText(Loc.t("AUFNAHME", "RECORDING"));
+                osdSub.setText(Loc.t("Aufnahme", "Recording"));
             } else {
-                osdBadge.setText(movie ? "FILM" : "SERIE");
-                String sub = movie ? "Film" : "Serie";
+                osdBadge.setText(movie ? Loc.t("FILM", "MOVIE") : Loc.t("SERIE", "SERIES"));
+                String sub = movie ? Loc.t("Film", "Movie") : Loc.t("Serie", "Series");
                 if (movie || series) {
                     JSONObject pg = prefs.getProgress(kind, curId);
                     if (pg != null) {
@@ -290,7 +298,7 @@ public class PlayerActivity extends Activity {
                         long d = pg.optLong("dur", 0);
                         if (p > RESUME_MIN_MS && (d <= 0 || p < d - RESUME_END_MARGIN_MS)) {
                             resumePos = p;
-                            sub += " · Weiter ab " + fmt(resumePos);
+                            sub += Loc.t(" · Weiter ab ", " · Resume at ") + fmt(resumePos);
                         }
                     }
                 }
@@ -405,7 +413,7 @@ public class PlayerActivity extends Activity {
             if (wantedCh != null && hiddenForPlayback(hidden, wantedCh.catId)) {
                 ui.post(() -> {
                     if (!destroyed) {
-                        Toast.makeText(PlayerActivity.this, "Dieser Sender ist durch die Kindersicherung ausgeblendet.", Toast.LENGTH_LONG).show();
+                        Toast.makeText(PlayerActivity.this, Loc.t("Dieser Sender ist durch die Kindersicherung ausgeblendet.", "This channel is hidden by the parental lock."), Toast.LENGTH_LONG).show();
                         finish();
                     }
                 });
@@ -474,7 +482,7 @@ public class PlayerActivity extends Activity {
                     if (index < 0) {
                         Models.LiveChannel lc = new Models.LiveChannel();
                         lc.id = wantedId;
-                        lc.name = wantedTitle.isEmpty() ? "Sender" : wantedTitle;
+                        lc.name = wantedTitle.isEmpty() ? Loc.t("Sender", "Channel") : wantedTitle;
                         channels.clear();
                         channels.add(lc);
                         index = 0;
@@ -557,10 +565,10 @@ public class PlayerActivity extends Activity {
         tsGen++;
         osdBadge.setText("LIVE");
         btnGoLive.setVisibility(View.GONE);
-        osdHint.setText(LIVE_HINT);
+        osdHint.setText(liveHint());
         osdTitle.setText(ch.name);
-        final String baseSub = "Sender " + (index + 1) + " / " + channelCount();
-        osdSub.setText(baseSub + (RecordingService.isRecording() ? "   ·   ● Aufnahme läuft" : ""));
+        final String baseSub = Loc.t("Sender ", "Channel ") + (index + 1) + " / " + channelCount();
+        osdSub.setText(baseSub + (RecordingService.isRecording() ? Loc.t("   ·   ● Aufnahme läuft", "   ·   ● Recording") : ""));
         boolean hls = "m3u8".equalsIgnoreCase(LIVE_EXTS[liveAlt]);
         String url = api.streamUrl("live", ch.id, LIVE_EXTS[liveAlt]);
         playUrl(url, 0, hls);
@@ -607,7 +615,7 @@ public class PlayerActivity extends Activity {
             player.setPlayWhenReady(true);
             player.prepare();
         } catch (Throwable t) {
-            showError("Der Stream konnte nicht geladen werden.\nPrüfe deine Verbindung und versuche es erneut.", true);
+            showError(Loc.t("Der Stream konnte nicht geladen werden.\nPrüfe deine Verbindung und versuche es erneut.", "The stream could not be loaded.\nCheck your connection and try again."), true);
             return;
         }
         ui.postDelayed(loadTimeoutTask, LOAD_TIMEOUT_MS);
@@ -635,7 +643,7 @@ public class PlayerActivity extends Activity {
         if ("live".equals(kind)) {
             if (timeshift) {
                 // Pausing live TV is not possible for this channel: continue with the live stream.
-                Toast.makeText(this, "Live-Pause ist für diesen Sender nicht verfügbar.", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, Loc.t("Live-Pause ist für diesen Sender nicht verfügbar.", "Live pause is not available for this channel."), Toast.LENGTH_LONG).show();
                 liveAlt = 0;
                 liveRetries = 0;
                 serverFallbackTried = false;
@@ -676,8 +684,8 @@ public class PlayerActivity extends Activity {
     /** Final error box after all retries and server fallback attempts failed. */
     private void showPlaybackErrorFinal(PlaybackException error, boolean formatError) {
         String msg = formatError
-                ? "Dieses Videoformat kann die App nicht abspielen.\nVersuche es in einem anderen Player."
-                : "Der Stream konnte nicht geladen werden.\nPrüfe deine Verbindung und versuche es erneut.";
+                ? Loc.t("Dieses Videoformat kann die App nicht abspielen.\nVersuche es in einem anderen Player.", "The app cannot play this video format.\nTry it in another player.")
+                : Loc.t("Der Stream konnte nicht geladen werden.\nPrüfe deine Verbindung und versuche es erneut.", "The stream could not be loaded.\nCheck your connection and try again.");
         showError(msg, true);
     }
 
@@ -741,7 +749,7 @@ public class PlayerActivity extends Activity {
     private void onEnded() {
         if ("live".equals(kind)) {
             if (timeshift) {
-                Toast.makeText(this, "Die Sendung ist zu Ende. Zurück zu Live.", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Loc.t("Die Sendung ist zu Ende. Zurück zu Live.", "The programme has ended. Back to live."), Toast.LENGTH_SHORT).show();
                 liveAlt = 0;
                 liveRetries = 0;
                 playCurrent();
@@ -754,9 +762,9 @@ public class PlayerActivity extends Activity {
         if (isProgressKind()) {
             prefs.removeProgress(kind, curId);
             // "Erneut versuchen" starts from the beginning: drop the old "Weiter ab ..." label.
-            osdSub.setText("movie".equals(kind) ? "Film" : "Serie");
+            osdSub.setText("movie".equals(kind) ? Loc.t("Film", "Movie") : Loc.t("Serie", "Series"));
         }
-        showError("Wiedergabe beendet.", false);
+        showError(Loc.t("Wiedergabe beendet.", "Playback ended."), false);
     }
 
     private void showError(String msg, boolean allowExternal) {
@@ -790,7 +798,7 @@ public class PlayerActivity extends Activity {
     /** Opens the current stream in another installed player (for formats ExoPlayer cannot decode). */
     private void openExternal() {
         if (!isHttpUrl(lastUrl)) {
-            Toast.makeText(this, "Für diese Aufnahme ist kein anderer Player nötig.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Loc.t("Für diese Aufnahme ist kein anderer Player nötig.", "This recording does not need another player."), Toast.LENGTH_SHORT).show();
             return;
         }
         try {
@@ -799,9 +807,9 @@ public class PlayerActivity extends Activity {
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(i);
         } catch (ActivityNotFoundException e) {
-            Toast.makeText(this, "Kein anderer Player gefunden.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, Loc.t("Kein anderer Player gefunden.", "No other player found."), Toast.LENGTH_LONG).show();
         } catch (Throwable t) {
-            Toast.makeText(this, "Anderer Player konnte nicht geöffnet werden.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, Loc.t("Anderer Player konnte nicht geöffnet werden.", "The other player could not be opened."), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -900,7 +908,7 @@ public class PlayerActivity extends Activity {
         numBuf.append(d);
         ui.removeCallbacks(numTask);
         showOsd(false);
-        osdSub.setText("Sender " + numBuf + " wählen …");
+        osdSub.setText(Loc.german() ? "Sender " + numBuf + " wählen …" : "Select channel " + numBuf + " …");
         ui.postDelayed(numTask, 1200);
     }
 
@@ -919,8 +927,8 @@ public class PlayerActivity extends Activity {
             if (lastChannelIndex >= 0 && lastChannelIndex < total && lastChannelIndex != index) {
                 switchChannel(lastChannelIndex);
             } else {
-                Toast.makeText(this, "Kein vorheriger Sender.", Toast.LENGTH_SHORT).show();
-                osdSub.setText("Sender " + (index + 1) + " / " + total);
+                Toast.makeText(this, Loc.t("Kein vorheriger Sender.", "No previous channel."), Toast.LENGTH_SHORT).show();
+                osdSub.setText(Loc.t("Sender ", "Channel ") + (index + 1) + " / " + total);
                 scheduleHideOsd(3000);
             }
             return;
@@ -928,8 +936,8 @@ public class PlayerActivity extends Activity {
         if (n >= 1 && n <= total) {
             switchChannel(n - 1);
         } else {
-            Toast.makeText(this, "Sender " + n + " gibt es nicht.", Toast.LENGTH_SHORT).show();
-            osdSub.setText("Sender " + (index + 1) + " / " + total);
+            Toast.makeText(this, Loc.german() ? "Sender " + n + " gibt es nicht." : "Channel " + n + " does not exist.", Toast.LENGTH_SHORT).show();
+            osdSub.setText(Loc.t("Sender ", "Channel ") + (index + 1) + " / " + total);
             scheduleHideOsd(3000);
         }
     }
@@ -943,7 +951,7 @@ public class PlayerActivity extends Activity {
         final Models.LiveChannel ch = currentChannel();
         if (ch == null) return;
         if (ch.archiveDays <= 0) {
-            Toast.makeText(this, "Live-Pause wird von diesem Sender nicht unterstützt.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, Loc.t("Live-Pause wird von diesem Sender nicht unterstützt.", "This channel does not support live pause."), Toast.LENGTH_LONG).show();
             return;
         }
         Calendar c = Calendar.getInstance();
@@ -958,7 +966,7 @@ public class PlayerActivity extends Activity {
         final String cid = ch.id;
         tsPending = true;
         final int gen = ++tsGen;
-        Toast.makeText(this, "Live-Pause wird vorbereitet …", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, Loc.t("Live-Pause wird vorbereitet …", "Preparing live pause …"), Toast.LENGTH_SHORT).show();
         exec.execute(() -> {
             try {
                 JSONObject r = api.epgCached(base, token, day / 1000L, (day + DAY_MS) / 1000L, cid, "ts_" + cid + "_" + (day / 1000L));
@@ -982,7 +990,7 @@ public class PlayerActivity extends Activity {
                     Models.LiveChannel nowCh = currentChannel();
                     if (destroyed || nowCh == null || !nowCh.id.equals(cid)) return;
                     if (fps <= 0 || fpe <= fps) {
-                        Toast.makeText(PlayerActivity.this, "Live-Pause nicht verfügbar: Keine Programmdaten für diesen Sender.", Toast.LENGTH_LONG).show();
+                        Toast.makeText(PlayerActivity.this, Loc.t("Live-Pause nicht verfügbar: Keine Programmdaten für diesen Sender.", "Live pause not available: no programme data for this channel."), Toast.LENGTH_LONG).show();
                         return;
                     }
                     String tsStart = new SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.US).format(new Date(fps));
@@ -990,18 +998,18 @@ public class PlayerActivity extends Activity {
                     long pos = Math.max(0, Math.min(fpe - fps - 2000L, System.currentTimeMillis() - fps));
                     timeshift = true;
                     osdBadge.setText("TIMESHIFT");
-                    osdHint.setText(TS_HINT);
+                    osdHint.setText(tsHint());
                     btnGoLive.setVisibility(View.VISIBLE);
                     String url = api.catchUpUrl(cid, tsStart, tsDur);
                     playUrl(url, pos, false);
-                    fetchEpg(cid, "Live-Pause · Sender " + (index + 1) + " / " + channelCount());
+                    fetchEpg(cid, Loc.t("Live-Pause", "Live pause") + " · " + Loc.t("Sender ", "Channel ") + (index + 1) + " / " + channelCount());
                     showOsd(true);
                 });
             } catch (final Exception e) {
                 ui.post(() -> {
                     if (gen != tsGen) return;
                     tsPending = false;
-                    if (!destroyed) Toast.makeText(PlayerActivity.this, "Live-Pause ist für diesen Sender nicht verfügbar.", Toast.LENGTH_LONG).show();
+                    if (!destroyed) Toast.makeText(PlayerActivity.this, Loc.t("Live-Pause ist für diesen Sender nicht verfügbar.", "Live pause is not available for this channel."), Toast.LENGTH_LONG).show();
                 });
             }
         });
@@ -1073,7 +1081,7 @@ public class PlayerActivity extends Activity {
         if (!"live".equals(kind) || destroyed) return;
         if (RecordingService.isRecording()) {
             startService(new Intent(this, RecordingService.class).setAction(RecordingService.ACTION_STOP));
-            Toast.makeText(this, "Aufnahme beendet.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Loc.t("Aufnahme beendet.", "Recording stopped."), Toast.LENGTH_SHORT).show();
         } else {
             Models.LiveChannel ch = currentChannel();
             if (ch == null) return;
@@ -1081,9 +1089,9 @@ public class PlayerActivity extends Activity {
             try {
                 RecordingService.start(this, api.streamUrl("live", ch.id, "ts"), api.streamUrl("live", ch.id, "m3u8"),
                         ch.name, 0);
-                Toast.makeText(this, "Aufnahme gestartet: " + ch.name, Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Loc.t("Aufnahme gestartet: ", "Recording started: ") + ch.name, Toast.LENGTH_SHORT).show();
             } catch (Throwable t) {
-                Toast.makeText(this, "Aufnahme konnte nicht gestartet werden.", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, Loc.t("Aufnahme konnte nicht gestartet werden.", "Recording could not be started."), Toast.LENGTH_LONG).show();
             }
         }
         ui.removeCallbacks(recIconTask);
@@ -1138,13 +1146,13 @@ public class PlayerActivity extends Activity {
             JSONObject e0 = arr.optJSONObject(0);
             String t1 = Models.decodeMaybeBase64(e0 == null ? "" : e0.optString("title", ""));
             StringBuilder sb = new StringBuilder();
-            if (!t1.isEmpty()) sb.append("Jetzt: ").append(t1);
+            if (!t1.isEmpty()) sb.append(Loc.t("Jetzt: ", "Now: ")).append(t1);
             if (arr.length() > 1) {
                 JSONObject e1 = arr.optJSONObject(1);
                 String t2 = Models.decodeMaybeBase64(e1 == null ? "" : e1.optString("title", ""));
                 if (!t2.isEmpty()) {
                     if (sb.length() > 0) sb.append("   ·   ");
-                    sb.append("Danach: ").append(t2);
+                    sb.append(Loc.t("Danach: ", "Next: ")).append(t2);
                 }
             }
             return sb.toString();
@@ -1179,10 +1187,10 @@ public class PlayerActivity extends Activity {
         }
         if (!curTitle.isEmpty() && !nextTitle.isEmpty() && nextStart < curStart) nextTitle = "";
         StringBuilder sb = new StringBuilder();
-        if (!curTitle.isEmpty()) sb.append("Jetzt: ").append(curTitle);
+        if (!curTitle.isEmpty()) sb.append(Loc.t("Jetzt: ", "Now: ")).append(curTitle);
         if (!nextTitle.isEmpty()) {
             if (sb.length() > 0) sb.append("   ·   ");
-            sb.append("Danach: ").append(nextTitle);
+            sb.append(Loc.t("Danach: ", "Next: ")).append(nextTitle);
         }
         return sb.toString();
     }

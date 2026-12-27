@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="act_heading">IPTV-Zugang (Xtream Codes)</string>
+    <string name="act_intro">Mehrere Anbieter können gespeichert werden, jeder mit bis zu drei Servern. Die App nutzt immer nur einen Anbieter und einen Server; fällt der aktive Server aus, wechselt sie zum nächsten Server desselben Anbieters. Die Daten bleiben auf diesem Gerät gespeichert.</string>
+    <string name="act_provider_label">Anbieter</string>
+    <string name="act_provider_pick">Anbieter: …</string>
+    <string name="act_name_label">Name des Anbieters (optional)</string>
+    <string name="act_name_hint">z. B. Wohnzimmer</string>
+    <string name="act_server1_label">Server 1 (bevorzugt)</string>
+    <string name="act_server2_label">Server 2 (Ersatz, optional)</string>
+    <string name="act_server3_label">Server 3 (Ersatz, optional)</string>
+    <string name="act_host2_hint">Server 2 – Adresse</string>
+    <string name="act_host3_hint">Server 3 – Adresse</string>
+    <string name="act_user1_hint">Server 1 – Benutzername</string>
+    <string name="act_user2_hint">Server 2 – Benutzername</string>
+    <string name="act_user3_hint">Server 3 – Benutzername</string>
+    <string name="act_pass1_hint">Server 1 – Passwort</string>
+    <string name="act_pass2_hint">Server 2 – Passwort</string>
+    <string name="act_pass3_hint">Server 3 – Passwort</string>
+    <string name="act_status_title_default">Bereit</string>
+    <string name="act_status_default">Zugangsdaten deines IPTV-Anbieters eingeben und auf „Anmelden“ drücken.</string>
+    <string name="act_login_button">Anmelden &amp; speichern</string>
+    <string name="act_delete_button">Anbieter löschen</string>
+    <string name="act_server_button">Wartungsserver (Geräte-Freigabe)</string>
+</resources>

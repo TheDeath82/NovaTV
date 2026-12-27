@@ -30,7 +30,7 @@
             android:layout_marginStart="8dp"
             android:fontFamily="sans-serif-medium"
             android:letterSpacing="0.18"
-            android:text="IPTV"
+            android:text="@string/main_brand_tag"
             android:textColor="@color/muted"
             android:textSize="12sp" />
 
@@ -46,7 +46,7 @@
             android:layout_marginEnd="10dp"
             android:background="@drawable/bg_tab"
             android:clickable="true"
-            android:contentDescription="Suchen"
+            android:contentDescription="@string/main_search"
             android:focusable="true"
             android:padding="8dp"
             android:scaleType="fitCenter"
@@ -55,27 +55,27 @@
         <TextView
             android:id="@+id/tabLive"
             style="@style/Tab"
-            android:text="Live TV" />
+            android:text="@string/main_tab_live" />
 
         <TextView
             android:id="@+id/tabVod"
             style="@style/Tab"
-            android:text="Filme" />
+            android:text="@string/main_tab_vod" />
 
         <TextView
             android:id="@+id/tabSeries"
             style="@style/Tab"
-            android:text="Serien" />
+            android:text="@string/main_tab_series" />
 
         <TextView
             android:id="@+id/tabGuide"
             style="@style/Tab"
-            android:text="Guide" />
+            android:text="@string/main_tab_guide" />
 
         <TextView
             android:id="@+id/tabAccount"
             style="@style/Tab"
-            android:text="Konto" />
+            android:text="@string/main_tab_account" />
     </LinearLayout>
 
     <View
@@ -133,7 +133,7 @@
             android:layout_weight="1"
             android:background="@drawable/bg_input"
             android:fontFamily="sans-serif"
-            android:hint="Sender, Filme, Serien suchen …"
+            android:hint="@string/main_search_hint"
             android:imeOptions="actionSearch"
             android:inputType="text"
             android:maxLength="60"
@@ -158,7 +158,7 @@
             android:paddingStart="14dp"
             android:paddingEnd="14dp"
             android:singleLine="true"
-            android:text="Land: Alle"
+            android:text="@string/main_search_country_all"
             android:textColor="@color/tab_text"
             android:textSize="14sp" />
 
@@ -174,7 +174,7 @@
             android:gravity="center"
             android:paddingStart="14dp"
             android:paddingEnd="14dp"
-            android:text="Abbrechen"
+            android:text="@string/main_cancel"
             android:textColor="@color/tab_text"
             android:textSize="14sp" />
     </LinearLayout>
@@ -202,7 +202,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="20dp"
                 android:layout_marginBottom="10dp"
-                android:text="Kategorien" />
+                android:text="@string/main_categories" />
 
             <ListView
                 android:id="@+id/catList"
@@ -278,7 +278,7 @@
                         android:layout_marginStart="0dp"
                         android:paddingStart="0dp"
                         android:paddingEnd="0dp"
-                        android:text="‹"
+                        android:text="@string/main_guide_prev"
                         android:textSize="22sp" />
 
                     <TextView
@@ -289,7 +289,7 @@
                         android:fontFamily="sans-serif-medium"
                         android:gravity="center"
                         android:singleLine="true"
-                        android:text="Heute"
+                        android:text="@string/main_guide_today"
                         android:textColor="@color/text"
                         android:textSize="15sp" />
 
@@ -301,7 +301,7 @@
                         android:layout_marginStart="0dp"
                         android:paddingStart="0dp"
                         android:paddingEnd="0dp"
-                        android:text="›"
+                        android:text="@string/main_guide_next"
                         android:textSize="22sp" />
                 </LinearLayout>
 
@@ -321,7 +321,7 @@
                         android:layout_marginStart="0dp"
                         android:paddingStart="12dp"
                         android:paddingEnd="12dp"
-                        android:text="Jetzt"
+                        android:text="@string/main_guide_now"
                         android:textSize="13sp" />
 
                     <TextView
@@ -332,7 +332,7 @@
                         android:layout_marginStart="8dp"
                         android:paddingStart="12dp"
                         android:paddingEnd="12dp"
-                        android:text="Erinnerungen"
+                        android:text="@string/main_guide_reminders"
                         android:textSize="13sp" />
                 </LinearLayout>
 
@@ -364,7 +364,7 @@
                         android:gravity="center"
                         android:lineSpacingExtra="4dp"
                         android:padding="28dp"
-                        android:text="Keine Programmdaten für diesen Sender an diesem Tag."
+                        android:text="@string/main_guide_empty"
                         android:textColor="@color/muted"
                         android:textSize="14sp"
                         android:visibility="gone" />
@@ -423,7 +423,7 @@
                     android:paddingStart="24dp"
                     android:paddingEnd="24dp"
                     android:stateListAnimator="@null"
-                    android:text="Erneut versuchen"
+                    android:text="@string/main_retry"
                     android:textAllCaps="false"
                     android:textColor="@color/text"
                     android:textSize="15sp" />
@@ -457,7 +457,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
-                android:text="Konto &amp; Gerät"
+                android:text="@string/main_acc_default_title"
                 android:textColor="@color/text"
                 android:textSize="24sp" />
 
@@ -466,7 +466,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="Dieses Gerät wird über seine MAC-Adresse und das Geräte-Passwort erkannt."
+                android:text="@string/main_acc_default_subtitle"
                 android:textColor="@color/muted"
                 android:textSize="14sp" />
 
@@ -483,7 +483,7 @@
                     style="@style/Label"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Geräte-Code (MAC-Adresse)" />
+                    android:text="@string/main_acc_mac_label" />
 
                 <TextView
                     android:id="@+id/tvAccMac"
@@ -492,7 +492,7 @@
                     android:layout_marginTop="6dp"
                     android:fontFamily="monospace"
                     android:letterSpacing="0.04"
-                    android:text="—"
+                    android:text="@string/placeholder_dash"
                     android:textColor="@color/text"
                     android:textSize="22sp"
                     android:textStyle="bold" />
@@ -502,7 +502,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="18dp"
-                    android:text="Passwort für dieses Gerät" />
+                    android:text="@string/main_acc_password_label" />
 
                 <TextView
                     android:id="@+id/tvAccPw"
@@ -511,7 +511,7 @@
                     android:layout_marginTop="6dp"
                     android:fontFamily="monospace"
                     android:letterSpacing="0.08"
-                    android:text="••••-••••"
+                    android:text="@string/placeholder_password"
                     android:textColor="@color/accent_light"
                     android:textSize="28sp"
                     android:textStyle="bold" />
@@ -529,7 +529,7 @@
                     style="@style/Label"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Status" />
+                    android:text="@string/main_acc_status_label" />
 
                 <TextView
                     android:id="@+id/tvAccStatus"
@@ -537,7 +537,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:fontFamily="sans-serif-medium"
-                    android:text="Aktiv"
+                    android:text="@string/main_acc_status_active"
                     android:textColor="@color/ok"
                     android:textSize="20sp" />
 
@@ -547,14 +547,14 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="16dp"
-                    android:text="Gerät / Name" />
+                    android:text="@string/main_acc_name_label" />
 
                 <TextView
                     android:id="@+id/tvAccName"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="—"
+                    android:text="@string/placeholder_dash"
                     android:textColor="@color/text"
                     android:textSize="16sp" />
 
@@ -563,14 +563,14 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="16dp"
-                    android:text="Gültig bis" />
+                    android:text="@string/main_acc_expires_label" />
 
                 <TextView
                     android:id="@+id/tvAccExpires"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="Unbegrenzt"
+                    android:text="@string/main_acc_expires_unlimited"
                     android:textColor="@color/text"
                     android:textSize="16sp" />
 
@@ -579,14 +579,14 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="16dp"
-                    android:text="Kindersicherung" />
+                    android:text="@string/main_acc_lock_label" />
 
                 <TextView
                     android:id="@+id/tvAccLock"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="Aus"
+                    android:text="@string/main_acc_lock_off"
                     android:textColor="@color/text"
                     android:textSize="16sp" />
 
@@ -594,28 +594,28 @@
                     android:id="@+id/btnAccLock"
                     style="@style/BtnGhost"
                     android:layout_marginTop="10dp"
-                    android:text="Jetzt sperren"
+                    android:text="@string/main_acc_lock_now"
                     android:visibility="gone" />
 
                 <Button
                     android:id="@+id/btnAccPin"
                     style="@style/BtnGhost"
                     android:layout_marginTop="10dp"
-                    android:text="PIN setzen"
+                    android:text="@string/main_acc_pin_set"
                     android:visibility="gone" />
 
                 <Button
                     android:id="@+id/btnAccHideCats"
                     style="@style/BtnGhost"
                     android:layout_marginTop="10dp"
-                    android:text="Kategorien ausblenden"
+                    android:text="@string/main_acc_hide_cats"
                     android:visibility="gone" />
 
                 <Button
                     android:id="@+id/btnAccRemovePin"
                     style="@style/BtnGhost"
                     android:layout_marginTop="10dp"
-                    android:text="PIN entfernen"
+                    android:text="@string/main_acc_pin_remove"
                     android:visibility="gone" />
             </LinearLayout>
 
@@ -632,7 +632,7 @@
                     style="@style/Label"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Server-Adresse" />
+                    android:text="@string/main_acc_server_label" />
 
                 <TextView
                     android:id="@+id/tvAccServer"
@@ -640,7 +640,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:fontFamily="monospace"
-                    android:text="—"
+                    android:text="@string/placeholder_dash"
                     android:textColor="@color/text"
                     android:textSize="14sp" />
 
@@ -653,7 +653,7 @@
                     android:fontFamily="sans-serif-medium"
                     android:gravity="center"
                     android:stateListAnimator="@null"
-                    android:text="Status aktualisieren"
+                    android:text="@string/main_acc_refresh"
                     android:textAllCaps="false"
                     android:textColor="@color/text"
                     android:textSize="15sp" />
@@ -667,29 +667,36 @@
                     android:fontFamily="sans-serif-medium"
                     android:gravity="center"
                     android:stateListAnimator="@null"
-                    android:text="Server-Adresse ändern"
+                    android:text="@string/main_acc_change_server"
                     android:textAllCaps="false"
                     android:textColor="@color/text"
                     android:textSize="15sp" />
 
                 <Button
+                    android:id="@+id/btnAccSwitchProvider"
+                    style="@style/BtnGhost"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/main_acc_switch_provider"
+                    android:visibility="gone" />
+
+                <Button
                     android:id="@+id/btnAccSwitchServer"
                     style="@style/BtnGhost"
                     android:layout_marginTop="10dp"
-                    android:text="Server wechseln"
+                    android:text="@string/main_acc_switch_server"
                     android:visibility="gone" />
 
                 <Button
                     android:id="@+id/btnAccUpdate"
                     style="@style/BtnGhost"
                     android:layout_marginTop="10dp"
-                    android:text="Nach Update suchen" />
+                    android:text="@string/main_acc_check_update" />
 
                 <Button
                     android:id="@+id/btnAccUpdateUrl"
                     style="@style/BtnGhost"
                     android:layout_marginTop="10dp"
-                    android:text="Update-Adresse ändern"
+                    android:text="@string/main_acc_update_url"
                     android:visibility="gone" />
             </LinearLayout>
 
@@ -705,7 +712,7 @@
                     style="@style/Label"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Liste &amp; TV-Guide" />
+                    android:text="@string/main_list_guide_title" />
 
                 <TextView
                     android:id="@+id/tvAccCatalogInfo"
@@ -713,7 +720,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:lineSpacingExtra="2dp"
-                    android:text="Noch keine lokalen Daten."
+                    android:text="@string/main_acc_no_local_data"
                     android:textColor="@color/muted"
                     android:textSize="12sp" />
 
@@ -742,7 +749,7 @@
                     android:id="@+id/btnAccCatalog"
                     style="@style/BtnGhost"
                     android:layout_marginTop="10dp"
-                    android:text="Liste &amp; TV-Guide aktualisieren" />
+                    android:text="@string/main_acc_update_catalog" />
             </LinearLayout>
 
             <LinearLayout
@@ -757,14 +764,14 @@
                     style="@style/Label"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Wiedergabe &amp; Komfort" />
+                    android:text="@string/main_acc_comfort_title" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:lineSpacingExtra="2dp"
-                    android:text="Nur Einträge mit passendem Länder-Kürzel zeigen (z. B. DE|, ES|). Gilt für Live TV, Filme, Serien, Guide und Suche."
+                    android:text="@string/main_acc_countries_info"
                     android:textColor="@color/muted"
                     android:textSize="12sp" />
 
@@ -772,25 +779,25 @@
                     android:id="@+id/btnAccCountries"
                     style="@style/BtnGhost"
                     android:layout_marginTop="10dp"
-                    android:text="Länder / Sprachen: Alle" />
+                    android:text="@string/main_acc_countries_all" />
 
                 <Button
                     android:id="@+id/btnAccZapFav"
                     style="@style/BtnGhost"
                     android:layout_marginTop="10dp"
-                    android:text="Zappen nur durch Favoriten: Aus" />
+                    android:text="@string/main_acc_zap_fav_off" />
 
                 <Button
                     android:id="@+id/btnAccResumeLast"
                     style="@style/BtnGhost"
                     android:layout_marginTop="10dp"
-                    android:text="Letzten Sender beim Start fortsetzen: Aus" />
+                    android:text="@string/main_acc_resume_last_off" />
 
                 <Button
                     android:id="@+id/btnAccReminders"
                     style="@style/BtnGhost"
                     android:layout_marginTop="10dp"
-                    android:text="Erinnerungen verwalten" />
+                    android:text="@string/main_acc_manage_reminders" />
             </LinearLayout>
 
             <LinearLayout
@@ -805,14 +812,14 @@
                     style="@style/Label"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Sicherung" />
+                    android:text="@string/main_acc_backup_title" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:lineSpacingExtra="2dp"
-                    android:text="Favoriten, Merkliste, Fortschritt und Erinnerungen in eine Datei sichern oder daraus wiederherstellen. Die PIN wird nicht mitgesichert."
+                    android:text="@string/main_acc_backup_info"
                     android:textColor="@color/muted"
                     android:textSize="12sp" />
 
@@ -820,13 +827,13 @@
                     android:id="@+id/btnAccExport"
                     style="@style/BtnGhost"
                     android:layout_marginTop="10dp"
-                    android:text="Daten sichern (Export)" />
+                    android:text="@string/main_acc_export" />
 
                 <Button
                     android:id="@+id/btnAccImport"
                     style="@style/BtnGhost"
                     android:layout_marginTop="10dp"
-                    android:text="Daten wiederherstellen (Import)" />
+                    android:text="@string/main_acc_import" />
             </LinearLayout>
 
             <TextView

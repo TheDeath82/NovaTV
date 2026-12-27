@@ -62,12 +62,12 @@ public final class UpdateManager {
         final Context app = act.getApplicationContext();
         if (!canInstall(act)) {
             openInstallSettings(act);
-            Toast.makeText(app, "Bitte erlaube NovaTV die Installation von Apps aus dieser Quelle und tippe dann erneut auf Installieren.", Toast.LENGTH_LONG).show();
+            Toast.makeText(app, Loc.t("Bitte erlaube NovaTV die Installation von Apps aus dieser Quelle und tippe dann erneut auf Installieren.", "Please allow NovaTV to install apps from this source, then tap Install again."), Toast.LENGTH_LONG).show();
             return;
         }
         final ProgressDialog pd = new ProgressDialog(act);
-        pd.setTitle("Update wird geladen");
-        pd.setMessage("Bitte warten …");
+        pd.setTitle(Loc.t("Update wird geladen", "Downloading update"));
+        pd.setMessage(Loc.t("Bitte warten …", "Please wait …"));
         pd.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
         pd.setIndeterminate(true);
         pd.setCancelable(false);
@@ -128,7 +128,7 @@ public final class UpdateManager {
 
                 String got = hex(md.digest());
                 if (sha256 != null && !sha256.isEmpty() && !sha256.equalsIgnoreCase(got)) {
-                    throw new IOException("Prüfsumme der Datei stimmt nicht");
+                    throw new IOException(Loc.t("Prüfsumme der Datei stimmt nicht", "File checksum does not match"));
                 }
 
                 BroadcastReceiver recv = new BroadcastReceiver() {
@@ -143,16 +143,16 @@ public final class UpdateManager {
                             if (confirm != null) {
                                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                                 try { context.startActivity(confirm); } catch (Throwable t) {
-                                    Toast.makeText(app, "Installation konnte nicht geöffnet werden.", Toast.LENGTH_LONG).show();
+                                    Toast.makeText(app, Loc.t("Installation konnte nicht geöffnet werden.", "Could not open the installer."), Toast.LENGTH_LONG).show();
                                 }
                             }
                         }
                         act.runOnUiThread(() -> {
                             try { pd.dismiss(); } catch (Throwable ignored) { }
                             if (status == PackageInstaller.STATUS_SUCCESS) {
-                                Toast.makeText(app, "Update wird installiert …", Toast.LENGTH_LONG).show();
+                                Toast.makeText(app, Loc.t("Update wird installiert …", "Installing update …"), Toast.LENGTH_LONG).show();
                             } else if (!pending) {
-                                Toast.makeText(app, "Update fehlgeschlagen" + (msg != null && !msg.isEmpty() ? ": " + msg : ""), Toast.LENGTH_LONG).show();
+                                Toast.makeText(app, Loc.t("Update fehlgeschlagen", "Update failed") + (msg != null && !msg.isEmpty() ? ": " + msg : ""), Toast.LENGTH_LONG).show();
                             }
                         });
                     }
@@ -175,7 +175,7 @@ public final class UpdateManager {
                 }
                 act.runOnUiThread(() -> {
                     try { pd.dismiss(); } catch (Throwable ignored) { }
-                    Toast.makeText(app, "Update fehlgeschlagen: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    Toast.makeText(app, Loc.t("Update fehlgeschlagen: ", "Update failed: ") + e.getMessage(), Toast.LENGTH_LONG).show();
                 });
             }
         }, "novatv-update").start();

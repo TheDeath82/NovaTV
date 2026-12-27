@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="act_heading">IPTV access (Xtream Codes)</string>
+    <string name="act_intro">Several providers can be saved, each with up to three servers. Only one provider and one server are used at a time; if the active server fails, the app switches to the next server of the same provider. The data stays on this device.</string>
+    <string name="act_provider_label">Provider</string>
+    <string name="act_provider_pick">Provider: …</string>
+    <string name="act_name_label">Provider name (optional)</string>
+    <string name="act_name_hint">e.g. Living room</string>
+    <string name="act_server1_label">Server 1 (preferred)</string>
+    <string name="act_server2_label">Server 2 (backup, optional)</string>
+    <string name="act_server3_label">Server 3 (backup, optional)</string>
+    <string name="act_host2_hint">Server 2 – address</string>
+    <string name="act_host3_hint">Server 3 – address</string>
+    <string name="act_user1_hint">Server 1 – user name</string>
+    <string name="act_user2_hint">Server 2 – user name</string>
+    <string name="act_user3_hint">Server 3 – user name</string>
+    <string name="act_pass1_hint">Server 1 – password</string>
+    <string name="act_pass2_hint">Server 2 – password</string>
+    <string name="act_pass3_hint">Server 3 – password</string>
+    <string name="act_status_title_default">Ready</string>
+    <string name="act_status_default">Enter your IPTV provider access data and press “Sign in”.</string>
+    <string name="act_login_button">Sign in &amp; save</string>
+    <string name="act_delete_button">Delete provider</string>
+    <string name="act_server_button">Maintenance server (device approval)</string>
+</resources>

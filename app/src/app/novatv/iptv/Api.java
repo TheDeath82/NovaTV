@@ -125,6 +125,9 @@ public class Api {
     /** Removes all cached lists, EPG data and images of the previous account. */
     public static void clearCache(Context ctx) {
         try {
+            // Running list/EPG refreshes of the old account must discard their results.
+            Catalog.invalidate();
+            DirectEpg.invalidate();
             File base = ctx.getApplicationContext().getFilesDir();
             deleteTree(new File(base, "cache"));
             deleteTree(new File(base, "epg"));
@@ -176,6 +179,7 @@ public class Api {
             c.setReadTimeout(readTimeoutMs);
             c.setInstanceFollowRedirects(true);
             c.setRequestProperty("Accept", "application/json");
+            c.setRequestProperty("Accept-Language", Loc.german() ? "de" : "en");
             c.setRequestProperty("User-Agent", Config.APP_NAME + "/" + Config.VERSION_NAME);
             if (postBody != null) {
                 c.setRequestMethod("POST");
@@ -197,12 +201,12 @@ public class Api {
             else start = objIdx;
             if (start > 0) body = body.substring(start);
             body = body.trim();
-            if (body.isEmpty()) throw new IOException("Leere Antwort vom Server (HTTP " + code + ")");
+            if (body.isEmpty()) throw new IOException(Loc.t("Leere Antwort vom Server (HTTP ", "Empty answer from the server (HTTP ") + code + ")");
             if (body.startsWith("[")) return new JSONObject().put(ARRAY_KEY, new JSONArray(body));
             try {
                 return new JSONObject(body);
             } catch (JSONException je) {
-                throw new IOException("Ungültige Antwort vom Server (HTTP " + code + ")");
+                throw new IOException(Loc.t("Ungültige Antwort vom Server (HTTP ", "Invalid answer from the server (HTTP ") + code + ")");
             }
         } finally {
             if (c != null) c.disconnect();
@@ -218,6 +222,7 @@ public class Api {
             c.setReadTimeout(readMs);
             c.setInstanceFollowRedirects(true);
             c.setRequestProperty("Cache-Control", "no-cache");
+            c.setRequestProperty("Accept-Language", Loc.german() ? "de" : "en");
             c.setRequestProperty("User-Agent", Config.APP_NAME + "/" + Config.VERSION_NAME);
             int code = c.getResponseCode();
             if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
@@ -236,7 +241,7 @@ public class Api {
         long total = 0;
         while ((n = is.read(buf)) > 0) {
             total += n;
-            if (total > Catalog.MAX_DOWNLOAD_BYTES) throw new IOException("Antwort ist zu groß");
+            if (total > Catalog.MAX_DOWNLOAD_BYTES) throw new IOException(Loc.t("Antwort ist zu groß", "Answer is too large"));
             bos.write(buf, 0, n);
         }
         is.close();
@@ -251,15 +256,15 @@ public class Api {
         if (ui.has("auth")) {
             String a = String.valueOf(ui.opt("auth"));
             if ("0".equals(a) || "false".equalsIgnoreCase(a)) {
-                return new ApiException("unauthorized", "Der IPTV-Anbieter hat Benutzername oder Passwort abgelehnt.");
+                return new ApiException("unauthorized", Loc.t("Der IPTV-Anbieter hat Benutzername oder Passwort abgelehnt.", "The IPTV provider rejected the user name or password."));
             }
         }
         String st = ui.optString("status", "").trim().toLowerCase(Locale.US);
         if ("banned".equals(st) || "disabled".equals(st) || "blocked".equals(st)) {
-            return new ApiException("blocked", "Dieser IPTV-Zugang ist gesperrt.");
+            return new ApiException("blocked", Loc.t("Dieser IPTV-Zugang ist gesperrt.", "This IPTV access is blocked."));
         }
         if ("expired".equals(st)) {
-            return new ApiException("expired", "Dieser IPTV-Zugang ist abgelaufen.");
+            return new ApiException("expired", Loc.t("Dieser IPTV-Zugang ist abgelaufen.", "This IPTV access has expired."));
         }
         return null;
     }
@@ -270,7 +275,7 @@ public class Api {
         JSONObject o = request(url, null, 20000);
         JSONObject ui = o.optJSONObject("user_info");
         if (ui == null) {
-            throw new ApiException("bad_response", "Der Server hat keine Xtream-Codes-Anmeldung geliefert. Bitte die Anbieter-Adresse prüfen (z. B. http://anbieter.de:8080).");
+            throw new ApiException("bad_response", Loc.t("Der Server hat keine Xtream-Codes-Anmeldung geliefert. Bitte die Anbieter-Adresse prüfen (z. B. http://anbieter.de:8080).", "The server did not return an Xtream Codes login. Please check the provider address (e.g. http://provider.com:8080)."));
         }
         ApiException err = directUserError(ui);
         if (err != null) throw err;
@@ -370,7 +375,7 @@ public class Api {
      */
     JSONObject directCall(String action, Map<String, String> params, int readTimeoutMs) throws IOException, JSONException {
         List<RequestTarget> targets = requestTargets(action, params);
-        if (targets.isEmpty()) throw new ApiException("unauthorized", "Kein IPTV-Zugang gespeichert.");
+        if (targets.isEmpty()) throw new ApiException("unauthorized", Loc.t("Kein IPTV-Zugang gespeichert.", "No IPTV access saved."));
         ApiException sessionErr = null;
         Throwable otherErr = null;
         for (RequestTarget t : targets) {
@@ -379,7 +384,7 @@ public class Api {
                 ApiException err = directUserError(o.optJSONObject("user_info"));
                 if (err != null) throw err;
                 if (o.has("error") && o.length() == 1) {
-                    throw new ApiException("provider_error", "Der IPTV-Anbieter hat die Anfrage abgelehnt: " + o.opt("error"));
+                    throw new ApiException("provider_error", Loc.t("Der IPTV-Anbieter hat die Anfrage abgelehnt: ", "The IPTV provider rejected the request: ") + o.opt("error"));
                 }
                 targetSucceeded(t);
                 return o;
@@ -395,7 +400,7 @@ public class Api {
         }
         if (otherErr == null && sessionErr != null) throw sessionErr;
         if (otherErr instanceof ApiException) throw (ApiException) otherErr;
-        String msg = "Kein Server des IPTV-Anbieters ist erreichbar.";
+        String msg = Loc.t("Kein Server des IPTV-Anbieters ist erreichbar.", "No server of the IPTV provider is reachable.");
         if (otherErr != null && otherErr.getMessage() != null && !otherErr.getMessage().isEmpty()) {
             msg += " (" + otherErr.getMessage() + ")";
         }
@@ -406,7 +411,7 @@ public class Api {
     private JSONObject directAccount() throws IOException, JSONException {
         JSONObject o = directCall("", null, 15000);
         JSONObject ui = o.optJSONObject("user_info");
-        if (ui == null) throw new ApiException("bad_response", "Der IPTV-Anbieter hat keine Kontodaten geliefert.");
+        if (ui == null) throw new ApiException("bad_response", Loc.t("Der IPTV-Anbieter hat keine Kontodaten geliefert.", "The IPTV provider did not return any account data."));
         // Expired, banned and disabled accounts were already rejected by directCall().
         String st = ui.optString("status", "active").trim().toLowerCase(Locale.US);
         boolean active = st.isEmpty() || "active".equals(st) || "trial".equals(st);
@@ -415,7 +420,7 @@ public class Api {
         r.put("status", active ? "active" : "blocked");
         r.put("name", ui.optString("username", prefs.getDirectUser()));
         r.put("expires", formatExpires(Models.optString(ui, "exp_date")));
-        if (!active) r.put("message", "Dieser IPTV-Zugang ist gesperrt. Bitte wende dich an deinen Anbieter.");
+        if (!active) r.put("message", Loc.t("Dieser IPTV-Zugang ist gesperrt. Bitte wende dich an deinen Anbieter.", "This IPTV access is blocked. Please contact your provider."));
         return r;
     }
 
@@ -424,7 +429,7 @@ public class Api {
         try {
             long sec = Long.parseLong(raw.trim());
             if (sec <= 0) return "";
-            return new SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(new Date(sec * 1000L));
+            return new SimpleDateFormat(Loc.t("dd.MM.yyyy", "yyyy-MM-dd"), Locale.US).format(new Date(sec * 1000L));
         } catch (Exception e) {
             return raw;
         }
@@ -437,7 +442,7 @@ public class Api {
                 + "&device_name=" + enc(Build.MODEL);
         JSONObject o = request(base + "/app.php", body);
         if (!o.optBoolean("ok", false)) {
-            throw new ApiException(o.optString("error", "error"), o.optString("message", "Der Server hat die Anfrage abgelehnt."));
+            throw new ApiException(o.optString("error", "error"), o.optString("message", Loc.t("Der Server hat die Anfrage abgelehnt.", "The server rejected the request.")));
         }
         return o;
     }

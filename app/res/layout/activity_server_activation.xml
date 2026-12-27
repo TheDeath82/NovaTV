@@ -44,7 +44,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="24dp"
-                android:text="Geräte-Code (MAC-Adresse)" />
+                android:text="@string/srv_mac_label" />
 
             <TextView
                 android:id="@+id/tvMac"
@@ -53,7 +53,7 @@
                 android:layout_marginTop="4dp"
                 android:fontFamily="monospace"
                 android:letterSpacing="0.04"
-                android:text="—"
+                android:text="@string/placeholder_dash"
                 android:textColor="@color/text"
                 android:textSize="24sp"
                 android:textStyle="bold" />
@@ -63,7 +63,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="18dp"
-                android:text="Passwort für dieses Gerät" />
+                android:text="@string/srv_password_label" />
 
             <TextView
                 android:id="@+id/tvPassword"
@@ -72,7 +72,7 @@
                 android:layout_marginTop="4dp"
                 android:fontFamily="monospace"
                 android:letterSpacing="0.08"
-                android:text="••••-••••"
+                android:text="@string/placeholder_password"
                 android:textColor="@color/accent_light"
                 android:textSize="34sp"
                 android:textStyle="bold" />
@@ -82,7 +82,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:lineSpacingExtra="3dp"
-                android:text="Das Passwort wird aus diesem Gerät erzeugt und ist einzigartig. Gib MAC-Adresse und Passwort deinem Administrator. Erst nach der Freigabe auf dem Server ist das Gerät aktiv."
+                android:text="@string/srv_password_info"
                 android:textColor="@color/muted"
                 android:textSize="13sp" />
 
@@ -90,7 +90,7 @@
                 android:id="@+id/btnCopy"
                 style="@style/BtnGhost"
                 android:layout_marginTop="12dp"
-                android:text="MAC, Passwort &amp; Server kopieren" />
+                android:text="@string/srv_copy" />
 
             <View
                 android:layout_width="match_parent"
@@ -103,7 +103,7 @@
                 style="@style/Label"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Server-Adresse" />
+                android:text="@string/srv_server_label" />
 
             <EditText
                 android:id="@+id/etServer"
@@ -135,7 +135,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
-                    android:text="Bereit"
+                    android:text="@string/srv_ready"
                     android:textColor="@color/accent"
                     android:textSize="15sp" />
 
@@ -145,7 +145,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:lineSpacingExtra="3dp"
-                    android:text="Adresse deines Servers eingeben und auf „Verbinden“ drücken."
+                    android:text="@string/srv_status_hint"
                     android:textColor="@color/text_soft"
                     android:textSize="13sp" />
 
@@ -164,20 +164,20 @@
                 android:id="@+id/btnConnect"
                 style="@style/BtnPrimary"
                 android:layout_marginTop="18dp"
-                android:text="Verbinden &amp; registrieren" />
+                android:text="@string/srv_connect" />
 
             <Button
                 android:id="@+id/btnOffline"
                 style="@style/BtnGhost"
                 android:layout_marginTop="10dp"
-                android:text="Ohne Server starten (letzte Freigabe)"
+                android:text="@string/srv_offline"
                 android:visibility="gone" />
 
             <Button
                 android:id="@+id/btnDirect"
                 style="@style/BtnGhost"
                 android:layout_marginTop="10dp"
-                android:text="Eigener IPTV-Zugang (direkt)" />
+                android:text="@string/srv_direct" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>
