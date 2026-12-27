@@ -1,10 +1,12 @@
-# NovaTV 2.8.0 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
+# NovaTV 2.9.0 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
 
 Repository: <https://github.com/TheDeath82/NovaTV>
 
 NovaTV ist eine eigenständige Android-IPTV-App (APK, kein PWA) auf Basis der Xtream-Codes-API.
 Sie übernimmt den direkten Zugang mit einmaliger Eingabe der Zugangsdaten von **TiviMate** und die
 Geräte-Bindung per MAC-Adresse von **Smart IPTV** – ohne Code oder Grafiken dieser Apps zu kopieren.
+
+**Neu in 2.9.0:** Anbieter, Server und lokale Inhalte lassen sich jetzt **per QR-Code zwischen Geräten übertragen** (Handy ↔ Fernseher ↔ Android-TV-Box) – ohne Konto, Cloud oder Router-Einstellung. Ein Gerät zeigt den QR-Code, das andere scannt ihn mit der Kamera; die Daten laufen dann direkt über das gemeinsame WLAN. „Empfangen“ (das andere Gerät sendet) und „Senden“ (das andere Gerät holt die Daten ab) sind möglich, und auf der Empfängerseite wählt man **Ersetzen** (alles auf dem Gerät wird ersetzt) oder **Zusammenführen** (vorhandene Anbieter und Profile bleiben, fehlende Server und neue Anbieter kommen dazu). Übertragen werden alle Anbieter mit Servern und Profilen (Favoriten, Merkliste, Weiterschauen, Erinnerungen, geplante Aufnahmen, letzter Sender, gemerkte Rubriken, Länderfilter, PIN, ausgeblendete Kategorien, Ablauf-Hinweis), der aktive Anbieter und die Einstellungen (Favoriten-Zappen, letzten Sender fortsetzen, Länderfilter) – **nicht** die Wartungsserver-Sitzung und nicht die Geräte-Identität. Der QR-Code enthält nur die lokale Adresse und einen einmaligen Schlüssel (8 Zeichen); die Übertragung endet nach einem Transfer, nach 180 Sekunden oder beim Verlassen des Bildschirms, und ist nicht verschlüsselt (bitte nur im eigenen WLAN nutzen). Geräte ohne Kamera (TV, TV-Box) zeigen den QR-Code nur an. Außerdem ist das **Hinzufügen weiterer Anbieter aus dem Konto** jetzt direkt möglich: Konto → **„Anbieter verwalten (hinzufügen, bearbeiten, löschen)“** öffnet die Anbieterliste sofort, und **„Anbieter & Daten teilen (QR-Code)“** startet die Übertragung; beide Tasten sind im direkten Zugang immer sichtbar. In der Anmeldung gibt es zusätzlich **„Per QR-Code übertragen (Handy ↔ TV)“**. Geprüft: 240 Server-Prüfungen, QR-Übertragung in beide Richtungen zwischen Handy- und Android-TV-Emulator (Ersetzen und Zusammenführen), Fehlerfälle, Handy-Oberfläche auf Deutsch und Englisch, Android TV auf Englisch, Code-Review mit Korrekturen.
 
 **Neu in 2.8.0:** Die App speichert jetzt **bis zu zehn Anbieter** mit je **ein bis drei Servern**. Alle Server eines Anbieters liefern dieselbe Playlist. Die App wechselt den Server deshalb nur, wenn die Playlist nicht synchronisiert werden kann oder der Server nicht erreichbar ist; der neue Server bleibt aktiv (kein automatischer Rückweg). **Anbieter wechselt man nur von Hand** (Konto → Anbieter wechseln, mit Test der Server des Ziel-Anbieters); die App wechselt nie von selbst zu einem anderen Anbieter. Jeder Anbieter hat ein eigenes Profil (Favoriten, Weiterschauen, Erinnerungen, Aufnahmen, letzter Sender, gemerkte Rubriken, Länderfilter, PIN, ausgeblendete Kategorien, Ablauf-Hinweis); beim Wechsel wird es gespeichert und beim Zurückwechseln wiederhergestellt. **Zugang ändern** behält Profil und Cache, wenn Host und Benutzername gleich bleiben – auch bei neuem Passwort oder anderer Schreibweise der Adresse. Lehnt ein Anbieter die Zugangsdaten ab, wird nur dieser Anbieter entfernt; die anderen bleiben erhalten. Dazu kommt **Mehrsprachigkeit**: Ist die Systemsprache Deutsch, ist die App deutsch; sonst ist sie englisch (Layouts in `res/values` = Englisch, `res/values-de` = Deutsch, Java-Texte über `Loc.t(de, en)`). Auch die App-Meldungen des Wartungsservers (`xtream.php`, `epg.php`, `stream.php`, `app.php`) folgen der Sprache des Geräts (`Accept-Language`), der Admin-Bereich bleibt deutsch. Der Wartungsserver bildet mehrere Anbieter-Gruppen je Gerät ab (bis zu 3 Server, aktiver Server je Gruppe); `xtream.php`, `epg.php` und `stream.php` fallen nur innerhalb der aktiven Gruppe auf Ersatz-Server zurück. Außerdem: Katalog- und Guide-Cache sind gegen alte Antworten nach einem Anbieterwechsel abgesichert (Generationszähler), Server-Passwörter behalten Leerzeichen am Rand, und der Anbieter-Dialog in der Anmeldung ist während eines laufenden Logins gesperrt. Geprüft: 240 Server-Prüfungen, Emulator-Tests auf Handy (Deutsch und Englisch) und Android TV (Englisch), Code-Review mit Korrekturen.
 
@@ -53,6 +55,9 @@ Der bisherige Wartungsserver mit Geräte-Freigabe bleibt als zweite Option erhal
 
 | Pfad | Inhalt |
 |---|---|
+| `dist/NovaTV-2.9.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
+| `dist/NovaTV-2.9.0-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.9.0.apk` (die App enthält keine nativen Bibliotheken) |
+| `screenshots/2.9.0/` | 23 Bildschirmfotos aus den Android-11-Tests: QR-Übertragung zwischen Handy- und Android-TV-Emulator (Konto mit Anbieterverwaltung, Anbieterliste, Teilen-Start, QR-Codes, Bestätigungs- und Übernahmedialoge, Fehlerfälle) – Handy auf Englisch und Deutsch, Android TV auf Englisch |
 | `dist/NovaTV-2.8.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
 | `dist/NovaTV-2.8.0-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.8.0.apk` (die App enthält keine nativen Bibliotheken) |
 | `screenshots/2.8.0/` | 37 Bildschirmfotos aus den Android-11-Tests: Handy auf Deutsch und Englisch (Konto, Zugang ändern, Anbieterliste, Ablauf-Hinweis, Live/Filme/Guide, Anbieterwechsel, Fallback Server 2, Server wechseln, Session verloren, drei Anbieter, Anbieter löschen, nach Löschen des aktiven Anbieters) und Android TV auf Englisch (Anmeldung, Live, Konto, Server wechseln, Anbieterliste, Ablauf-Hinweis, Anbieter B, Anbieter wechseln, Guide) |
@@ -70,7 +75,7 @@ Der bisherige Wartungsserver mit Geräte-Freigabe bleibt als zweite Option erhal
 | `server/` | eigener Wartungs-Webserver (PHP 7.4+, keine Datenbank nötig) – komplette Ordner hochladen |
 | `server/download/novatv.apk` + `version.json` | APK und Versionsinfo für Download-Seite und In-App-Update (schreibt das Build-Skript automatisch) |
 | `app/` | Quellcode der App (Java, Android SDK, ohne Gradle) |
-| `app/libs/` | ExoPlayer 2.15.1 + Guava (Apache-2.0) als JARs für die Wiedergabe |
+| `app/libs/` | ExoPlayer 2.15.1 + Guava (Apache-2.0) als JARs für die Wiedergabe, ZXing core 3.5.3 (Apache-2.0) für QR-Codes |
 | `tools/build_apk.sh` | Build-Skript (aapt2 + javac + d8 + zipalign + apksigner) |
 | `tools/test_server.py` | End-to-End-Test des Servers mit Mock-Xtream-Server (240 Prüfungen, inkl. mehrerer Anbieter mit je bis zu drei Servern, Server-Fallback für Listen, EPG und Streams, Passwörter mit Leerzeichen) |
 | `keystore/` | **Signaturschlüssel – unbedingt aufbewahren!** Liegt nur lokal, nicht im Repository. Nur damit lassen sich Updates installieren, die die alte APK ersetzen. |
@@ -192,13 +197,20 @@ Der Server- und App-Code ist neu geschrieben.
   30 Sekunden Pause) und blendet markierte Kategorien aus – in Kategorienliste, Suche, Guide, Favoriten,
   Weiterschauen/Merkliste und beim Senderwechsel –, bis die PIN in der Sitzung eingegeben wurde. „Jetzt sperren“
   in Konto; „Kategorien ausblenden“ wählt die ausgeblendeten Kategorien.
-- **Konto**: Status, Ablaufdatum (bei höchstens 7 Tagen Restlaufzeit oder abgelaufen farbig mit Hinweis; zusätzlich einmal pro Tag ein Start-Dialog), Kindersicherung, Serverkarte („Server X von 3 aktiv“) mit **Server wechseln** (nur direkter Zugang), Anbieter-/Server-Adresse ändern, Status aktualisieren,
+- **Konto**: Status, Ablaufdatum (bei höchstens 7 Tagen Restlaufzeit oder abgelaufen farbig mit Hinweis; zusätzlich einmal pro Tag ein Start-Dialog), Kindersicherung, Serverkarte („Server X von 3 aktiv“) mit **Server wechseln** (nur direkter Zugang), Anbieter-/Server-Adresse ändern, Status aktualisieren, **„Anbieter verwalten (hinzufügen, bearbeiten, löschen)“**
+  (öffnet die Anbieterliste sofort), **„Anbieter & Daten teilen (QR-Code)“**, **„Anbieter wechseln“** (nur bei mehreren Anbietern),
   **„Länder / Sprachen“** (mehrere Länderkürzel wie `DE`, `ES`, `POR` auswählen; gilt für Live TV, Filme, Serien,
   Kategorien, Guide, Favoriten, Weiterschauen/Merkliste, Suche und Zappen; Kategorien ohne Treffer werden ausgeblendet,
   Einträge ohne Kürzel verschwinden bei aktivem Filter), „Zappen nur durch Favoriten“ (An/Aus), „Letzten Sender beim Start fortsetzen“ (An/Aus, Standard Aus; merkt sich Favoriten- bzw. Kategorie-Kontext und zappt nur innerhalb des aktiven Filters), Erinnerungen verwalten, **Daten sichern (Export)** und
   **Daten wiederherstellen (Import)**, im direkten Zugang zusätzlich **Update-Adresse ändern** und
   **Nach Update suchen**. Im direkten Zugang zeigt die Karte **Liste & TV-Guide** den Zeitpunkt der letzten lokalen
   Speicherung und bietet **„Liste & TV-Guide aktualisieren“** (lädt Live, Filme, Serien und den Guide sofort neu).
+- **Geräte-Übertragung per QR-Code**: Konto → „Anbieter & Daten teilen (QR-Code)“ (oder in der Anmeldung „Per QR-Code übertragen“).
+  „Empfangen – QR-Code zeigen“ / „Senden – QR-Code zeigen“ zeigt einen QR-Code; das andere Gerät tippt „QR-Code scannen“ und hält die
+  Kamera darauf (Kamera-Erlaubnis nötig; Geräte ohne Kamera zeigen nur den QR-Code). Danach bestätigt der Sender den Versand, der
+  Empfänger wählt „Ersetzen“ oder „Zusammenführen“. Beide Geräte müssen im selben WLAN sein; der QR-Code enthält nur Adresse und
+  Einmal-Schlüssel, die Daten selbst laufen direkt zwischen den Geräten (nicht verschlüsselt). Zeitlimit 180 Sekunden, ein Transfer
+  pro QR-Code.
 - **Sicherung (Export/Import)**: Favoriten, Merkliste, Fortschritt, Erinnerungen und lokal ausgeblendete
   Kategorien als JSON-Datei (die PIN nicht). Auf Geräten mit Dateidialog über „Speichern unter“/Dateiauswahl;
   auf Android-TV-Geräten ohne Dateidialog legt der Export die Datei `novatv-backup.json` im App-Ordner
@@ -241,15 +253,17 @@ APK-Download und die neueste Versionsinfo.
 
 ## App installieren und verbinden
 
-1. `dist/NovaTV-2.8.0.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
+1. `dist/NovaTV-2.9.0.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
    („Unbekannte Quellen“ bzw. „Dieser Quelle vertrauen“ erlauben). Voraussetzung: Android 5.0 oder neuer.
 2. App starten. Beim ersten Start erscheint **IPTV-Zugang (Xtream Codes)**: Anbieter-Adresse (z. B. `http://anbieter.de:8080`),
    Benutzername und Passwort eingeben und „Anmelden & speichern“ drücken. Optional Server 2 und Server 3 mit eigenen
    Zugangsdaten desselben Anbieters eintragen (Server 1 muss ausgefüllt sein). Mit der Fernbedienung: Nach der Eingabe mit
    **Zurück** die Bildschirmtastatur schließen, mit **Runter** zum nächsten Feld, am Ende **OK** auf „Anmelden & speichern“.
    Die Daten werden nur auf dem Gerät gespeichert; danach startet die App direkt (auch nach Neustart).
-   Zugangsdaten ändern: **Konto → Zugang ändern**; Server manuell wechseln: **Konto → Server wechseln**; weiteren Anbieter
-   anlegen oder Anbieter wechseln: **Anbieter: …** in der Anmeldung bzw. **Konto → Anbieter wechseln**.
+   Zugangsdaten ändern: **Konto → Zugang ändern**; Server manuell wechseln: **Konto → Server wechseln**; weitere Anbieter
+   anlegen oder bearbeiten: **Konto → Anbieter verwalten (hinzufügen, bearbeiten, löschen)**; Anbieter wechseln: **Konto → Anbieter wechseln**
+   (oder **Anbieter: …** in der Anmeldung); Geräteübertragung: **Konto → Anbieter & Daten teilen (QR-Code)** bzw. in der Anmeldung
+   **Per QR-Code übertragen (Handy ↔ TV)**.
 3. **Nur für den Wartungsserver:** Auf dem Startbildschirm „Wartungsserver (Geräte-Freigabe)“ wählen (oder den Setup-Link
    des Servers öffnen). Im Feld **Server-Adresse** die Adresse deines Servers eingeben, z. B. `https://deine-domain.tld/iptv`
    (auch `.../app.php` oder `.../admin` werden automatisch zur Basis-Adresse umgeschrieben).
@@ -359,7 +373,82 @@ Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`,
 - **Aufwand:** Datenlogik und Oberfläche sind der Hauptteil; mit libmpv/LibVLCSharp ist der Player der kleinste Teil. Grobe Schätzung: 4–8 Wochen Nebenarbeit bis zur ersten stabilen Version. Lizenzen beachten: libmpv = GPL (Quellen/Nots mitliefern), LibVLCSharp = LGPL.
 - **Gemeinsam nutzbar:** Backup-Datei (`novatv-backup.json`), Update-Format (`version.json`) und Xtream-Zugang bleiben identisch; Android, Windows und webOS können dieselben Zugangsdaten und Sicherungen verwenden.
 
-## Geprüft / nicht geprüft (Version 2.8.0)
+## Geprüft / nicht geprüft (Version 2.9.0)
+
+- **Gebaut (2.9.0)**: APK erfolgreich kompiliert, verlinkt und mit v1/v2/v3 sowie demselben Zertifikat wie 2.8.0
+  signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`, SHA-256 `3c08c5332c88ff33f57a8aadb2fa713d00a7662a8cf0f4182cad39bbbf48e4ba`);
+  `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 22, versionName 2.9.0, `sdkVersion 21`, `targetSdkVersion 34`,
+  Label NovaTV, Berechtigung `android.permission.CAMERA` (Kamera-Features als nicht erforderlich markiert, damit die App auf
+  TV-Geräten ohne Kamera installierbar bleibt). `dist/NovaTV-2.9.0.apk` (2.166.840 Bytes, sha256
+  `88eb1b9e331b232f16c6e51bd122a9c2c7c94ef4211637b1d9ce17e95dfbe8b3`) ist identisch mit `dist/NovaTV-2.9.0-armv7.apk`,
+  `server/download/novatv.apk` und `server/download/version.json` (code 22, name 2.9.0, apk `novatv.apk`, gleiche Größe und SHA-256);
+  die `.idsig`-Datei wurde entfernt.
+- **Server-Test (`tools/test_server.py`, PHP 8.5 + Mock-Xtream)**: **240 Prüfungen bestanden** (Servercode gegenüber 2.8.0 unverändert).
+- **Änderungen 2.9.0 (App):**
+  - `Transfer`: QR-Inhalt `novatv://transfer?v=1&m=send|recv&h=<IPs>&p=<Port>&k=<8 Zeichen>&d=<Gerät>`; Parsen mit strenger Prüfung
+    (Schema, Host, Version, Modus, Token `[A-Z2-9]{8}`, Port 1024–65535, höchstens 6 IPv4-Adressen); lokale IPv4-Adressen mit
+    WLAN/Ethernet zuerst; QR-Bild mit ZXing (Fehlerkorrektur M, 2 Module Rand); Decoder für die Y-Ebene der Kameradaten (NV21/YUV);
+    temporärer lokaler Server auf einem zufälligen Port (alle Schnittstellen, einmaliger Schlüssel, 512 KB Höchstgröße, 15 s
+    Socket-Zeitlimit, 8 Fehlversuche, Schlüsselvergleich mit `MessageDigest.isEqual`); Client `push` (POST `/push?k=…`) und `pull`
+    (GET `/pull?k=…`) mit Host-Liste, 4 s Verbindungs- und 12 s Lese-Zeitlimit, Prüfung der Antwortgröße. Der Server prüft
+    empfangene Daten vollständig mit `Prefs.sanitizeTransfer`, bevor er sie annimmt. Er antwortet mit 403 (falscher Schlüssel),
+    404 (falscher Pfad/Methode), 400 (ungültige Größe/JSON/Nutzlast) oder 413 (zu groß) und bleibt nach Client-Fehlern bis zu
+    8 Versuche lang erreichbar. Der Server stoppt nach einem erfolgreichen Transfer, beim Verlassen des Bildschirms (Pause/Zurück)
+    und nach 180 Sekunden.
+  - `TransferActivity`: drei Ansichten (Start, QR-Code, Scanner); „Empfangen – QR-Code zeigen“, „Senden – QR-Code zeigen“,
+    „QR-Code scannen“ (nur bei `Camera.getNumberOfCameras() > 0`; TV ohne Kamera zeigt nur QR-Codes); Kamera mit der
+    `android.hardware.Camera`-API, Laufzeit-Erlaubnis, eigener Kamerathread, Vorschau, Autofokus, Pause/Resume-Schutz; Dialoge
+    „Senden“ (Bestätigung mit Zusammenfassung) und „Daten übernehmen?“ mit **Ersetzen / Zusammenführen / Abbrechen**; nach dem
+    Import `Api.clearCache` und Neustart der MainActivity mit `NEW_TASK|CLEAR_TASK`; verständliche Fehlermeldungen (u. a.
+    ungültiger QR-Code, keine Verbindung, abgelaufener QR-Code, Liste voll, zu viele Fehlversuche, Zeit abgelaufen). Wird der
+    Bildschirm während der QR-Erstellung verlassen, wird der Server sofort wieder geschlossen.
+  - `Prefs`: `buildTransfer` (alle Anbieter mit Servern, aktivem Server und Profil; aktiver Anbieter; Einstellungen `zap_fav`,
+    `resume_last`, `country_filter`) – ohne Wartungsserver-Sitzung und ohne Geräte-Identität; `sanitizeTransfer` (Art, Version,
+    höchstens 10 Anbieter mit je höchstens 3 Servern, nur bekannte Profilschlüssel, bekannte Einstellungen, Länderkürzel
+    normalisiert und ohne Doppelte); `summarizeTransfer` (Anzahl Anbieter, Server, Favoriten, Merkliste, Weiterschauen,
+    Erinnerungen, geplante Aufnahmen, PINs); `importTransfer`: **Ersetzen** löscht lokale Profile und Einstellungen, übernimmt
+    alle Anbieter, den aktiven Anbieter und die Einstellungen und setzt den Modus auf direkt (Wartungsserver-Token wird
+    entfernt); **Zusammenführen** behält vorhandene Anbieter, Profile, aktiven Anbieter und Einstellungen, ergänzt bei gleichem
+    Konto (Host + Benutzername auf einem beliebigen Server) fehlende Server, einen leeren Namen und ein fehlendes Profil, hängt
+    neue Anbieter bis 10 an und überspringt weitere als „übersprungen (Liste voll)“.
+  - `ActivationActivity`: neue Taste „Per QR-Code übertragen (Handy ↔ TV)“, Fokusreihenfolge erweitert; `EXTRA_PICK` öffnet die
+    Anbieterliste sofort (Konto → Anbieter verwalten).
+  - `MainActivity`: im direkten Zugang immer sichtbare Tasten **„Anbieter verwalten (hinzufügen, bearbeiten, löschen)“**
+    (öffnet ActivationActivity mit Anbieterliste) und **„Anbieter & Daten teilen (QR-Code)“** (öffnet TransferActivity);
+    während laufender Listen-Aktualisierung mit Hinweis gesperrt; „Anbieter wechseln“ bleibt nur bei mehreren Anbietern sichtbar.
+  - Mehrsprachigkeit: neue Texte in `res/values/strings_transfer.xml` (Englisch) und `res/values-de/strings_transfer.xml` (Deutsch),
+    `main_acc_manage_providers` / `main_acc_transfer` und `act_transfer_button` in beiden Sprachen, Java-Texte über `Loc.t(de, en)`.
+  - `AndroidManifest.xml`: versionCode 22 / versionName 2.9.0, `CAMERA`-Berechtigung, `uses-feature camera`/`camera.any`
+    `required=false`, `TransferActivity` (`exported=false`, `configChanges`); `Config.VERSION_NAME = "2.9.0"`.
+  - `app/libs/zxing-core-3.5.3.jar` (Apache-2.0, SHA-256 `8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82`).
+- **Code-Review (frischer Blick) und Korrekturen:**
+  - `detectCamera`: entscheidet über die tatsächliche Kamerazahl statt über das Kamera-Feature (der TV-Emulator meldete Kamera-Features ohne Kamera).
+  - Kamera-Lebenszyklus: `resumed` ist `volatile`, Kamera wird beim Pausieren/Bildschirmwechsel abgebrochen bzw. freigegeben, QR-Sitzung bei Pause beendet.
+  - QR-/Scan-Ansichten: Fokus liegt auf „Abbrechen“/„Zurück“ (D-Pad), „Verbinde …“-Hinweis wird vor dem Übernahmedialog gelöscht, Server-Callbacks beenden die Sitzung sauber (`cancelQrSession`).
+  - Server: Nutzlast wird vor der Annahme vollständig geprüft; Fehler einzelner Clients beenden die Sitzung nicht; Wiederholungsschutz 8 Versuche; Zeitüberschreitung 180 s beendet Server und Sitzung.
+  - `startQr`: Wird der Bildschirm während der QR-Erstellung verlassen, wird der soeben gestartete Server sofort geschlossen und die Sitzung als abgebrochen gemeldet (kein Server im Hintergrund).
+  - Ungenutzte Felder/Importe entfernt; Token-Format und Passwort-Alphabet abgeglichen (`ABCDEFGHJKLMNPQRSTUVWXYZ23456789`, 8 Zeichen, keine verwechselbaren Zeichen).
+- **Handy-Test 2.9.0** (Pixel-5-Emulator Android 11/API 30, 1080×2340, Mock mit Anbieter A = 2 Server `18080`/`18081`, B, C; Systemsprache Englisch und Deutsch):
+  - Konto (Englisch): neue Tasten „Manage providers (add, edit, delete)“, „Share providers & data (QR code)“, „Switch server“ sichtbar; „Manage providers“ öffnet die Anbieterliste sofort („Choose provider“ mit Wohnzimmer (active) und „+ New provider“).
+  - Anbieter B („Handy Zweit“, 1 Server `18082`) und C („Handy Dritt“, 1 Server `18083`) über Konto → Manage providers → New provider angelegt; Anbieterwechsel zurück zu A über Konto → Switch provider; A-Profil (Favorit „Tagesschau 24“, Merkliste „Testfilm“, PIN `2468`) und Einstellungen (Favoriten-Zappen An, letzten Sender fortsetzen An) erhalten; B/C ohne PIN.
+  - Scan-Weg: Kamera-Erlaubnis („While using the app“) abgefragt und erteilt; Kamera-Vorschau geöffnet; QR-Code mit dem Scanner erkannt („Send data?“-Dialog); ungültiger QR (Web-Adresse) → „This is not a NovaTV transfer code.“ (Englisch) bzw. „Das ist kein NovaTV-Übertragungscode.“ (Deutsch).
+  - Ersetzen: TV zeigte einen Empfangs-QR (m=recv), Handy scannte, bestätigte „Send data?“ und sendete; TV-Importdialog danach mit „3 providers, 4 servers · 1 favourite · 1 watchlist entry · 1 PIN“; Handy meldete „Data was sent. Confirm the import on the other device.“
+  - Zusammenführen (TV → Handy): TV sandte seine Daten (m=send), Handy scannte, holte die Daten und zeigte „Import data?“ mit „2 providers, 3 servers · 1 favourite · 1 watchlist entry · 1 PIN“; **Merge** → Handy behielt A aktiv mit Server 1 von 2 sowie B, Favoriten, PIN und Einstellungen blieben unverändert.
+  - Zusammenführen mit neuem Anbieter (Handy → TV): Handy hatte inzwischen 3 Anbieter/4 Server, TV 2 Anbieter/3 Server; nach Send + **Merge** auf dem TV kamen „Handy Dritt“ dazu, Wohnzimmer blieb aktiv mit Server 2, Favoriten/PIN blieben.
+  - Ersetzen (TV → Handy): TV sandte 3 Anbieter/4 Server (m=send), Handy scannte und wählte **Replace** → Handy übernahm 3 Anbieter, aktiven Anbieter A mit **Server 2 von 2 aktiv** (`http://10.0.2.2:18081`), PIN „Active (movies & series protected by PIN)“, Favoriten, Merkliste und Einstellungen An.
+  - Deutsch (Systemsprache `de-DE`): Konto („Anbieter verwalten (hinzufügen, bearbeiten, löschen)“, „Anbieter & Daten teilen (QR-Code)“, „Anbieter wechseln“, „Server 2 von 2 aktiv · bei Ausfall automatischer Wechsel“), Teilen-Start („Zwischen Geräten teilen“, „3 Anbieter, 4 Server · 1 Favorit · 1 Merklisten-Eintrag · 1 PIN“), „Daten empfangen“/„Daten senden“ mit QR-Code und „Warte auf Scan …“, „QR-Code scannen“, Fehlertext, „Daten übernehmen?“ mit „Ersetzen / Abbrechen / Zusammenführen“ (deutsche Beschriftungen untereinander), „Nichts übernommen.“
+- **Android-TV-Test 2.9.0** (AOSP-TV-Emulator Android 11/API 30, 1920×1080, Fernbedienung/D-Pad, Systemsprache Englisch):
+  - Anmeldung: neue Taste „Transfer via QR code (phone ↔ TV)“ per D-Pad erreichbar; Teilen-Start ohne Anbieter zeigt „No providers saved yet. Receiving is possible; sign in first to send.“, blendet „Send“ aus und zeigt keinen Scan-Knopf (keine Kamera); „Receive – show QR code“ zeigt QR, „Waiting for scan …“, Fokus auf „Cancel“.
+  - Import vom Handy: Dialog „Import data? Received data from 'Google sdk_gphone_x86_64': 2 providers, 3 servers · 1 favourite · 1 watchlist entry · 1 PIN“ mit MERGE/CANCEL/REPLACE (Fokus auf REPLACE); **Replace** → MainActivity mit Favoriten-Kategorie und „Tagesschau 24“; Konto: „Wohnzimmer · http://10.0.2.2:18080 · Server 1 of 2 active · automatic switch on failure“, PIN „Active (movies & series protected by PIN)“, „Zap only through favourites: On“, „Resume last channel on start: On“, Tasten „Manage providers (add, edit, delete)“, „Share providers & data (QR code)“, „Switch provider“, „Switch server“.
+  - Serverwechsel auf Server 2 (`18081`) über Konto → Switch server → „Server 2 of 2 active“; „Send – show QR code“ (m=send) → Handy holte die Daten ab, TV zeigte „Data was transferred to the other device.“
+  - Merge: Handy sandte 3 Anbieter/4 Server (m=recv), TV-Importdialog „3 providers, 4 servers …“, MERGE per D-Pad → TV behielt Wohnzimmer aktiv mit Server 2 und fügte „Handy Dritt“ neu an (3 Anbieter); die Anbieterliste zeigte danach Wohnzimmer (active, Server 2 von 2), Handy Zweit, Handy Dritt.
+  - Replace (finaler Build): TV zeigte einen Empfangs-QR, Handy sendete 3 Anbieter/4 Server, TV-Importdialog „3 providers, 4 servers · 1 favourite · 1 watchlist entry · 1 PIN“, REPLACE → TV startete neu mit Favoriten und „Tagesschau 24“.
+  - Fehlerfälle gegen den TV-Server (Rohanfragen über den Host): falscher Schlüssel → 403, falsche Methode → 404, ungültiges JSON → 400, zu große Nutzlast → 413, ungültige Nutzlast → 400, sofort getrennte Verbindung; nach 6 Fehlversuchen zeigte der TV weiter „Waiting for scan …“ und nahm danach die echte Übertragung an; nach 8 Fehlversuchen beendete er die Sitzung mit „Too many invalid attempts. Please try again.“; das 180-Sekunden-Zeitlimit ergab „Timed out. Please try again.“ (der Handy-Sender meldete währenddessen „Sending failed. …“).
+- **Hinweis zum QR-Testaufbau:** Beide Emulatoren haben dieselbe virtuelle IP (`10.0.2.15`/`10.0.2.16`). Für den Test wurde die Verbindung deshalb über `adb reverse`/`adb forward` und einen Host-Relay (19000 → 19001) auf den TV-Emulator geführt; der QR-Code enthielt wie auf echten Geräten die LAN-Adresse und den Einmal-Schlüssel. Die Handy-Kamera wurde über `-camera-back imagefile:` mit dem QR-Bild gespeist; weil die Emulator-Kamera das Bild auf 1280×720 zuschneidet, lag der QR-Code im Testbild mittig-links auf weißem Rand (keine App-Änderung). Auf echten Geräten verbinden sich Handy und TV direkt über ihre WLAN-Adressen; das wurde nicht geprüft.
+- **Bildschirmfotos:** `screenshots/2.9.0/`: Handy 01–07 (Englisch: Konto mit neuen Tasten, Anbieterliste, Teilen-Start, „Send data?“, „Data was sent …“, „Import data?“, ungültiger QR), Handy 08–14 (Deutsch: Konto, Teilen-Start, „Daten empfangen“, ungültiger QR, „Daten senden“, „Daten übernehmen?“, „Nichts übernommen.“); TV 01–09 (Aktivierung mit Teilen-Taste, Teilen-Start ohne Anbieter, Empfangs-QR, „Import data?“, Konto nach Import, Konto mit Anbieterkarte und neuen Tasten, Sende-QR, Anbieterliste mit drei Anbietern, „Too many invalid attempts“).
+- **Nicht geprüft (2.9.0):** echte Geräte und echtes WLAN (QR-Test nur zwischen Emulatoren über die ADB-Brücke; Kamera-Scan nur mit Bilddatei-Kamera); Verschlüsselung der Übertragung (bewusst keine – nur eigenes WLAN); QR-Übertragung zwischen zwei echten Handys oder per Kamera von einem echten Bildschirm; deutsche Oberfläche auf dem TV-Emulator (Systemsprache nicht änderbar, Deutsch auf dem Handy geprüft); Android 5–10 und Android 12+ (nur API-30-Emulatoren); Frontkamera; Geräte mit Kamera ohne WLAN; Anruf/Bildschirmsperre mitten in einer Übertragung; Wartungsserver-Mehr-Anbieter-Betrieb auf einem Emulator (nur PHP-Tests); erneutes vollständiges Durchklicken von Video-Wiedergabe, Aufnahmen, Timeshift, Kindersicherung, Backup/Restore, Länderfilter und In-App-Update (in 2.9.0 nur Live-Liste, Favoriten, Merkliste, PIN, Einstellungen, Serverwechsel, Anbieterwechsel und Anbieterverwaltung geprüft). Bekannte Kleinigkeiten: Die Anbieterliste und „Anbieter wechseln“ erscheinen erst ab zwei Anbietern; „Anbieter verwalten“ ist im Wartungsserver-Modus ausgeblendet (dort führt „Zugang ändern“ zur Anmeldung); ein QR-Code gilt nur einmal und 180 Sekunden; die Übertragung enthält keine Aufnahmen/Video-Dateien, sondern Zugangsdaten, Einstellungen und Profile.
+
+## Geprüft / nicht geprüft (Version 2.8.0, durch 2.9.0 ersetzt)
 
 - **Gebaut (2.8.0)**: APK erfolgreich kompiliert, verlinkt und mit v1/v2/v3 sowie demselben Zertifikat wie 2.7.0
   signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`, SHA-256 `3c08c5332c88ff33f57a8aadb2fa713d00a7662a8cf0f4182cad39bbbf48e4ba`);

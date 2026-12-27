@@ -32,6 +32,8 @@ public class ActivationActivity extends Activity {
     public static final String EXTRA_EDIT = "edit";
     /** Message shown on the form after the saved access was rejected. */
     public static final String EXTRA_ERROR = "error";
+    /** Opens the provider list right away (Konto > Anbieter verwalten). */
+    public static final String EXTRA_PICK = "pick";
 
     private Prefs prefs;
     private EditText etName;
@@ -45,6 +47,7 @@ public class ActivationActivity extends Activity {
     private Button btnDeleteProvider;
     private Button btnLogin;
     private Button btnServer;
+    private Button btnTransfer;
     private TextView tvStatusTitle;
     private TextView tvStatus;
     private ProgressBar progress;
@@ -101,6 +104,7 @@ public class ActivationActivity extends Activity {
         btnDeleteProvider = findViewById(R.id.btnDeleteProvider);
         btnLogin = findViewById(R.id.btnLogin);
         btnServer = findViewById(R.id.btnServer);
+        btnTransfer = findViewById(R.id.btnTransfer);
         tvStatusTitle = findViewById(R.id.tvStatusTitle);
         tvStatus = findViewById(R.id.tvStatus);
         progress = findViewById(R.id.progress);
@@ -133,13 +137,19 @@ public class ActivationActivity extends Activity {
                     false, R.color.accent);
         }
 
+        if (it != null && it.getBooleanExtra(EXTRA_PICK, false) && !prefs.getProviders().isEmpty()) {
+            btnPickProvider.post(() -> {
+                if (!destroyed && !busy) showProviderPicker();
+            });
+        }
+
         focusables.clear();
         View[] all = new View[]{
                 btnPickProvider, etName,
                 etHosts[0], etUsers[0], etPasses[0],
                 etHosts[1], etUsers[1], etPasses[1],
                 etHosts[2], etUsers[2], etPasses[2],
-                btnLogin, btnDeleteProvider, btnServer
+                btnLogin, btnDeleteProvider, btnTransfer, btnServer
         };
         // TV remote: EditText swallows Up/Down for cursor movement, so wire the vertical focus path explicitly.
         for (View v : all) {
@@ -183,6 +193,10 @@ public class ActivationActivity extends Activity {
             if (busy) return;
             startActivity(new Intent(this, ServerActivationActivity.class));
         });
+        btnTransfer.setOnClickListener(v -> {
+            if (busy) return;
+            startActivity(new Intent(this, TransferActivity.class));
+        });
         updateProviderUi();
     }
 
@@ -210,6 +224,7 @@ public class ActivationActivity extends Activity {
         }
         focusables.add(btnLogin);
         if (btnDeleteProvider.getVisibility() == View.VISIBLE) focusables.add(btnDeleteProvider);
+        focusables.add(btnTransfer);
         focusables.add(btnServer);
     }
 

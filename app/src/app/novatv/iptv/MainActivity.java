@@ -161,6 +161,8 @@ public class MainActivity extends Activity {
     private Button btnAccRefresh;
     private Button btnAccServer;
     private Button btnAccSwitchProvider;
+    private Button btnAccManageProviders;
+    private Button btnAccTransfer;
     private Button btnAccSwitchServer;
     private Button btnAccUpdate;
     private Button btnAccUpdateUrl;
@@ -395,6 +397,8 @@ public class MainActivity extends Activity {
         btnAccRefresh = findViewById(R.id.btnAccRefresh);
         btnAccServer = findViewById(R.id.btnAccServer);
         btnAccSwitchProvider = findViewById(R.id.btnAccSwitchProvider);
+        btnAccManageProviders = findViewById(R.id.btnAccManageProviders);
+        btnAccTransfer = findViewById(R.id.btnAccTransfer);
         btnAccSwitchServer = findViewById(R.id.btnAccSwitchServer);
         btnAccUpdate = findViewById(R.id.btnAccUpdate);
         btnAccUpdateUrl = findViewById(R.id.btnAccUpdateUrl);
@@ -493,6 +497,23 @@ public class MainActivity extends Activity {
         btnAccRefresh.setOnClickListener(v -> refreshPing(true));
         btnAccServer.setOnClickListener(v -> changeServerDialog());
         btnAccSwitchProvider.setOnClickListener(v -> showProviderSwitchDialog());
+        btnAccManageProviders.setOnClickListener(v -> {
+            if (catalogRefreshing || Catalog.isRefreshing()) {
+                Toast.makeText(this, Loc.t("Bitte warten, die Listen werden noch geladen …", "Please wait, the lists are still loading …"), Toast.LENGTH_LONG).show();
+                return;
+            }
+            Intent i = new Intent(this, ActivationActivity.class);
+            i.putExtra(ActivationActivity.EXTRA_EDIT, true);
+            i.putExtra(ActivationActivity.EXTRA_PICK, true);
+            startActivity(i);
+        });
+        btnAccTransfer.setOnClickListener(v -> {
+            if (catalogRefreshing || Catalog.isRefreshing()) {
+                Toast.makeText(this, Loc.t("Bitte warten, die Listen werden noch geladen …", "Please wait, the lists are still loading …"), Toast.LENGTH_LONG).show();
+                return;
+            }
+            startActivity(new Intent(this, TransferActivity.class));
+        });
         btnAccSwitchServer.setOnClickListener(v -> showServerSwitchDialog());
         btnAccUpdate.setOnClickListener(v -> checkForUpdate(true));
         btnAccUpdateUrl.setOnClickListener(v -> updateUrlDialog(false));
@@ -3002,6 +3023,8 @@ public class MainActivity extends Activity {
         tvAccStatus.setText(label);
         tvAccStatus.setTextColor(color);
         if (btnAccSwitchProvider != null) btnAccSwitchProvider.setVisibility(View.GONE);
+        if (btnAccManageProviders != null) btnAccManageProviders.setVisibility(View.GONE);
+        if (btnAccTransfer != null) btnAccTransfer.setVisibility(View.GONE);
         if (prefs.isDirect()) {
             List<Prefs.DirectServer> servers = prefs.getDirectServers();
             int activeIdx = prefs.getDirectActiveIndex();
@@ -3017,6 +3040,8 @@ public class MainActivity extends Activity {
             tvAccServerLabel.setText(multiProviders ? Loc.t("Anbieter / Server", "Provider / server") : (multi ? Loc.t("Anbieter-Adresse (mehrere Server)", "Provider address (several servers)") : Loc.t("Anbieter-Adresse", "Provider address")));
             btnAccSwitchServer.setVisibility(multi ? View.VISIBLE : View.GONE);
             if (btnAccSwitchProvider != null) btnAccSwitchProvider.setVisibility(multiProviders ? View.VISIBLE : View.GONE);
+            if (btnAccManageProviders != null) btnAccManageProviders.setVisibility(View.VISIBLE);
+            if (btnAccTransfer != null) btnAccTransfer.setVisibility(View.VISIBLE);
         } else {
             tvAccServer.setText(prefs.getServer());
             btnAccSwitchServer.setVisibility(View.GONE);

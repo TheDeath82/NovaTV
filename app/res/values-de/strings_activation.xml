@@ -21,5 +21,6 @@
     <string name="act_status_default">Zugangsdaten deines IPTV-Anbieters eingeben und auf „Anmelden“ drücken.</string>
     <string name="act_login_button">Anmelden &amp; speichern</string>
     <string name="act_delete_button">Anbieter löschen</string>
+    <string name="act_transfer_button">Per QR-Code übertragen (Handy ↔ TV)</string>
     <string name="act_server_button">Wartungsserver (Geräte-Freigabe)</string>
 </resources>

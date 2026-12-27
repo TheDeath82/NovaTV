@@ -44,6 +44,8 @@
     <string name="main_acc_server_label">Server-Adresse</string>
     <string name="main_acc_refresh">Status aktualisieren</string>
     <string name="main_acc_change_server">Server-Adresse ändern</string>
+    <string name="main_acc_manage_providers">Anbieter verwalten (hinzufügen, bearbeiten, löschen)</string>
+    <string name="main_acc_transfer">Anbieter &amp; Daten teilen (QR-Code)</string>
     <string name="main_acc_switch_provider">Anbieter wechseln</string>
     <string name="main_acc_switch_server">Server wechseln</string>
     <string name="main_acc_check_update">Nach Update suchen</string>

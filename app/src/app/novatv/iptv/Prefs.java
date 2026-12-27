@@ -852,6 +852,273 @@ public class Prefs {
         if (changed) writeScheduledRecordings(list);
     }
 
+    // ------------------------------------------------------------ device transfer (QR code)
+
+    public static final String TRANSFER_KIND = "novatv-transfer";
+    public static final int TRANSFER_VERSION = 1;
+
+    /** Counts shown before a transfer is applied. */
+    public static class TransferSummary {
+        public int providers;
+        public int servers;
+        public int favourites;
+        public int watchlist;
+        public int progress;
+        public int reminders;
+        public int recordings;
+        public int pins;
+        public String device = "";
+        public String appVersion = "";
+    }
+
+    /** Result of applying a transfer. */
+    public static class ImportResult {
+        public boolean ok;
+        public boolean replaced;
+        public int added;
+        public int updated;
+        public int skipped;
+        public int total;
+        public int activeIndex;
+    }
+
+    private static String cleanTransferText(String s, int max) {
+        if (s == null) return "";
+        String t = s.replaceAll("[\\p{Cntrl}]+", " ").trim();
+        return t.length() > max ? t.substring(0, max) : t;
+    }
+
+    /**
+     * Complete direct-mode data for a device transfer: all providers with their servers and
+     * profiles, the active provider and app settings. Never contains the maintenance-server
+     * session or the device identity. The live profile of the active provider is included.
+     */
+    public JSONObject buildTransfer(String deviceName) {
+        JSONObject out = new JSONObject();
+        try {
+            JSONArray raw = providersRaw();
+            int ap = raw.length() == 0 ? 0 : clampIndex(sp.getInt("xt_active_provider", 0), raw.length());
+            if (raw.length() > 0) {
+                stashProfile(raw, ap);
+                raw = normalizeProviders(raw);
+            }
+            out.put("kind", TRANSFER_KIND);
+            out.put("version", TRANSFER_VERSION);
+            out.put("app", Config.APP_NAME);
+            out.put("appVersion", Config.VERSION_NAME);
+            out.put("exported", System.currentTimeMillis());
+            out.put("device", cleanTransferText(deviceName, 40));
+            out.put("providers", raw);
+            out.put("active_provider", ap);
+            JSONObject settings = new JSONObject();
+            settings.put("zap_fav", isZapFavorites());
+            settings.put("resume_last", isResumeLastChannel());
+            JSONArray cf = new JSONArray();
+            for (String c : getCountryFilter()) cf.put(c);
+            settings.put("country_filter", cf);
+            out.put("settings", settings);
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    /**
+     * Checks an incoming transfer and returns a cleaned copy (valid provider shape, up to
+     * 10 providers with up to 3 servers each, allowed profile keys, known settings) or null.
+     */
+    public static JSONObject sanitizeTransfer(JSONObject in) {
+        if (in == null) return null;
+        if (!TRANSFER_KIND.equals(in.optString("kind", ""))) return null;
+        if (in.optInt("version", 0) != TRANSFER_VERSION) return null;
+        JSONArray providers = normalizeProviders(in.optJSONArray("providers"));
+        if (providers.length() == 0) return null;
+        try {
+            JSONObject out = new JSONObject();
+            out.put("kind", TRANSFER_KIND);
+            out.put("version", TRANSFER_VERSION);
+            out.put("appVersion", cleanTransferText(in.optString("appVersion", ""), 20));
+            out.put("device", cleanTransferText(in.optString("device", ""), 40));
+            out.put("providers", providers);
+            out.put("active_provider", clampIndex(in.optInt("active_provider", 0), providers.length()));
+            JSONObject s = in.optJSONObject("settings");
+            JSONObject clean = new JSONObject();
+            clean.put("zap_fav", s != null && s.optBoolean("zap_fav", false));
+            clean.put("resume_last", s != null && s.optBoolean("resume_last", false));
+            JSONArray cf = new JSONArray();
+            JSONArray inCf = s == null ? null : s.optJSONArray("country_filter");
+            if (inCf != null) {
+                for (int i = 0; i < inCf.length() && cf.length() < 200; i++) {
+                    String c = inCf.optString(i, "").trim().toUpperCase(Locale.US);
+                    if (c.matches("[A-Z0-9]{1,8}") && !cf.toString().contains("\"" + c + "\"")) cf.put(c);
+                }
+            }
+            clean.put("country_filter", cf);
+            out.put("settings", clean);
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static int jsonArrayLen(String raw) {
+        try { return new JSONArray(raw).length(); } catch (Exception e) { return 0; }
+    }
+
+    private static int jsonObjectLen(String raw) {
+        try { return new JSONObject(raw).length(); } catch (Exception e) { return 0; }
+    }
+
+    /** Counts of a cleaned transfer for the confirmation dialog. */
+    public static TransferSummary summarizeTransfer(JSONObject sanitized) {
+        TransferSummary sum = new TransferSummary();
+        if (sanitized == null) return sum;
+        sum.device = sanitized.optString("device", "");
+        sum.appVersion = sanitized.optString("appVersion", "");
+        JSONArray ps = sanitized.optJSONArray("providers");
+        if (ps == null) return sum;
+        sum.providers = ps.length();
+        for (int i = 0; i < ps.length(); i++) {
+            JSONObject p = ps.optJSONObject(i);
+            if (p == null) continue;
+            JSONArray sv = p.optJSONArray("servers");
+            if (sv != null) sum.servers += sv.length();
+            JSONObject d = p.optJSONObject("data");
+            if (d == null) continue;
+            sum.favourites += jsonArrayLen(d.optString("fav", ""));
+            sum.watchlist += jsonArrayLen(d.optString("watch", ""));
+            sum.progress += jsonObjectLen(d.optString("progress", ""));
+            sum.reminders += jsonArrayLen(d.optString("reminders", ""));
+            sum.recordings += jsonArrayLen(d.optString("sched_rec", ""));
+            if (!d.optString("local_pin", "").isEmpty()) sum.pins++;
+        }
+        return sum;
+    }
+
+    /** Index of an existing provider with the same account (same host and user name on any server). */
+    private static int findMatchingProvider(JSONArray raw, JSONObject provider) {
+        List<DirectServer> inc = serversFrom(provider.optJSONArray("servers"));
+        for (int i = 0; i < raw.length(); i++) {
+            JSONObject p = raw.optJSONObject(i);
+            if (p == null) continue;
+            for (DirectServer a : serversFrom(p.optJSONArray("servers"))) {
+                for (DirectServer b : inc) {
+                    if (a.sameAccount(b)) return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private void applyTransferSettings(JSONObject s) {
+        if (s == null) return;
+        sp.edit().putBoolean("zap_fav", s.optBoolean("zap_fav", false))
+                .putBoolean("resume_last", s.optBoolean("resume_last", false)).apply();
+        ArrayList<String> countries = new ArrayList<>();
+        JSONArray cf = s.optJSONArray("country_filter");
+        if (cf != null) {
+            for (int i = 0; i < cf.length() && countries.size() < 200; i++) {
+                String c = cf.optString(i, "").trim().toUpperCase(Locale.US);
+                if (!c.isEmpty() && !countries.contains(c)) countries.add(c);
+            }
+        }
+        setCountryFilter(countries);
+    }
+
+    /**
+     * Applies a transfer. merge = false replaces all providers, profiles and app settings.
+     * merge = true keeps existing providers and their profile; matching accounts get missing
+     * servers/name/profile added, unknown accounts are appended while fewer than 10 exist.
+     * The caller must clear the catalog and EPG cache after a successful import.
+     */
+    public ImportResult importTransfer(JSONObject payload, boolean merge) {
+        ImportResult res = new ImportResult();
+        JSONObject clean = sanitizeTransfer(payload);
+        if (clean == null) return res;
+        JSONArray incoming = clean.optJSONArray("providers");
+        int incomingActive = clampIndex(clean.optInt("active_provider", 0), incoming.length());
+        JSONObject settings = clean.optJSONObject("settings");
+        if (!merge) {
+            clearProfileKeys();
+            clearAccountInfo();
+            int active = clampIndex(incomingActive, incoming.length());
+            restoreProfile(incoming, active);
+            writeProviders(incoming, active);
+            applyTransferSettings(settings);
+            sp.edit().putString("mode", MODE_DIRECT).remove("token").apply();
+            res.ok = true;
+            res.replaced = true;
+            res.added = incoming.length();
+            res.total = incoming.length();
+            res.activeIndex = active;
+            return res;
+        }
+        JSONArray raw = providersRaw();
+        int oldActive = raw.length() == 0 ? -1 : clampIndex(sp.getInt("xt_active_provider", 0), raw.length());
+        boolean hadProviders = raw.length() > 0;
+        if (hadProviders) stashProfile(raw, oldActive);
+        for (int i = 0; i < incoming.length(); i++) {
+            JSONObject ip = incoming.optJSONObject(i);
+            if (ip == null) continue;
+            int match = findMatchingProvider(raw, ip);
+            if (match >= 0) {
+                JSONObject local = raw.optJSONObject(match);
+                if (local == null) continue;
+                try {
+                    List<DirectServer> merged = serversFrom(local.optJSONArray("servers"));
+                    for (DirectServer ns : serversFrom(ip.optJSONArray("servers"))) {
+                        boolean known = false;
+                        for (DirectServer ls : merged) {
+                            if (ls.sameAccount(ns)) { known = true; break; }
+                        }
+                        if (!known && merged.size() < MAX_DIRECT_SERVERS) merged.add(ns);
+                    }
+                    local.put("servers", serversToJson(merged));
+                    local.put("active", clampIndex(local.optInt("active", 0), merged.size()));
+                    if (local.optString("name", "").trim().isEmpty()) {
+                        local.put("name", cleanProviderName(ip.optString("name", "")));
+                    }
+                    if (local.optJSONObject("data") == null) {
+                        JSONObject d = cleanProfileData(ip.optJSONObject("data"));
+                        if (d.length() > 0) local.put("data", d);
+                    }
+                    raw.put(match, local);
+                    res.updated++;
+                } catch (Exception ignored) {
+                    res.skipped++;
+                }
+            } else {
+                if (raw.length() >= MAX_PROVIDERS) {
+                    res.skipped++;
+                    continue;
+                }
+                raw.put(ip);
+                res.added++;
+            }
+        }
+        int active;
+        if (!hadProviders) {
+            active = 0;
+            JSONObject incActive = incoming.optJSONObject(incomingActive);
+            if (incActive != null) {
+                int m = findMatchingProvider(raw, incActive);
+                if (m >= 0) active = m;
+            }
+            clearProfileKeys();
+            clearAccountInfo();
+            restoreProfile(raw, active);
+            applyTransferSettings(settings);
+            res.replaced = true;
+        } else {
+            active = oldActive;
+            restoreProfile(raw, active);
+        }
+        writeProviders(raw, active);
+        sp.edit().putString("mode", MODE_DIRECT).remove("token").apply();
+        res.ok = true;
+        res.total = raw.length();
+        res.activeIndex = active;
+        return res;
+    }
+
     // ------------------------------------------------------------ backup (export / import)
 
     private JSONArray prefArray(String key) {

@@ -673,6 +673,20 @@
                     android:textSize="15sp" />
 
                 <Button
+                    android:id="@+id/btnAccManageProviders"
+                    style="@style/BtnGhost"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/main_acc_manage_providers"
+                    android:visibility="gone" />
+
+                <Button
+                    android:id="@+id/btnAccTransfer"
+                    style="@style/BtnGhost"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/main_acc_transfer"
+                    android:visibility="gone" />
+
+                <Button
                     android:id="@+id/btnAccSwitchProvider"
                     style="@style/BtnGhost"
                     android:layout_marginTop="10dp"

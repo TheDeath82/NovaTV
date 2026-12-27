@@ -331,6 +331,12 @@
                 android:visibility="gone" />
 
             <Button
+                android:id="@+id/btnTransfer"
+                style="@style/BtnGhost"
+                android:layout_marginTop="10dp"
+                android:text="@string/act_transfer_button" />
+
+            <Button
                 android:id="@+id/btnServer"
                 style="@style/BtnGhost"
                 android:layout_marginTop="10dp"

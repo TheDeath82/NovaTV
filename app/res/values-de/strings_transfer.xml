@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_title">Zwischen Geräten teilen</string>
+    <string name="transfer_intro">Anbieter, Server und lokale Inhalte (Favoriten, Weiterschauen, Erinnerungen, Einstellungen) per QR-Code auf ein anderes Gerät übertragen. Beide Geräte brauchen dasselbe WLAN.</string>
+    <string name="transfer_show_recv">Empfangen – QR-Code zeigen</string>
+    <string name="transfer_show_send">Senden – QR-Code zeigen</string>
+    <string name="transfer_scan">QR-Code scannen</string>
+    <string name="transfer_back">Zurück</string>
+    <string name="transfer_qr_hint_recv">Auf dem anderen Gerät „QR-Code scannen“ drücken und diesen Code scannen. Dieses Gerät wartet dann auf die Daten.</string>
+    <string name="transfer_qr_hint_send">Auf dem anderen Gerät „QR-Code scannen“ drücken und diesen Code scannen. Das andere Gerät holt die Daten danach ab.</string>
+    <string name="transfer_scan_hint">Kamera auf den QR-Code des anderen Geräts richten. Er kann „Empfangen“ oder „Senden“ zeigen.</string>
+    <string name="transfer_qr_desc">Übertragungs-QR-Code</string>
+</resources>

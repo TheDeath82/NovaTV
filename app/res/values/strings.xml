@@ -44,6 +44,8 @@
     <string name="main_acc_server_label">Server address</string>
     <string name="main_acc_refresh">Refresh status</string>
     <string name="main_acc_change_server">Change server address</string>
+    <string name="main_acc_manage_providers">Manage providers (add, edit, delete)</string>
+    <string name="main_acc_transfer">Share providers &amp; data (QR code)</string>
     <string name="main_acc_switch_provider">Switch provider</string>
     <string name="main_acc_switch_server">Switch server</string>
     <string name="main_acc_check_update">Check for update</string>
