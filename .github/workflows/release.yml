@@ -1,0 +1,75 @@
+name: release
+on:
+  push:
+    branches: [tmp-release-2.11.0]
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.ref == 'refs/heads/tmp-release-2.11.0'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Download and verify files
+        run: |
+          set -euo pipefail
+          PAGE=$(curl -fsSL --retry 4 --retry-delay 3 "https://tmpfiles.org/wheMfK19CbAo/release-2.11.0.zip")
+          DL=$(printf '%s' "$PAGE" | grep -oE 'https://tmpfiles\.org/dl/[^"]+' | head -n1)
+          test -n "$DL"
+          curl -fsSL --retry 4 --retry-delay 3 -o /tmp/release.zip "$DL"
+          echo "a0e263a0dfbc75728a2bed0153f1016c316c965c82b3f741253d65724db7c723  /tmp/release.zip" | sha256sum -c -
+          rm -rf /tmp/release && mkdir -p /tmp/release
+          unzip -q /tmp/release.zip -d /tmp/release
+          echo "d29659a57eafd3cc5954fe5d5bc113669cc162c9e5498fe19e3f9ec8194b0fc5  /tmp/release/dist/NovaTV-2.11.0.apk" | sha256sum -c -
+          echo "d29659a57eafd3cc5954fe5d5bc113669cc162c9e5498fe19e3f9ec8194b0fc5  /tmp/release/dist/NovaTV-2.11.0-armv7.apk" | sha256sum -c -
+          echo "d29659a57eafd3cc5954fe5d5bc113669cc162c9e5498fe19e3f9ec8194b0fc5  /tmp/release/server/download/novatv.apk" | sha256sum -c -
+          cmp /tmp/release/dist/NovaTV-2.11.0.apk /tmp/release/dist/NovaTV-2.11.0-armv7.apk
+          cmp /tmp/release/dist/NovaTV-2.11.0.apk /tmp/release/server/download/novatv.apk
+      - name: Commit 2.11.0 to main
+        run: |
+          set -euo pipefail
+          cp -a /tmp/release/. .
+          git rm -q app/res/values/strings_activation.xml app/res/values/strings_transfer.xml app/res/values-de/strings_activation.xml app/res/values-de/strings_transfer.xml
+          git config user.name "TheDeath82"
+          git config user.email "14327653+TheDeath82@users.noreply.github.com"
+          git add -A
+          git status --short | head -150
+          git diff --cached --stat | tail -5
+          git commit -m "NovaTV 2.11.0: elf Sprachen, Darstellung, Player-Menü, Aufnahmen-Komfort und Code-Review-Korrekturen"
+          git push origin HEAD:main
+      - name: Create GitHub release v2.11.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/upload
+          cp dist/NovaTV-2.11.0.apk /tmp/upload/novatv.apk
+          cp dist/NovaTV-2.11.0-armv7.apk /tmp/upload/novatv-armv7.apk
+          cp server/download/version.json /tmp/upload/version.json
+          cat > /tmp/notes.md <<'NOTES'
+          NovaTV 2.11.0
+
+          Neu:
+          - Elf Sprachen: Deutsch, Englisch, Spanisch, Türkisch, Französisch, Italienisch, Portugiesisch, Polnisch, Russisch, Niederländisch und Griechisch. Sprache in Konto → Darstellung & Sprache oder Systemsprache; gilt auch für Datumsformate und die Sprachanforderung an den Server. Wartungsserver in allen elf Sprachen, Admin-Panel Deutsch/Englisch.
+          - Darstellung: Hell, OLED-Schwarz oder automatisch nach Tageszeit (dunkel 19–7 Uhr), sofort umschaltbar; der Player bleibt dunkel.
+          - Player-Zahnradmenü: Tonspur wählen, Untertitel aus oder vorhandene Spur (eigene Einblendung), Bildformat/Zoom (Original, 16:9, 4:3, füllen) und Wiedergabegeschwindigkeit 0,5× bis 2× für Filme und Serien.
+          - Aufnahmen: Vorlauf und Nachlauf in Konto → Aufnahmen; Konfliktdialog „Überschneidung“ mit „Ersetzen“; Aufnahmenliste mit Speicherort und freiem Platz; langes Drücken für Export („Speichern unter“) und Löschen.
+          - Code-Review in drei Runden mit Korrekturen und Vereinfachungen: atomare Server-Schreibvorgänge, Proxy-Vertrauen nur per TRUST_PROXY, Host- und UTF-8-Prüfung, Admin-Logout per POST mit CSRF, Katalog-Commit erst nach Datei, clearCache leert auch Datenbank/EPG/Bilder, RecordingService startet Foregrounddienst auch bei Fehlern, HLS-Abbruch, 64-MB-Limit, Transfer-Server schließt Clients sauber, Aktivierungs-Polling mit Sequenzschutz, PIN vor versteckten Kategorien, Rotation/Aktualisierung ohne Absturz, EPG-Cache begrenzt; tote Methoden und Überlappungen entfernt.
+          - Geprüft: 260 Server-Prüfungen; Build und Signatur; Android-11-Handy-Emulator und Android-TV-Emulator mit D-Pad-Fernbedienung (finaler Build: direkter Zugang, Live, Film, Guide, Aufnahme, Teilen, Deutsch, OLED-Schwarz, Drehung, TV-Neustart); frühere 2.11.0-Test-Builds: Russisch/Griechisch, Automatik Tag/Abend, Player-Spuren/Bildformat/Geschwindigkeit/Untertitel, Aufnahme-Konflikt/Export/Liste; keine Abstürze.
+
+          Enthalten:
+          - novatv.apk (Android 5.0+, 32/64 Bit)
+          - novatv-armv7.apk (gleiche APK, 32 Bit)
+          - version.json (code 24, name 2.11.0)
+
+          SHA-256: d29659a57eafd3cc5954fe5d5bc113669cc162c9e5498fe19e3f9ec8194b0fc5
+          Details und Testbericht: README.md
+          NOTES
+          gh release create v2.11.0 --target main --title "NovaTV 2.11.0" --latest --notes-file /tmp/notes.md \
+            "/tmp/upload/novatv.apk#NovaTV 2.11.0 APK (Android 5.0+, 32/64 Bit)" \
+            "/tmp/upload/novatv-armv7.apk#NovaTV 2.11.0 APK für 32-Bit (ARMv7, bytegleich)" \
+            "/tmp/upload/version.json#Versionsinfo für In-App-Update"
