@@ -9,7 +9,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 
 import java.io.BufferedOutputStream;
@@ -44,14 +46,16 @@ public class RecordingService extends Service {
     private static final String CHANNEL_ID = "recording";
     private static final int NOTIF_ID = 41;
     private static final long HLS_POLL_MS = 1500;
+    private static final long MAX_FETCH_BYTES = 64L * 1024L * 1024L;
 
     private static volatile boolean active = false;
     private static volatile File activeFile = null;
 
     private volatile boolean stop = false;
     private volatile HttpURLConnection conn = null;
-    private Thread worker = null;
+    private volatile File currentFile = null;
     private PowerManager.WakeLock wake = null;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     public static boolean isRecording() { return active; }
     public static File recordingFile() { return activeFile; }
@@ -91,17 +95,23 @@ public class RecordingService extends Service {
             }
             return START_NOT_STICKY;
         }
-        if (ACTION_START.equals(action) && !active) {
+        if (ACTION_START.equals(action)) {
             String url = intent == null ? null : intent.getStringExtra(EXTRA_URL);
             String fallback = intent == null ? null : intent.getStringExtra(EXTRA_FALLBACK_URL);
             String title = intent == null ? null : intent.getStringExtra(EXTRA_TITLE);
-            long endMs = intent == null ? 0 : intent.getLongExtra(EXTRA_END_MS, 0);
-            if (url == null || url.isEmpty()) {
-                stopSelf();
-                return START_NOT_STICKY;
+            String display = title == null || title.trim().isEmpty() ? Loc.s(R.string.m_recording_2) : title.trim();
+            // Always call startForeground for a start request, even when already recording or the URL is empty.
+            // Otherwise Android 12+ stops the app after 5 seconds (ForegroundServiceDidNotStartInTimeException).
+            startForegroundCompat(buildNotification(display));
+            if (!active) {
+                long endMs = intent == null ? 0 : intent.getLongExtra(EXTRA_END_MS, 0);
+                if (url == null || url.isEmpty()) {
+                    stopForegroundCompat();
+                    stopSelf();
+                    return START_NOT_STICKY;
+                }
+                startRecording(url, fallback == null ? "" : fallback, display, endMs);
             }
-            startRecording(url, fallback == null ? "" : fallback,
-                    title == null || title.trim().isEmpty() ? Loc.t("Aufnahme", "Recording") : title.trim(), endMs);
         }
         return START_NOT_STICKY;
     }
@@ -112,11 +122,17 @@ public class RecordingService extends Service {
         String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
         String safe = title.replaceAll("[^A-Za-z0-9ÄÖÜäöüß._-]+", "_");
         if (safe.length() > 40) safe = safe.substring(0, 40);
-        if (safe.isEmpty()) safe = Loc.t("Aufnahme", "Recording");
+        if (safe.isEmpty()) safe = Loc.s(R.string.m_recording_2);
         File file = new File(dir, safe + "_" + stamp + ".ts");
+        int suffix = 2;
+        while (file.exists()) {
+            file = new File(dir, safe + "_" + stamp + "_" + suffix + ".ts");
+            suffix++;
+        }
 
         active = true;
         activeFile = file;
+        currentFile = file;
         stop = false;
 
         try {
@@ -132,7 +148,11 @@ public class RecordingService extends Service {
             }
         } catch (Throwable ignored) { }
 
-        Notification notif = buildNotification(title);
+        final File recFile = file;
+        new Thread(() -> recordLoop(url, fallback, recFile, endMs), "novatv-recording").start();
+    }
+
+    private void startForegroundCompat(Notification notif) {
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
@@ -142,9 +162,6 @@ public class RecordingService extends Service {
         } catch (Throwable t) {
             try { startForeground(NOTIF_ID, notif); } catch (Throwable ignored) { }
         }
-
-        worker = new Thread(() -> recordLoop(url, fallback, file, endMs), "novatv-recording");
-        worker.start();
     }
 
     private void recordLoop(String url, String fallback, File file, long endAt) {
@@ -155,7 +172,7 @@ public class RecordingService extends Service {
                 recordOne(fallback, file, endAt);
             }
         } catch (Throwable ignored) { }
-        finish(file);
+        mainHandler.post(() -> finish(file));
     }
 
     private static boolean hasTime(long endAt) {
@@ -254,13 +271,16 @@ public class RecordingService extends Service {
                     if (line.isEmpty() || line.startsWith("#")) continue;
                     segments.add(resolve(base, line));
                 }
+                boolean segmentFailed = false;
                 for (String seg : segments) {
                     if (stop || !hasTime(endAt)) break;
                     if (!seen.add(seg)) continue;
                     byte[] data = fetchBytes(seg);
+                    if (stop) break;
                     if (data == null || data.length == 0) {
-                        seen.remove(seg); // try again on the next playlist reload
-                        continue;
+                        // Do not append later segments after a gap: that would corrupt the recording.
+                        segmentFailed = true;
+                        break;
                     }
                     if (fos == null) fos = new FileOutputStream(file, false);
                     fos.write(data);
@@ -269,6 +289,7 @@ public class RecordingService extends Service {
                 if (fos != null) {
                     try { fos.flush(); } catch (Throwable ignored) { }
                 }
+                if (segmentFailed || stop || !hasTime(endAt)) break;
                 if (endList) break;
                 sleepQuiet(HLS_POLL_MS);
             }
@@ -293,7 +314,7 @@ public class RecordingService extends Service {
         }
     }
 
-    private static String fetchText(String url, String[] finalUrl) {
+    private String fetchText(String url, String[] finalUrl) {
         HttpURLConnection c = null;
         try {
             c = open(url);
@@ -312,7 +333,7 @@ public class RecordingService extends Service {
         }
     }
 
-    private static byte[] fetchBytes(String url) {
+    private byte[] fetchBytes(String url) {
         HttpURLConnection c = null;
         try {
             c = open(url);
@@ -337,12 +358,20 @@ public class RecordingService extends Service {
         return c;
     }
 
-    private static byte[] readAll(InputStream in) throws Exception {
+    private byte[] readAll(InputStream in) throws Exception {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         byte[] buf = new byte[32 * 1024];
+        long total = 0;
         int n;
-        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-        in.close();
+        try {
+            while (!stop && (n = in.read(buf)) > 0) {
+                total += n;
+                if (total > MAX_FETCH_BYTES) throw new java.io.IOException("too_large");
+                bos.write(buf, 0, n);
+            }
+        } finally {
+            try { in.close(); } catch (Throwable ignored) { }
+        }
         return bos.toByteArray();
     }
 
@@ -350,12 +379,15 @@ public class RecordingService extends Service {
         try { Thread.sleep(ms); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
     }
 
+    /** Final cleanup of one recording; runs on the main thread so a new start cannot interleave. */
     private void finish(File file) {
         if (file != null && file.length() == 0) {
             try { file.delete(); } catch (Throwable ignored) { }
         }
+        if (!active || activeFile != file) return;
         active = false;
         activeFile = null;
+        currentFile = null;
         stop = true;
         try {
             if (wake != null && wake.isHeld()) wake.release();
@@ -379,11 +411,46 @@ public class RecordingService extends Service {
         else stopForeground(true);
     }
 
+    /** Notification when a planned recording cannot start because another recording is running. */
+    public static void notifyNotStarted(Context ctx) {
+        notifySimple(ctx, 43, Loc.s(R.string.rec_running_title), Loc.s(R.string.m_a_recording_is_already_running));
+    }
+
+    /** Notification when a planned recording failed to start (e.g. missing stream address). */
+    public static void notifyStartFailed(Context ctx) {
+        notifySimple(ctx, 44, Loc.s(R.string.m_recordings), Loc.s(R.string.m_scheduled_recording_could_not_be_sta));
+    }
+
+    private static void notifySimple(Context ctx, int id, String title, String text) {
+        if (ctx == null) return;
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel(CHANNEL_ID, Loc.s(R.string.rec_title), NotificationManager.IMPORTANCE_LOW);
+                nm.createNotificationChannel(ch);
+            }
+            Intent open = new Intent(ctx, MainActivity.class);
+            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent pi = PendingIntent.getActivity(ctx, id, open,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Notification.Builder b;
+            if (Build.VERSION.SDK_INT >= 26) b = new Notification.Builder(ctx, CHANNEL_ID);
+            else b = new Notification.Builder(ctx);
+            b.setSmallIcon(R.drawable.ic_rec_on)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi);
+            nm.notify(id, b.build());
+        } catch (Throwable ignored) { }
+    }
+
     private Notification buildNotification(String title) {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26 && nm != null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, Loc.t("Aufnahmen", "Recordings"), NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription(Loc.t("Laufende Aufnahmen", "Active recordings"));
+            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, Loc.s(R.string.m_recordings), NotificationManager.IMPORTANCE_LOW);
+            ch.setDescription(Loc.s(R.string.m_active_recordings));
             nm.createNotificationChannel(ch);
         }
         Intent stopIntent = new Intent(this, RecordingService.class).setAction(ACTION_STOP);
@@ -393,13 +460,13 @@ public class RecordingService extends Service {
         if (Build.VERSION.SDK_INT >= 26) b = new Notification.Builder(this, CHANNEL_ID);
         else b = new Notification.Builder(this);
         b.setSmallIcon(R.drawable.ic_rec_on)
-                .setContentTitle(Loc.t("Aufnahme läuft", "Recording running"))
+                .setContentTitle(Loc.s(R.string.m_recording_running))
                 .setContentText(title)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false);
         try {
-            b.addAction(new Notification.Action.Builder(R.drawable.ic_rec_on, Loc.t("Stopp", "Stop"), stopPi).build());
+            b.addAction(new Notification.Action.Builder(R.drawable.ic_rec_on, Loc.s(R.string.m_stop), stopPi).build());
         } catch (Throwable ignored) { }
         return b.build();
     }
@@ -411,6 +478,12 @@ public class RecordingService extends Service {
         if (c != null) {
             try { c.disconnect(); } catch (Throwable ignored) { }
         }
+        File mine = currentFile;
+        if (mine != null && activeFile == mine) {
+            active = false;
+            activeFile = null;
+        }
+        currentFile = null;
         try {
             if (wake != null && wake.isHeld()) wake.release();
         } catch (Throwable ignored) { }

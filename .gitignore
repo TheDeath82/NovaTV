@@ -4,9 +4,8 @@ keystore/
 # Fremde Muster-APKs (nur lokal zum Vergleich)
 Muster/
 
-# Sicherung der Vorversion: der Quellcode-Tar enthält den Signaturschlüssel
-backup/beste-version-2.1.0/novatv-2.1.0-quellcode.tar.gz
-backup/beste-version-2.4.0/novatv-2.4.0-quellcode.tar.gz
+# Sicherungen (nicht veröffentlichen)
+backup/
 
 # Build- und Test-Ausgaben
 build/

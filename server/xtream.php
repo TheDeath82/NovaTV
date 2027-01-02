@@ -43,7 +43,7 @@ foreach (['category_id', 'stream_id', 'vod_id', 'series_id', 'limit', 'episode_i
 
 [$ok, $body, $providerIdx, $code, $err] = xtream_api($dev, $params, 30);
 if (!$ok) {
-    $msg = T('Der IPTV-Server ist nicht erreichbar (HTTP ' . $code . ').', 'The IPTV server is not reachable (HTTP ' . $code . ').');
+    $msg = Tf('Der IPTV-Server ist nicht erreichbar (HTTP %s).', 'The IPTV server is not reachable (HTTP %s).', $code);
     if ($err === 'empty') $msg = T('Der IPTV-Server hat eine leere Antwort geliefert.', 'The IPTV server sent an empty response.');
     elseif ($err === 'bad_json') $msg = T('Der IPTV-Server hat keine gültige JSON-Antwort geliefert.', 'The IPTV server did not send valid JSON.');
     elseif ($err === 'rejected' || $err === 'error') $msg = T('Der IPTV-Server hat die Zugangsdaten abgelehnt oder einen Fehler gemeldet.', 'The IPTV server rejected the credentials or reported an error.');

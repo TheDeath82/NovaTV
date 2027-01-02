@@ -43,7 +43,8 @@ public final class ScheduledRecordings {
         long e = r.optLong("e", 0);
         long now = System.currentTimeMillis();
         if (e <= now) return;
-        long trigger = Math.max(now + 2000, s);
+        int preMs = new Prefs(ctx).getRecPre() * 1000;
+        long trigger = Math.max(now + 2000, s - preMs);
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
         String cid = r.optString("cid", "");

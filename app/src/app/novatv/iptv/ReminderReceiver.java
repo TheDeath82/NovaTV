@@ -34,8 +34,8 @@ public class ReminderReceiver extends BroadcastReceiver {
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
         if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, Loc.t("Erinnerungen", "Reminders"), NotificationManager.IMPORTANCE_HIGH);
-            ch.setDescription(Loc.t("Erinnerungen an Sendungen im TV-Guide", "Reminders for TV guide programmes"));
+            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, Loc.s(R.string.m_reminders), NotificationManager.IMPORTANCE_HIGH);
+            ch.setDescription(Loc.s(R.string.m_reminders_for_tv_guide_programmes));
             nm.createNotificationChannel(ch);
         }
 
@@ -52,13 +52,13 @@ public class ReminderReceiver extends BroadcastReceiver {
         PendingIntent pi = PendingIntent.getActivity(context, req, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        String when = new SimpleDateFormat("HH:mm", Loc.german() ? Locale.GERMANY : Locale.US).format(new Date(s));
+        String when = new SimpleDateFormat("HH:mm", Loc.locale()).format(new Date(s));
         Notification.Builder b;
         if (Build.VERSION.SDK_INT >= 26) b = new Notification.Builder(context, CHANNEL_ID);
         else b = new Notification.Builder(context);
         b.setSmallIcon(R.drawable.ic_tv)
-                .setContentTitle(Loc.t("Gleich: ", "Starting soon: ") + title)
-                .setContentText(cname + Loc.t(" · Beginn " + when + " Uhr", " · Starts at " + when))
+                .setContentTitle(Loc.s(R.string.m_starting_soon) + title)
+                .setContentText(cname + Loc.s(R.string.reminder_starts_at, when))
                 .setAutoCancel(true)
                 .setContentIntent(pi)
                 .setCategory(Notification.CATEGORY_REMINDER);

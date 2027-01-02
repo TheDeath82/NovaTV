@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 /** Shared helpers for the NovaTV maintenance server. */
 
+require_once __DIR__ . '/lang.php';
+
 /** Maximum number of provider groups (settings defaults and per device). */
 const MAX_PROVIDER_GROUPS = 10;
 
@@ -10,23 +12,6 @@ const MAX_PROVIDER_GROUPS = 10;
 function h($v): string
 {
     return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
-}
-
-/**
- * Language of an app request: "de" for German, "en" for everything else.
- * Without an Accept-Language header the old default (German) is kept.
- */
-function client_lang(): string
-{
-    $al = strtolower(trim((string)($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '')));
-    if ($al === '') return 'de';
-    return strncmp($al, 'de', 2) === 0 ? 'de' : 'en';
-}
-
-/** App-facing message in the request language (German first argument, English second). */
-function T(string $de, string $en): string
-{
-    return client_lang() === 'en' ? $en : $de;
 }
 
 function device_password(string $mac): string
@@ -89,7 +74,12 @@ function device_defaults(): array
 /** Limit a text to a number of characters (UTF-8 safe when mbstring is available). */
 function str_limit(string $s, int $max): string
 {
-    return function_exists('mb_substr') ? mb_substr($s, 0, $max) : substr($s, 0, $max);
+    if (function_exists('mb_substr')) return mb_substr($s, 0, $max);
+    if (function_exists('iconv_substr')) {
+        $r = @iconv_substr($s, 0, $max, 'UTF-8');
+        if ($r !== false) return $r;
+    }
+    return substr($s, 0, $max);
 }
 
 /** Empty three server slots of a provider group. */
@@ -239,24 +229,34 @@ function db_read(): array
 function db_mutate(callable $fn): void
 {
     if (!is_dir(DATA_DIR)) @mkdir(DATA_DIR, 0775, true);
-    $fh = @fopen(DB_FILE, 'c+');
-    if (!$fh) {
+    $lock = @fopen(DB_FILE . '.lock', 'c');
+    if (!$lock) {
         throw new RuntimeException('data/db.json ist nicht beschreibbar. Bitte Schreibrechte für den Ordner data/ setzen.');
     }
-    if (!flock($fh, LOCK_EX)) {
-        fclose($fh);
+    if (!flock($lock, LOCK_EX)) {
+        fclose($lock);
         throw new RuntimeException('Datenbank ist gesperrt.');
     }
-    $raw = stream_get_contents($fh);
-    $data = json_decode((string)$raw, true);
-    $db = db_normalize(is_array($data) ? $data : []);
-    $fn($db);
-    rewind($fh);
-    ftruncate($fh, 0);
-    fwrite($fh, json_encode($db, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
-    fflush($fh);
-    flock($fh, LOCK_UN);
-    fclose($fh);
+    try {
+        $raw = is_file(DB_FILE) ? (string)@file_get_contents(DB_FILE) : '';
+        $data = json_decode($raw, true);
+        $db = db_normalize(is_array($data) ? $data : []);
+        $fn($db);
+        $json = json_encode($db, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($json === false) throw new RuntimeException('Daten konnten nicht gespeichert werden.');
+        $tmp = DB_FILE . '.tmp.' . getmypid() . '.' . bin2hex(random_bytes(4));
+        if (@file_put_contents($tmp, $json, LOCK_EX) === false) {
+            @unlink($tmp);
+            throw new RuntimeException('Daten konnten nicht gespeichert werden. Bitte Schreibrechte für den Ordner data/ prüfen.');
+        }
+        if (!@rename($tmp, DB_FILE)) {
+            @unlink($tmp);
+            throw new RuntimeException('Daten konnten nicht gespeichert werden. Bitte Schreibrechte für den Ordner data/ prüfen.');
+        }
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
 }
 
 function client_ip(): string
@@ -325,22 +325,49 @@ function rate_limit_check(string $bucket, string $ip, int $max, int $window): bo
 function rate_limit_mutate(callable $fn): void
 {
     if (!is_dir(DATA_DIR)) @mkdir(DATA_DIR, 0775, true);
-    $fh = @fopen(rate_file(), 'c+');
-    if (!$fh) return;
-    if (!flock($fh, LOCK_EX)) {
-        fclose($fh);
+    $file = rate_file();
+    $lock = @fopen($file . '.lock', 'c');
+    if (!$lock) return;
+    if (!flock($lock, LOCK_EX)) {
+        fclose($lock);
         return;
     }
-    $raw = stream_get_contents($fh);
-    $data = json_decode((string)$raw, true);
-    if (!is_array($data)) $data = [];
-    $fn($data);
-    rewind($fh);
-    ftruncate($fh, 0);
-    fwrite($fh, json_encode($data));
-    fflush($fh);
-    flock($fh, LOCK_UN);
-    fclose($fh);
+    try {
+        $raw = is_file($file) ? (string)@file_get_contents($file) : '';
+        $data = json_decode($raw, true);
+        if (!is_array($data)) $data = [];
+        // Drop old timestamps and empty buckets so the file cannot grow forever.
+        $cutoff = time() - 86400;
+        foreach ($data as $bucket => $ips) {
+            if (!is_array($ips)) {
+                unset($data[$bucket]);
+                continue;
+            }
+            foreach ($ips as $key => $list) {
+                $keep = [];
+                if (is_array($list)) {
+                    foreach ($list as $t) {
+                        if (is_int($t) && $t > $cutoff) $keep[] = $t;
+                    }
+                }
+                if ($keep) $data[$bucket][$key] = $keep;
+                else unset($data[$bucket][$key]);
+            }
+            if (empty($data[$bucket])) unset($data[$bucket]);
+        }
+        $fn($data);
+        $json = json_encode($data, JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($json === false) return;
+        $tmp = $file . '.tmp.' . getmypid() . '.' . bin2hex(random_bytes(4));
+        if (@file_put_contents($tmp, $json, LOCK_EX) === false) {
+            @unlink($tmp);
+            return;
+        }
+        if (!@rename($tmp, $file)) @unlink($tmp);
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
 }
 
 /** Records one failure. Returns the number of failures inside the window (including this one). */
@@ -375,18 +402,30 @@ function rate_limit_reset(string $bucket, string $ip): void
 function is_https_request(): bool
 {
     if (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off') return true;
-    if (strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https') return true;
+    if (defined('TRUST_PROXY') && TRUST_PROXY && strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https') return true;
     if ((string)($_SERVER['SERVER_PORT'] ?? '') === '443') return true;
     return false;
+}
+
+/** Validated Host header with a safe fallback (prevents redirects/links to foreign hosts). */
+function request_host(): string
+{
+    $host = trim((string)($_SERVER['HTTP_HOST'] ?? ''));
+    if ($host === '' || !preg_match('/^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?$/D', $host)) {
+        $host = (string)($_SERVER['SERVER_NAME'] ?? '');
+        if ($host === '' || !preg_match('/^[A-Za-z0-9.-]+$/D', $host)) $host = 'localhost';
+        $port = (string)($_SERVER['SERVER_PORT'] ?? '');
+        if ($port !== '' && $port !== '80' && $port !== '443' && preg_match('/^\d{1,5}$/', $port)) $host .= ':' . $port;
+    }
+    return $host;
 }
 
 /** Redirects to https:// when FORCE_HTTPS is enabled and the request came in via HTTP. */
 function enforce_https(): void
 {
     if (!FORCE_HTTPS || PHP_SAPI === 'cli' || is_https_request()) return;
-    $host = (string)($_SERVER['HTTP_HOST'] ?? '');
+    $host = request_host();
     $uri = (string)($_SERVER['REQUEST_URI'] ?? '/');
-    if ($host === '') return;
     $host = (string)preg_replace('~:80$~', '', $host);
     header('Location: https://' . $host . $uri, true, 301);
     exit;
@@ -417,7 +456,7 @@ function device_state(array $db, array $dev): array
     }
     $exp = trim((string)($dev['expires'] ?? ''));
     if ($exp !== '' && $exp < date('Y-m-d')) {
-        return ['ok' => false, 'code' => 'expired', 'message' => T('Die Freigabe für dieses Gerät ist am ' . $exp . ' abgelaufen.', 'The approval for this device expired on ' . $exp . '.')];
+        return ['ok' => false, 'code' => 'expired', 'message' => Tf('Die Freigabe für dieses Gerät ist am %s abgelaufen.', 'The approval for this device expired on %s.', $exp)];
     }
     return ['ok' => true, 'code' => 'ok', 'message' => ''];
 }
@@ -452,7 +491,7 @@ function device_answer(array $dev, bool $withToken): array
         return ['status' => 'pending', 'message' => T('Das Gerät ist registriert und wartet auf die Freigabe durch den Administrator.', 'The device is registered and waits for administrator approval.')] + $out;
     }
     if ($exp !== '' && $exp < date('Y-m-d')) {
-        return ['status' => 'expired', 'message' => T('Die Freigabe für dieses Gerät ist am ' . $exp . ' abgelaufen.', 'The approval for this device expired on ' . $exp . '.')] + $out;
+        return ['status' => 'expired', 'message' => Tf('Die Freigabe für dieses Gerät ist am %s abgelaufen.', 'The approval for this device expired on %s.', $exp)] + $out;
     }
     $out += ['status' => 'active', 'name' => (string)($dev['name'] ?? ''), 'expires' => $exp, 'message' => T('Das Gerät ist freigegeben.', 'The device is approved.')];
     if ($withToken) $out['token'] = (string)($dev['token'] ?? '');
@@ -767,7 +806,8 @@ function json_out($data, int $httpCode = 200): void
     http_response_code($httpCode);
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
-    echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    $json = json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    echo $json === false ? '{"ok":false,"error":"server_error"}' : $json;
     exit;
 }
 
@@ -786,7 +826,7 @@ function server_base_url(): string
 {
     $https = is_https_request();
     $scheme = $https ? 'https' : 'http';
-    $host = (string)($_SERVER['HTTP_HOST'] ?? 'localhost');
+    $host = request_host();
     $dir = rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/'))), '/');
     return $scheme . '://' . $host . $dir;
 }

@@ -41,6 +41,18 @@ public final class ImageLoader {
         if (!dir.exists()) dir.mkdirs();
     }
 
+    /** Drops memory cache, failure list and cached image files (e.g. after an account switch). */
+    public static void clear(Context ctx) {
+        MEM.evictAll();
+        FAILED.clear();
+        File d = new File(ctx.getApplicationContext().getCacheDir(), "images");
+        dir = d;
+        File[] files = d.listFiles();
+        if (files != null) {
+            for (File f : files) f.delete();
+        }
+    }
+
     public static void load(String url, ImageView iv) {
         final String u = url == null ? "" : url.trim();
         iv.setTag(u);
@@ -84,6 +96,7 @@ public final class ImageLoader {
     private static Bitmap fetch(String u, Context app) {
         try {
             if (dir == null) init(app);
+            if (!dir.exists()) dir.mkdirs();
             File f = new File(dir, sha1(u));
             Bitmap bm = null;
             if (f.exists()) bm = decodeFile(f);
@@ -110,6 +123,8 @@ public final class ImageLoader {
                     }
                 }
                 try {
+                    File parent = f.getParentFile();
+                    if (parent != null && !parent.exists()) parent.mkdirs();
                     FileOutputStream fos = new FileOutputStream(f);
                     bm.compress(Bitmap.CompressFormat.JPEG, 85, fos);
                     fos.close();

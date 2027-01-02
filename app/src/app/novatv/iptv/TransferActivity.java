@@ -42,7 +42,7 @@ import java.util.concurrent.Executors;
  * The QR code only contains a local network address and a one-time token; the data itself goes
  * directly over the local network. Devices without a camera (TV, TV box) show QR codes only.
  */
-public class TransferActivity extends Activity {
+public class TransferActivity extends BaseActivity {
     private static final int REQ_CAMERA = 431;
     private static final int PANE_START = 0;
     private static final int PANE_QR = 1;
@@ -124,7 +124,7 @@ public class TransferActivity extends Activity {
             if (destroyed || pane != PANE_QR) return;
             cancelQrSession(false);
             showStartPane();
-            showStartStatus(Loc.t("Zeit abgelaufen. Bitte erneut versuchen.", "Timed out. Please try again."), R.color.warn);
+            showStartStatus(Loc.s(R.string.m_timed_out_please_try_again), R.color.warn);
         }
     };
 
@@ -135,7 +135,7 @@ public class TransferActivity extends Activity {
                 if (destroyed || pane != PANE_QR || server == null) return;
                 cancelQrSession(true);
                 showStartPane();
-                showStartStatus(Loc.t("Daten wurden an das andere Gerät übertragen.", "Data was transferred to the other device."), R.color.ok);
+                showStartStatus(Loc.s(R.string.m_data_was_transferred_to_the_other_de), R.color.ok);
             });
         }
 
@@ -156,8 +156,8 @@ public class TransferActivity extends Activity {
                 cancelQrSession(true);
                 showStartPane();
                 String msg = "too_many_attempts".equals(code)
-                        ? Loc.t("Zu viele ungültige Versuche. Bitte erneut versuchen.", "Too many invalid attempts. Please try again.")
-                        : Loc.t("Die Übertragung wurde unterbrochen. Bitte erneut versuchen.", "The transfer was interrupted. Please try again.");
+                        ? Loc.s(R.string.m_too_many_invalid_attempts_please_try)
+                        : Loc.s(R.string.m_the_transfer_was_interrupted_please);
                 showStartStatus(msg, R.color.danger);
             });
         }
@@ -290,21 +290,17 @@ public class TransferActivity extends Activity {
         }
     }
 
-    private static String countLabel(int n, String de1, String deN, String en1, String enN) {
-        return n + " " + Loc.t(n == 1 ? de1 : deN, n == 1 ? en1 : enN);
-    }
-
     /** Short human-readable summary of a transfer. */
     private static String summaryText(Prefs.TransferSummary s) {
         StringBuilder sb = new StringBuilder();
-        sb.append(countLabel(s.providers, "Anbieter", "Anbieter", "provider", "providers"));
-        sb.append(", ").append(countLabel(s.servers, "Server", "Server", "server", "servers"));
-        if (s.favourites > 0) sb.append(" · ").append(countLabel(s.favourites, "Favorit", "Favoriten", "favourite", "favourites"));
-        if (s.watchlist > 0) sb.append(" · ").append(countLabel(s.watchlist, "Merklisten-Eintrag", "Merklisten-Einträge", "watchlist entry", "watchlist entries"));
-        if (s.progress > 0) sb.append(" · ").append(countLabel(s.progress, "Weiterschauen-Eintrag", "Weiterschauen-Einträge", "resume entry", "resume entries"));
-        if (s.reminders > 0) sb.append(" · ").append(countLabel(s.reminders, "Erinnerung", "Erinnerungen", "reminder", "reminders"));
-        if (s.recordings > 0) sb.append(" · ").append(countLabel(s.recordings, "geplante Aufnahme", "geplante Aufnahmen", "scheduled recording", "scheduled recordings"));
-        if (s.pins > 0) sb.append(" · ").append(countLabel(s.pins, "PIN", "PINs", "PIN", "PINs"));
+        sb.append(Loc.s(R.string.count_provider, s.providers));
+        sb.append(", ").append(Loc.s(R.string.count_server, s.servers));
+        if (s.favourites > 0) sb.append(" · ").append(Loc.s(R.string.count_favourite, s.favourites));
+        if (s.watchlist > 0) sb.append(" · ").append(Loc.s(R.string.count_watchlist, s.watchlist));
+        if (s.progress > 0) sb.append(" · ").append(Loc.s(R.string.count_resume, s.progress));
+        if (s.reminders > 0) sb.append(" · ").append(Loc.s(R.string.count_reminder, s.reminders));
+        if (s.recordings > 0) sb.append(" · ").append(Loc.s(R.string.count_schedrec, s.recordings));
+        if (s.pins > 0) sb.append(" · ").append(Loc.s(R.string.count_pin, s.pins));
         return sb.toString();
     }
 
@@ -313,11 +309,10 @@ public class TransferActivity extends Activity {
         if (hasProviders) {
             JSONObject clean = Prefs.sanitizeTransfer(prefs.buildTransfer(deviceLabel));
             Prefs.TransferSummary sum = Prefs.summarizeTransfer(clean);
-            tvSummary.setText(Loc.t("Dieses Gerät: ", "This device: ") + summaryText(sum));
+            tvSummary.setText(Loc.s(R.string.m_this_device) + summaryText(sum));
             tvSummary.setTextColor(getResources().getColor(R.color.text_soft));
         } else {
-            tvSummary.setText(Loc.t("Noch keine Anbieter gespeichert. Empfangen ist möglich; zum Senden zuerst anmelden.",
-                    "No providers saved yet. Receiving is possible; sign in first to send."));
+            tvSummary.setText(Loc.s(R.string.m_no_providers_saved_yet_receiving_is));
             tvSummary.setTextColor(getResources().getColor(R.color.warn));
         }
         btnShowSend.setVisibility(hasProviders ? View.VISIBLE : View.GONE);
@@ -340,7 +335,7 @@ public class TransferActivity extends Activity {
         paneQr.setVisibility(which == PANE_QR ? View.VISIBLE : View.GONE);
         paneScan.setVisibility(which == PANE_SCAN ? View.VISIBLE : View.GONE);
         paneCode.setVisibility(which == PANE_CODE ? View.VISIBLE : View.GONE);
-        btnBack.setText(which == PANE_START ? Loc.t("Zurück", "Back") : Loc.t("Abbrechen", "Cancel"));
+        btnBack.setText(which == PANE_START ? Loc.s(R.string.m_back) : Loc.s(R.string.m_cancel));
         if (which == PANE_START) {
             btnShowRecv.post(() -> {
                 if (!destroyed && pane == PANE_START && btnShowRecv.getVisibility() == View.VISIBLE) btnShowRecv.requestFocus();
@@ -421,24 +416,22 @@ public class TransferActivity extends Activity {
         final Transfer.QrInfo qr = Transfer.parseManual(address, code);
         if (qr == null) {
             String msg = Transfer.parseAddress(address) == null
-                    ? Loc.t("Bitte die Adresse mit Port eintragen, z. B. 192.168.1.20:41234.",
-                            "Please enter the address with port, e.g. 192.168.1.20:41234.")
-                    : Loc.t("Bitte den 8-Zeichen-Code prüfen, z. B. K7Q2 M9XD.",
-                            "Please check the 8-character code, e.g. K7Q2 M9XD.");
+                    ? Loc.s(R.string.m_please_enter_the_address_with_port_e)
+                    : Loc.s(R.string.m_please_check_the_8_character_code_e);
             showCodeStatus(msg, R.color.danger);
             return;
         }
         etCode.setText(Transfer.formatCode(qr.token));
         codeConnecting = true;
         btnCodeConnect.setEnabled(false);
-        showCodeStatus(Loc.t("Verbinde …", "Connecting …"), R.color.accent);
+        showCodeStatus(Loc.s(R.string.m_connecting), R.color.accent);
         final int op = ++opSeq;
         exec.execute(() -> {
             Transfer.QrInfo info = null;
             String err = null;
             try {
                 info = Transfer.fetchInfo(qr);
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 err = codeErrorText(e);
             }
             final Transfer.QrInfo fInfo = info;
@@ -457,22 +450,18 @@ public class TransferActivity extends Activity {
         });
     }
 
-    private static String codeErrorText(Exception e) {
+    private static String codeErrorText(Throwable e) {
         String m = e == null ? "" : String.valueOf(e.getMessage());
         if ("http_403".equals(m)) {
-            return Loc.t("Der Code ist falsch oder abgelaufen. Bitte auf dem anderen Gerät einen neuen Code zeigen.",
-                    "The code is wrong or expired. Show a new code on the other device.");
+            return Loc.s(R.string.m_the_code_is_wrong_or_expired_show_a);
         }
         if ("http_404".equals(m) || "http_400".equals(m) || "http_413".equals(m)) {
-            return Loc.t("Das andere Gerät hat die Anfrage abgelehnt. Bitte Adresse und Code prüfen.",
-                    "The other device rejected the request. Please check the address and code.");
+            return Loc.s(R.string.m_the_other_device_rejected_the_reques);
         }
         if ("bad_info".equals(m)) {
-            return Loc.t("Das andere Gerät hat eine ungültige Antwort gegeben. Bitte Adresse und Code prüfen.",
-                    "The other device gave an invalid answer. Please check the address and code.");
+            return Loc.s(R.string.m_the_other_device_gave_an_invalid_ans);
         }
-        return Loc.t("Keine Verbindung. Bitte Adresse prüfen und ob beide Geräte im selben WLAN sind.",
-                "No connection. Please check the address and that both devices are on the same Wi-Fi.");
+        return Loc.s(R.string.m_no_connection_please_check_the_addre);
     }
 
     @Override
@@ -499,14 +488,12 @@ public class TransferActivity extends Activity {
         if (destroyed || preparing) return;
         showStartStatus(null, 0);
         if (sendMode && prefs.getProviders().isEmpty()) {
-            showStartStatus(Loc.t("Auf diesem Gerät sind keine Anbieter gespeichert. Es gibt nichts zu senden.",
-                    "No providers are saved on this device. Nothing to send."), R.color.warn);
+            showStartStatus(Loc.s(R.string.m_no_providers_are_saved_on_this_devic), R.color.warn);
             return;
         }
         final List<String> hosts = Transfer.localAddresses();
         if (hosts.isEmpty()) {
-            showStartStatus(Loc.t("Kein WLAN oder Netzwerk gefunden. Bitte beide Geräte mit demselben WLAN verbinden.",
-                    "No Wi-Fi or network found. Please connect both devices to the same Wi-Fi."), R.color.danger);
+            showStartStatus(Loc.s(R.string.m_no_wi_fi_or_network_found_please_con), R.color.danger);
             return;
         }
         preparing = true;
@@ -522,7 +509,7 @@ public class TransferActivity extends Activity {
                 srv = Transfer.startServer(sendMode, token, payloadJson, deviceLabel, serverListener);
                 String content = Transfer.buildQrContent(sendMode, hosts, srv.getPort(), token, deviceLabel);
                 bmp = Transfer.qrBitmap(content, qrPx);
-            } catch (final Exception e) {
+            } catch (final Throwable e) {
                 if (srv != null) srv.stop();
             }
             final Transfer.TransferServer fs = srv;
@@ -539,16 +526,14 @@ public class TransferActivity extends Activity {
                 }
                 if (fs == null || fb == null) {
                     showStartPane();
-                    showStartStatus(Loc.t("QR-Code konnte nicht erstellt werden. Bitte erneut versuchen.",
-                            "The QR code could not be created. Please try again."), R.color.danger);
+                    showStartStatus(Loc.s(R.string.m_the_qr_code_could_not_be_created_ple), R.color.danger);
                     return;
                 }
                 if (!resumed || pane != PANE_START) {
                     // The screen was left while the QR code was being prepared: do not keep a server open.
                     fs.stop();
                     showStartPane();
-                    showStartStatus(Loc.t("Übertragung abgebrochen. Bitte erneut versuchen.",
-                            "Transfer cancelled. Please try again."), R.color.warn);
+                    showStartStatus(Loc.s(R.string.m_transfer_cancelled_please_try_again), R.color.warn);
                     return;
                 }
                 server = fs;
@@ -557,12 +542,12 @@ public class TransferActivity extends Activity {
                 lp.height = qrPx;
                 ivQr.setLayoutParams(lp);
                 ivQr.setImageBitmap(fb);
-                tvQrTitle.setText(sendMode ? Loc.t("Daten senden", "Send data") : Loc.t("Daten empfangen", "Receive data"));
+                tvQrTitle.setText(sendMode ? Loc.s(R.string.m_send_data) : Loc.s(R.string.m_receive_data));
                 tvQrHint.setText(sendMode ? R.string.transfer_qr_hint_send : R.string.transfer_qr_hint_recv);
-                tvQrAddress.setText(Loc.t("Adresse: ", "Address: ") + hosts.get(0) + ":" + fs.getPort());
-                tvQrCode.setText(Loc.t("Code: ", "Code: ") + Transfer.formatCode(token));
+                tvQrAddress.setText(Loc.s(R.string.m_address) + hosts.get(0) + ":" + fs.getPort());
+                tvQrCode.setText(Loc.s(R.string.m_code) + Transfer.formatCode(token));
                 tvQrStatus.setTextColor(getResources().getColor(R.color.accent_light));
-                tvQrStatus.setText(Loc.t("Warte auf das andere Gerät …", "Waiting for the other device …"));
+                tvQrStatus.setText(Loc.s(R.string.m_waiting_for_the_other_device));
                 showPane(PANE_QR);
                 ui.removeCallbacks(qrTimeout);
                 ui.postDelayed(qrTimeout, Transfer.SESSION_TIMEOUT_MS);
@@ -577,7 +562,7 @@ public class TransferActivity extends Activity {
             clean = Prefs.sanitizeTransfer(new JSONObject(json));
         } catch (Exception ignored) { }
         if (clean == null) {
-            showStartStatus(Loc.t("Ungültige Daten empfangen. Nichts geändert.", "Invalid data received. Nothing changed."), R.color.danger);
+            showStartStatus(Loc.s(R.string.m_invalid_data_received_nothing_change), R.color.danger);
             return;
         }
         showReceiveDialog(clean);
@@ -586,45 +571,46 @@ public class TransferActivity extends Activity {
     private void showReceiveDialog(final JSONObject clean) {
         Prefs.TransferSummary sum = Prefs.summarizeTransfer(clean);
         String from = sum.device.isEmpty()
-                ? Loc.t("vom anderen Gerät", "from the other device")
-                : Loc.t("von ", "from ") + "\"" + sum.device + "\"";
-        String msg = Loc.t("Empfangene Daten ", "Received data ") + from + ":\n" + summaryText(sum)
-                + "\n\n" + Loc.t("Ersetzen: Alle Anbieter und lokalen Daten auf diesem Gerät werden ersetzt.\nZusammenführen: Vorhandene Anbieter und ihre Profile bleiben; fehlende Server und neue Anbieter kommen dazu.",
-                "Replace: All providers and local data on this device are replaced.\nMerge: Existing providers and their profiles stay; missing servers and new providers are added.");
+                ? Loc.s(R.string.m_from_the_other_device)
+                : Loc.s(R.string.m_from_2) + "\"" + sum.device + "\"";
+        String msg = Loc.s(R.string.m_received_data) + from + ":\n" + summaryText(sum)
+                + "\n\n" + Loc.s(R.string.m_replace_all_providers_and_local_data);
         new AlertDialog.Builder(this)
-                .setTitle(Loc.t("Daten übernehmen?", "Import data?"))
+                .setTitle(Loc.s(R.string.m_import_data))
                 .setMessage(msg)
-                .setPositiveButton(Loc.t("Ersetzen", "Replace"), (d, w) -> applyTransfer(clean, false))
-                .setNeutralButton(Loc.t("Zusammenführen", "Merge"), (d, w) -> applyTransfer(clean, true))
-                .setNegativeButton(Loc.t("Abbrechen", "Cancel"), (d, w) -> {
-                    if (!destroyed && pane == PANE_START) showStartStatus(Loc.t("Nichts übernommen.", "Nothing imported."), R.color.warn);
+                .setPositiveButton(Loc.s(R.string.m_replace), (d, w) -> applyTransfer(clean, false))
+                .setNeutralButton(Loc.s(R.string.m_merge), (d, w) -> applyTransfer(clean, true))
+                .setNegativeButton(Loc.s(R.string.m_cancel), (d, w) -> {
+                    if (!destroyed && pane == PANE_START) showStartStatus(Loc.s(R.string.m_nothing_imported), R.color.warn);
                 })
                 .show();
     }
 
     private void applyTransfer(JSONObject clean, boolean merge) {
         if (destroyed) return;
-        final Prefs.ImportResult r = prefs.importTransfer(clean, merge);
-        if (!r.ok) {
+        Prefs.ImportResult r = null;
+        try {
+            r = prefs.importTransfer(clean, merge);
+        } catch (Throwable ignored) { }
+        if (r == null || !r.ok) {
             showStartPane();
-            showStartStatus(Loc.t("Die Daten konnten nicht übernommen werden.", "The data could not be imported."), R.color.danger);
+            showStartStatus(Loc.s(R.string.m_the_data_could_not_be_imported), R.color.danger);
             return;
         }
         if (merge && !r.replaced && r.added + r.updated == 0) {
             showStartPane();
-            showStartStatus(Loc.t("Nichts übernommen: Die Anbieterliste ist bereits voll (höchstens 10 Anbieter).",
-                    "Nothing imported: the provider list is already full (at most 10 providers)."), R.color.warn);
+            showStartStatus(Loc.s(R.string.m_nothing_imported_the_provider_list_i), R.color.warn);
             return;
         }
         Api.clearCache(getApplicationContext());
         String msg;
         if (merge && !r.replaced) {
-            msg = Loc.t("Übernommen: ", "Imported: ")
-                    + countLabel(r.added, "neuer Anbieter", "neue Anbieter", "new provider", "new providers")
-                    + ", " + countLabel(r.updated, "aktualisiert", "aktualisiert", "updated", "updated");
-            if (r.skipped > 0) msg += ", " + countLabel(r.skipped, "übersprungen (Liste voll)", "übersprungen (Liste voll)", "skipped (list full)", "skipped (list full)");
+            msg = Loc.s(R.string.m_imported)
+                    + Loc.s(R.string.count_new_provider, r.added)
+                    + ", " + Loc.s(R.string.count_updated, r.updated);
+            if (r.skipped > 0) msg += ", " + Loc.s(R.string.count_skipped_full, r.skipped);
         } else {
-            msg = Loc.t("Übernommen: ", "Imported: ") + countLabel(r.total, "Anbieter", "Anbieter", "provider", "providers");
+            msg = Loc.s(R.string.m_imported) + Loc.s(R.string.count_provider, r.total);
         }
         Toast.makeText(this, msg + ".", Toast.LENGTH_LONG).show();
         openMainFresh();
@@ -666,8 +652,7 @@ public class TransferActivity extends Activity {
             startScan();
         } else {
             showStartPane();
-            showStartStatus(Loc.t("Ohne Kamera-Erlaubnis kann kein QR-Code gescannt werden. QR-Codes anzeigen und Code eintippen gehen weiterhin.",
-                    "Without camera permission no QR code can be scanned. Showing QR codes and entering the code still work."), R.color.warn);
+            showStartStatus(Loc.s(R.string.m_without_camera_permission_no_qr_code), R.color.warn);
         }
     }
 
@@ -686,7 +671,7 @@ public class TransferActivity extends Activity {
 
     private void showScanSearching() {
         tvScanStatus.setTextColor(getResources().getColor(R.color.accent_light));
-        tvScanStatus.setText(Loc.t("Suche QR-Code …", "Looking for QR code …"));
+        tvScanStatus.setText(Loc.s(R.string.m_looking_for_qr_code));
     }
 
     private void closeScan() {
@@ -846,8 +831,7 @@ public class TransferActivity extends Activity {
                 ui.post(() -> {
                     if (destroyed || gen != cameraGen || !scanActive || pane != PANE_SCAN) return;
                     tvScanStatus.setTextColor(getResources().getColor(R.color.danger));
-                    tvScanStatus.setText(Loc.t("Die Kamera konnte nicht geöffnet werden. Bitte „Erneut scannen“ drücken.",
-                            "The camera could not be opened. Please tap “Scan again”."));
+                    tvScanStatus.setText(Loc.s(R.string.m_the_camera_could_not_be_opened_pleas));
                     updateScanControls();
                 });
             }
@@ -943,8 +927,7 @@ public class TransferActivity extends Activity {
         if (info == null) {
             // Keep the scanner open so the user can retry or switch to the typed code at once.
             tvScanStatus.setTextColor(getResources().getColor(R.color.danger));
-            tvScanStatus.setText(Loc.t("Das ist kein NovaTV-Übertragungscode. Bitte „Erneut scannen“ drücken.",
-                    "This is not a NovaTV transfer code. Please tap “Scan again”."));
+            tvScanStatus.setText(Loc.s(R.string.m_this_is_not_a_novatv_transfer_code_p));
             return;
         }
         showStartPane();
@@ -957,13 +940,13 @@ public class TransferActivity extends Activity {
             // The other device offers its data: fetch it, then ask how to apply it.
             final int op = ++opSeq;
             netBusy = true;
-            showStartStatus(Loc.t("Verbinde …", "Connecting …"), R.color.accent);
+            showStartStatus(Loc.s(R.string.m_connecting), R.color.accent);
             exec.execute(() -> {
                 String json = null;
                 String err = null;
                 try {
                     json = Transfer.pull(info);
-                } catch (Exception e) {
+                } catch (Throwable e) {
                     err = sendErrorText(e);
                 }
                 final String fj = json;
@@ -973,7 +956,7 @@ public class TransferActivity extends Activity {
                     netBusy = false;
                     showStartPane();
                     if (fe != null) {
-                        showStartStatus(Loc.t("Keine Verbindung zum anderen Gerät. ", "No connection to the other device. ") + fe, R.color.danger);
+                        showStartStatus(Loc.s(R.string.m_no_connection_to_the_other_device) + fe, R.color.danger);
                         return;
                     }
                     JSONObject clean = null;
@@ -981,7 +964,7 @@ public class TransferActivity extends Activity {
                         clean = Prefs.sanitizeTransfer(new JSONObject(fj));
                     } catch (Exception ignored) { }
                     if (clean == null) {
-                        showStartStatus(Loc.t("Ungültige Daten empfangen. Nichts geändert.", "Invalid data received. Nothing changed."), R.color.danger);
+                        showStartStatus(Loc.s(R.string.m_invalid_data_received_nothing_change), R.color.danger);
                         return;
                     }
                     showStartStatus(null, 0);
@@ -991,29 +974,28 @@ public class TransferActivity extends Activity {
         } else {
             // The other device waits for data: confirm, then push this device's data.
             if (prefs.getProviders().isEmpty()) {
-                showStartStatus(Loc.t("Auf diesem Gerät sind keine Anbieter gespeichert. Es gibt nichts zu senden.",
-                        "No providers are saved on this device. Nothing to send."), R.color.warn);
+                showStartStatus(Loc.s(R.string.m_no_providers_are_saved_on_this_devic), R.color.warn);
                 return;
             }
             final JSONObject payload = prefs.buildTransfer(deviceLabel);
             Prefs.TransferSummary sum = Prefs.summarizeTransfer(Prefs.sanitizeTransfer(payload));
-            String target = info.device.isEmpty() ? Loc.t("das andere Gerät", "the other device") : "\"" + info.device + "\"";
-            String msg = Loc.t("Diese Daten werden an ", "This data will be sent to ") + target + Loc.t(" gesendet:", ":")
+            String target = info.device.isEmpty() ? Loc.s(R.string.m_the_other_device) : "\"" + info.device + "\"";
+            String msg = Loc.s(R.string.m_this_data_will_be_sent_to) + target + Loc.s(R.string.m_text_5)
                     + "\n" + summaryText(sum)
-                    + "\n\n" + Loc.t("Der andere Bildschirm muss die Übernahme noch bestätigen.", "The other screen must still confirm the import.");
+                    + "\n\n" + Loc.s(R.string.m_the_other_screen_must_still_confirm);
             new AlertDialog.Builder(this)
-                    .setTitle(Loc.t("Daten senden?", "Send data?"))
+                    .setTitle(Loc.s(R.string.m_send_data_2))
                     .setMessage(msg)
-                    .setPositiveButton(Loc.t("Senden", "Send"), (d, w) -> {
+                    .setPositiveButton(Loc.s(R.string.m_send), (d, w) -> {
                         final int op = ++opSeq;
                         netBusy = true;
-                        showStartStatus(Loc.t("Sende Daten …", "Sending data …"), R.color.accent);
+                        showStartStatus(Loc.s(R.string.m_sending_data), R.color.accent);
                         final String payloadJson = payload.toString();
                         exec.execute(() -> {
                             String err = null;
                             try {
                                 Transfer.push(info, payloadJson);
-                            } catch (Exception e) {
+                            } catch (Throwable e) {
                                 err = sendErrorText(e);
                             }
                             final String fe = err;
@@ -1022,30 +1004,27 @@ public class TransferActivity extends Activity {
                                 netBusy = false;
                                 showStartPane();
                                 if (fe != null) {
-                                    showStartStatus(Loc.t("Senden fehlgeschlagen. ", "Sending failed. ") + fe, R.color.danger);
+                                    showStartStatus(Loc.s(R.string.m_sending_failed) + fe, R.color.danger);
                                 } else {
-                                    showStartStatus(Loc.t("Daten wurden gesendet. Bestätige die Übernahme auf dem anderen Gerät.",
-                                            "Data was sent. Confirm the import on the other device."), R.color.ok);
+                                    showStartStatus(Loc.s(R.string.m_data_was_sent_confirm_the_import_on), R.color.ok);
                                 }
                             });
                         });
                     })
-                    .setNegativeButton(Loc.t("Abbrechen", "Cancel"), (d, w) -> showStartStatus(null, 0))
+                    .setNegativeButton(Loc.s(R.string.m_cancel), (d, w) -> showStartStatus(null, 0))
                     .show();
         }
     }
 
-    private static String sendErrorText(Exception e) {
+    private static String sendErrorText(Throwable e) {
         String m = e == null ? "" : String.valueOf(e.getMessage());
         if ("http_403".equals(m)) {
-            return Loc.t("Der Code ist nicht mehr gültig. Bitte auf dem anderen Gerät einen neuen Code zeigen.",
-                    "The code is no longer valid. Show a new code on the other device.");
+            return Loc.s(R.string.m_the_code_is_no_longer_valid_show_a_n);
         }
         if ("http_404".equals(m) || "http_400".equals(m) || "http_413".equals(m)) {
-            return Loc.t("Das andere Gerät hat die Daten abgelehnt.", "The other device rejected the data.");
+            return Loc.s(R.string.m_the_other_device_rejected_the_data);
         }
-        return Loc.t("Bitte prüfen, ob beide Geräte im selben WLAN sind und der Code noch angezeigt wird.",
-                "Please check that both devices are on the same Wi-Fi and the code is still shown.");
+        return Loc.s(R.string.m_please_check_that_both_devices_are_o);
     }
 
     // ------------------------------------------------------------ lifecycle
@@ -1064,7 +1043,7 @@ public class TransferActivity extends Activity {
         if (pane == PANE_QR) {
             cancelQrSession(true);
             showStartPane();
-            showStartStatus(Loc.t("Übertragung abgebrochen. Bitte erneut versuchen.", "Transfer cancelled. Please try again."), R.color.warn);
+            showStartStatus(Loc.s(R.string.m_transfer_cancelled_please_try_again), R.color.warn);
         } else if (pane == PANE_SCAN) {
             scanEpoch++;
             stopCamera();
@@ -1074,14 +1053,13 @@ public class TransferActivity extends Activity {
                 opSeq++;
                 codeConnecting = false;
                 btnCodeConnect.setEnabled(true);
-                showCodeStatus(Loc.t("Verbindung abgebrochen. Bitte erneut versuchen.",
-                        "Connection cancelled. Please try again."), R.color.warn);
+                showCodeStatus(Loc.s(R.string.m_connection_cancelled_please_try_agai), R.color.warn);
             }
         } else if (netBusy || preparing) {
             opSeq++;
             netBusy = false;
             preparing = false;
-            showStartStatus(Loc.t("Übertragung abgebrochen. Bitte erneut versuchen.", "Transfer cancelled. Please try again."), R.color.warn);
+            showStartStatus(Loc.s(R.string.m_transfer_cancelled_please_try_again), R.color.warn);
         }
     }
 

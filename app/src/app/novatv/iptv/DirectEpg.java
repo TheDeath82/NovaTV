@@ -147,11 +147,6 @@ final class DirectEpg {
         }
     }
 
-    static JSONObject window(Context ctx, Api api, long from, long to, String channelsCsv)
-            throws IOException, JSONException {
-        return window(ctx, api, from, to, channelsCsv, false);
-    }
-
     /**
      * Like window(), but skipSimpleWhenXml avoids thousands of get_simple_data_table calls for
      * channels missing in a present XMLTV file (used by the guide search over all channels).
@@ -218,7 +213,7 @@ final class DirectEpg {
                     JSONObject o = new JSONObject();
                     o.put("s", it.s);
                     o.put("e", it.e);
-                    o.put("t", it.t.isEmpty() ? Loc.t("Ohne Titel", "No title") : it.t);
+                    o.put("t", it.t.isEmpty() ? Loc.s(R.string.m_no_title) : it.t);
                     o.put("d", it.d);
                     o.put("c", it.c);
                     list.put(o);
@@ -323,14 +318,19 @@ final class DirectEpg {
                     else if (retryPending(app)) skip = true;
                 }
                 if (!skip) {
-                    didWork = true;
                     progress = new Progress(true, PROGRESS_PREPARE, 0, -1, 0);
-                    ok = refreshXmltv(app, dir);
+                    int refresh = refreshXmltv(app, dir);
                     if (DATA_GEN.get() != gen) {
                         // Account changed while loading: discard the result and run again for the new data.
                         ok = false;
                         didWork = false;
+                    } else if (refresh == 0) {
+                        // Not in direct mode or no provider access: stop quietly without a failure backoff.
+                        ok = false;
+                        didWork = false;
                     } else {
+                        didWork = true;
+                        ok = refresh > 0;
                         if (ok) {
                             try { new File(dir, "fail.json").delete(); } catch (Throwable ignored) { }
                         } else {
@@ -506,7 +506,7 @@ final class DirectEpg {
             int b = in.read();
             if (b >= 0) {
                 count++;
-                if (count > max) throw new IOException(Loc.t("XMLTV ist zu groß", "XMLTV is too large"));
+                if (count > max) throw new IOException(Loc.s(R.string.m_xmltv_is_too_large));
             }
             return b;
         }
@@ -516,7 +516,7 @@ final class DirectEpg {
             int n = in.read(b, off, len);
             if (n > 0) {
                 count += n;
-                if (count > max) throw new IOException(Loc.t("XMLTV ist zu groß", "XMLTV is too large"));
+                if (count > max) throw new IOException(Loc.s(R.string.m_xmltv_is_too_large));
             }
             return n;
         }
@@ -534,16 +534,19 @@ final class DirectEpg {
         return v.trim();
     }
 
-    private static boolean refreshXmltv(Context ctx, File dir) {
+    /** Returns 1 on success, -1 on failure and 0 when not in direct mode or no provider access exists. */
+    private static int refreshXmltv(Context ctx, File dir) {
+        if (!new Prefs(ctx).isDirect()) return 0;
         Api api = new Api(ctx);
         List<Api.RequestTarget> targets = api.requestTargets(Api.ACTION_XMLTV, null);
+        if (targets.isEmpty()) return 0;
         for (Api.RequestTarget target : targets) {
             if (refreshXmltvFrom(ctx, target.url, dir)) {
                 api.targetSucceeded(target);
-                return true;
+                return 1;
             }
         }
-        return false;
+        return -1;
     }
 
     private static boolean refreshXmltvFrom(Context ctx, String url, File dir) {
@@ -680,7 +683,7 @@ final class DirectEpg {
                                 Integer old = counts.get(chan);
                                 int n = old == null ? 0 : old;
                                 if (n < MAX_PER_CHANNEL) {
-                                    if (title.isEmpty()) title = Loc.t("Ohne Titel", "No title");
+                                    if (title.isEmpty()) title = Loc.s(R.string.m_no_title);
                                     Item it = new Item(s, e, clean(title), clean(desc), clean(cat));
                                     String hash = chan.equals(lastChan) ? lastHash : md5(chan);
                                     lastChan = chan;
@@ -838,8 +841,9 @@ final class DirectEpg {
         }
         pool.shutdown();
         try {
-            pool.awaitTermination(90, TimeUnit.SECONDS);
+            if (!pool.awaitTermination(90, TimeUnit.SECONDS)) pool.shutdownNow();
         } catch (InterruptedException ie) {
+            pool.shutdownNow();
             Thread.currentThread().interrupt();
         }
         if (!errors.isEmpty()) throw errors.get(0);
@@ -929,7 +933,7 @@ final class DirectEpg {
             if (e <= s) e = s + 60;
             String t = Models.decodeMaybeBase64(o.optString("title", "")).trim();
             String d = Models.decodeMaybeBase64(o.optString("description", "")).trim();
-            if (t.isEmpty()) t = Loc.t("Ohne Titel", "No title");
+            if (t.isEmpty()) t = Loc.s(R.string.m_no_title);
             out.add(new Item(s, e, t, d, ""));
         }
         Collections.sort(out, (x, y) -> Long.compare(x.s, y.s));

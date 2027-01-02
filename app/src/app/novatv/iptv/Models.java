@@ -87,7 +87,7 @@ public final class Models {
             String id = optString(o, "category_id", "id");
             String name = optString(o, "category_name", "name");
             if (id.isEmpty()) continue;
-            out.add(new Category(id, name.isEmpty() ? Loc.t("Kategorie ", "Category ") + id : name));
+            out.add(new Category(id, name.isEmpty() ? Loc.s(R.string.m_category) + id : name));
         }
         return out;
     }
@@ -125,8 +125,7 @@ public final class Models {
                 } catch (Exception ignored) { }
                 if (numStr.isEmpty()) numStr = String.valueOf(i + 1);
                 StringBuilder label = new StringBuilder();
-                if (Loc.german()) label.append("Staffel ").append(season).append(" · Folge ").append(numStr);
-                else label.append("Season ").append(season).append(" · Episode ").append(numStr);
+                label.append(Loc.s(R.string.season_episode, season, numStr));
                 if (!title.isEmpty()) label.append(" · ").append(title);
                 Episode ep = new Episode();
                 ep.id = id;
@@ -157,7 +156,7 @@ public final class Models {
             p.s = s;
             p.e = e;
             p.title = optString(o, "t", "title");
-            if (p.title.isEmpty()) p.title = Loc.t("Ohne Titel", "No title");
+            if (p.title.isEmpty()) p.title = Loc.s(R.string.m_no_title);
             p.desc = optString(o, "d", "desc");
             p.cat = optString(o, "c", "category");
             out.add(p);

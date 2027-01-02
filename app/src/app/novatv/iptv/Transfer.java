@@ -287,6 +287,7 @@ public final class Transfer {
         private final String device;
         private final ServerListener listener;
         private volatile boolean running = true;
+        private volatile Socket activeClient;
         private Thread thread;
 
         TransferServer(ServerSocket socket, boolean sendMode, String token, String payload, String device, ServerListener listener) {
@@ -312,6 +313,8 @@ public final class Transfer {
         public void stop() {
             running = false;
             try { socket.close(); } catch (Exception ignored) { }
+            Socket c = activeClient;
+            if (c != null) closeQuietly(c);
         }
 
         private void serveLoop() {
@@ -321,13 +324,14 @@ public final class Transfer {
                 Socket client = null;
                 try {
                     client = socket.accept();
-                } catch (Exception e) {
+                } catch (Throwable e) {
                     if (running) {
                         stop();
                         listener.onServerError("server_error");
                     }
                     break;
                 }
+                activeClient = client;
                 try {
                     client.setSoTimeout(15000);
                     int result = handleClient(client);
@@ -342,7 +346,7 @@ public final class Transfer {
                             break;
                         }
                     }
-                } catch (Exception e) {
+                } catch (Throwable e) {
                     bad++;
                     if (bad >= MAX_BAD_ATTEMPTS) {
                         stop();
@@ -350,6 +354,7 @@ public final class Transfer {
                         break;
                     }
                 } finally {
+                    activeClient = null;
                     closeQuietly(client);
                 }
                 if (finished) break;

@@ -71,7 +71,7 @@ import java.util.regex.Pattern;
  * All Xtream Codes and EPG calls go through Api: directly to the IPTV provider
  * (direct mode) or through the own maintenance server (xtream.php, epg.php).
  */
-public class MainActivity extends Activity {
+public class MainActivity extends BaseActivity {
     private static final String FAV_ID = "__fav__";
     private static final String RESUME_ID = "__resume__";
     private static final String WATCH_ID = "__watch__";
@@ -177,6 +177,10 @@ public class MainActivity extends Activity {
     private Button btnAccExport;
     private Button btnAccImport;
     private Button btnAccCatalog;
+    private Button btnAccLanguage;
+    private Button btnAccTheme;
+    private Button btnAccRecPre;
+    private Button btnAccRecPost;
     private TextView tvAccCatalogInfo;
     private ProgressBar accCatalogProgress;
     private TextView tvAccCatalogProgress;
@@ -312,7 +316,14 @@ public class MainActivity extends Activity {
     private GuideAdapter guideAdapter;
     private int guideSelected = -1;
     private int guideDayOffset = 0;
-    private final HashMap<String, ArrayList<Models.Programme>> epgCache = new HashMap<>();
+    private static final int EPG_CACHE_MAX = 1500;
+    private final LinkedHashMap<String, ArrayList<Models.Programme>> epgCache =
+            new LinkedHashMap<String, ArrayList<Models.Programme>>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, ArrayList<Models.Programme>> eldest) {
+                    return size() > EPG_CACHE_MAX;
+                }
+            };
     private final ArrayList<Models.Programme> guideProgrammes = new ArrayList<>();
     private ProgrammeAdapter progAdapter;
     private String guideShownChannelId = "";
@@ -413,6 +424,10 @@ public class MainActivity extends Activity {
         btnAccExport = findViewById(R.id.btnAccExport);
         btnAccImport = findViewById(R.id.btnAccImport);
         btnAccCatalog = findViewById(R.id.btnAccCatalog);
+        btnAccLanguage = findViewById(R.id.btnAccLanguage);
+        btnAccTheme = findViewById(R.id.btnAccTheme);
+        btnAccRecPre = findViewById(R.id.btnAccRecPre);
+        btnAccRecPost = findViewById(R.id.btnAccRecPost);
         tvAccCatalogInfo = findViewById(R.id.tvAccCatalogInfo);
         accCatalogProgress = findViewById(R.id.accCatalogProgress);
         tvAccCatalogProgress = findViewById(R.id.tvAccCatalogProgress);
@@ -454,6 +469,7 @@ public class MainActivity extends Activity {
             smlp.setMarginEnd(Math.round(2 * d));
             btnSearch.setLayoutParams(smlp);
         }
+        fitHeaderTabs();
 
         tabLive.setOnClickListener(v -> switchTab(TAB_LIVE));
         tabVod.setOnClickListener(v -> switchTab(TAB_VOD));
@@ -499,7 +515,7 @@ public class MainActivity extends Activity {
         btnAccSwitchProvider.setOnClickListener(v -> showProviderSwitchDialog());
         btnAccManageProviders.setOnClickListener(v -> {
             if (catalogRefreshing || Catalog.isRefreshing()) {
-                Toast.makeText(this, Loc.t("Bitte warten, die Listen werden noch geladen …", "Please wait, the lists are still loading …"), Toast.LENGTH_LONG).show();
+                Toast.makeText(this, Loc.s(R.string.m_please_wait_the_lists_are_still_load), Toast.LENGTH_LONG).show();
                 return;
             }
             Intent i = new Intent(this, ActivationActivity.class);
@@ -509,7 +525,7 @@ public class MainActivity extends Activity {
         });
         btnAccTransfer.setOnClickListener(v -> {
             if (catalogRefreshing || Catalog.isRefreshing()) {
-                Toast.makeText(this, Loc.t("Bitte warten, die Listen werden noch geladen …", "Please wait, the lists are still loading …"), Toast.LENGTH_LONG).show();
+                Toast.makeText(this, Loc.s(R.string.m_please_wait_the_lists_are_still_load), Toast.LENGTH_LONG).show();
                 return;
             }
             startActivity(new Intent(this, TransferActivity.class));
@@ -524,28 +540,32 @@ public class MainActivity extends Activity {
             prefs.setZapFavorites(!prefs.isZapFavorites());
             updateComfortLabels();
             Toast.makeText(this, prefs.isZapFavorites()
-                    ? Loc.t("Zappen nutzt jetzt die Favoriten.", "Zapping now uses favourites.")
-                    : Loc.t("Zappen nutzt wieder alle Sender der Kategorie.", "Zapping now uses all channels of the category again."), Toast.LENGTH_SHORT).show();
+                    ? Loc.s(R.string.m_zapping_now_uses_favourites)
+                    : Loc.s(R.string.m_zapping_now_uses_all_channels_of_the), Toast.LENGTH_SHORT).show();
         });
         btnAccResumeLast.setOnClickListener(v -> {
             prefs.setResumeLastChannel(!prefs.isResumeLastChannel());
             updateComfortLabels();
             Toast.makeText(this, prefs.isResumeLastChannel()
-                    ? Loc.t("Beim nächsten Start wird der letzte Sender fortgesetzt.", "On the next start the last channel will be resumed.")
-                    : Loc.t("Der letzte Sender wird beim Start nicht mehr fortgesetzt.", "The last channel is no longer resumed on start."), Toast.LENGTH_SHORT).show();
+                    ? Loc.s(R.string.m_on_the_next_start_the_last_channel_w)
+                    : Loc.s(R.string.m_the_last_channel_is_no_longer_resume), Toast.LENGTH_SHORT).show();
         });
         btnAccCountries.setOnClickListener(v -> chooseCountryFilterDialog());
         btnAccReminders.setOnClickListener(v -> openRemindersDialog());
         btnAccExport.setOnClickListener(v -> exportData());
         btnAccImport.setOnClickListener(v -> confirmImportDialog());
         btnAccCatalog.setOnClickListener(v -> startCatalogRefresh(true));
+        btnAccLanguage.setOnClickListener(v -> showLanguageDialog());
+        btnAccTheme.setOnClickListener(v -> showThemeDialog());
+        btnAccRecPre.setOnClickListener(v -> showRecBufferDialog(true));
+        btnAccRecPost.setOnClickListener(v -> showRecBufferDialog(false));
         btnAccLock.setOnClickListener(v -> {
             unlocked = false;
             resetGuide();
             applyAccountLabels();
             // The focused button gets hidden; keep the remote focus inside the account page.
             btnAccRefresh.requestFocus();
-            Toast.makeText(this, Loc.t("Kindersicherung ist wieder aktiv.", "Parental lock is active again."), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Loc.s(R.string.m_parental_lock_is_active_again), Toast.LENGTH_SHORT).show();
         });
         btnDayPrev.setOnClickListener(v -> {
             if (guideDayOffset > -1) {
@@ -747,6 +767,7 @@ public class MainActivity extends Activity {
             selectedCat[1] = savedInstanceState.getString("sel1");
             selectedCat[2] = savedInstanceState.getString("sel2");
             guideDayOffset = savedInstanceState.getInt("guideday", 0);
+            pendingExport = savedInstanceState.getString("pendingExport");
         } else {
             // TiviMate-style: remember the last category of Live, Filme and Serien across app restarts.
             for (int i = 0; i < 3; i++) {
@@ -756,7 +777,6 @@ public class MainActivity extends Activity {
         }
         ready = true;
         switchTab(startTab);
-        refreshPing(false);
         scheduleAutoRefresh();
         if (!Catalog.hasAnyData(this)) startCatalogRefresh(false);
         resumeOnStart = savedInstanceState == null && prefs.isResumeLastChannel();
@@ -771,6 +791,7 @@ public class MainActivity extends Activity {
         outState.putString("sel1", selectedCat[1]);
         outState.putString("sel2", selectedCat[2]);
         outState.putInt("guideday", guideDayOffset);
+        if (pendingExport != null) outState.putString("pendingExport", pendingExport);
     }
 
     // ---------------------------------------------------------------- tabs
@@ -795,14 +816,18 @@ public class MainActivity extends Activity {
     }
 
     private void askPin(final int targetTab) {
+        askPin(targetTab, null);
+    }
+
+    private void askPin(final int targetTab, final Runnable afterUnlock) {
         if (System.currentTimeMillis() < pinBlockedUntil) {
-            Toast.makeText(this, Loc.t("Zu viele Fehlversuche. Bitte warte kurz.", "Too many failed attempts. Please wait a moment."), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, Loc.s(R.string.m_too_many_failed_attempts_please_wait), Toast.LENGTH_LONG).show();
             return;
         }
-        final EditText et = newPinField(Loc.t("PIN", "PIN"));
+        final EditText et = newPinField(Loc.s(R.string.m_pin));
         AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle(Loc.t("Kindersicherung", "Parental lock"))
-                .setMessage(Loc.t("Gib die PIN ein, um Filme und Serien zu öffnen.", "Enter the PIN to open movies and series."))
+                .setTitle(Loc.s(R.string.m_parental_lock))
+                .setMessage(Loc.s(R.string.m_enter_the_pin_to_open_movies_and_ser))
                 .setView(wrapPin(et))
                 .setPositiveButton("OK", (d, w) -> {
                     String in = et.getText().toString().trim();
@@ -811,19 +836,20 @@ public class MainActivity extends Activity {
                         unlocked = true;
                         resetGuide();
                         applyAccountLabels();
-                        switchTab(targetTab);
+                        if (afterUnlock != null) afterUnlock.run();
+                        else switchTab(targetTab);
                     } else {
                         pinFails++;
                         if (pinFails >= 5) {
                             pinFails = 0;
                             pinBlockedUntil = System.currentTimeMillis() + 30000;
-                            Toast.makeText(MainActivity.this, Loc.t("Zu viele Fehlversuche. Bitte warte 30 Sekunden.", "Too many failed attempts. Please wait 30 seconds."), Toast.LENGTH_LONG).show();
+                            Toast.makeText(MainActivity.this, Loc.s(R.string.m_too_many_failed_attempts_please_wait_2), Toast.LENGTH_LONG).show();
                         } else {
-                            Toast.makeText(MainActivity.this, Loc.t("Falsche PIN.", "Wrong PIN."), Toast.LENGTH_SHORT).show();
+                            Toast.makeText(MainActivity.this, Loc.s(R.string.m_wrong_pin), Toast.LENGTH_SHORT).show();
                         }
                     }
                 })
-                .setNegativeButton(Loc.t("Abbrechen", "Cancel"), null)
+                .setNegativeButton(Loc.s(R.string.m_cancel), null)
                 .show();
         focusPositiveOnDpad(dlg, et);
     }
@@ -883,7 +909,7 @@ public class MainActivity extends Activity {
         browser.setVisibility(View.VISIBLE);
         leftPane.setVisibility(View.VISIBLE);
         leftDivider.setVisibility(View.VISIBLE);
-        tvLeftTitle.setText(Loc.t("Kategorien", "Categories"));
+        tvLeftTitle.setText(Loc.s(R.string.m_categories));
         guidePane.setVisibility(View.GONE);
         grid.setVisibility(View.INVISIBLE);
         liveList.setVisibility(View.GONE);
@@ -963,7 +989,7 @@ public class MainActivity extends Activity {
     private void loadCategories(final int t) {
         final int req = gen;
         final List<String> cf = new ArrayList<>(countryFilter);
-        showAutoWaitState(Loc.t("Kategorien werden gelesen …", "Reading categories …"));
+        showAutoWaitState(Loc.s(R.string.m_reading_categories));
         exec.execute(() -> {
             try {
                 if (!Catalog.hasType(MainActivity.this, t)) {
@@ -978,14 +1004,14 @@ public class MainActivity extends Activity {
                             showCatalogProgressState();
                             startCatalogRefresh(false);
                         } else {
-                            showState(Loc.t("Die Listen konnten noch nicht geladen werden.\nBitte erneut versuchen.", "The lists could not be loaded yet.\nPlease try again."), true);
+                            showState(Loc.s(R.string.m_the_lists_could_not_be_loaded_yet_np), true);
                         }
                     });
                     return;
                 }
                 List<Models.Category> parsed = Catalog.loadCategories(MainActivity.this, t, cf);
                 if (Catalog.countUncategorized(MainActivity.this, t, cf) > 0) {
-                    parsed.add(new Models.Category(Catalog.CAT_NOCAT, Loc.t("Ohne Kategorie", "Uncategorised")));
+                    parsed.add(new Models.Category(Catalog.CAT_NOCAT, Loc.s(R.string.m_uncategorised)));
                 }
                 final List<Models.Category> fparsed = parsed;
                 ui.post(() -> {
@@ -993,7 +1019,7 @@ public class MainActivity extends Activity {
                     if (fparsed.isEmpty()) {
                         cats.clear();
                         catAdapter.notifyDataSetChanged();
-                        showState(Loc.t("Keine Kategorien gefunden.", "No categories found."));
+                        showState(Loc.s(R.string.m_no_categories_found));
                         scheduleAutoRefresh();
                         return;
                     }
@@ -1014,12 +1040,12 @@ public class MainActivity extends Activity {
     private void showCategories(final int t, List<Models.Category> real) {
         ArrayList<Models.Category> display = new ArrayList<>();
         if (t == TAB_LIVE) {
-            display.add(new Models.Category(FAV_ID, Loc.t("★ Favoriten", "★ Favourites")));
-            display.add(new Models.Category(REC_ID, Loc.t("Aufnahmen", "Recordings")));
+            display.add(new Models.Category(FAV_ID, Loc.s(R.string.m_favourites)));
+            display.add(new Models.Category(REC_ID, Loc.s(R.string.m_recordings)));
         } else {
             String kind = TAB_KIND[t];
-            if (!prefs.getProgressList(kind).isEmpty()) display.add(new Models.Category(RESUME_ID, Loc.t("Weiterschauen", "Continue watching")));
-            if (!prefs.getWatchlist(kind).isEmpty()) display.add(new Models.Category(WATCH_ID, Loc.t("★ Merkliste", "★ Watchlist")));
+            if (!prefs.getProgressList(kind).isEmpty()) display.add(new Models.Category(RESUME_ID, Loc.s(R.string.m_continue_watching)));
+            if (!prefs.getWatchlist(kind).isEmpty()) display.add(new Models.Category(WATCH_ID, Loc.s(R.string.m_watchlist)));
         }
         for (Models.Category c : real) {
             if (isHidden(TAB_PREFIX[t], c.id)) continue;
@@ -1029,7 +1055,7 @@ public class MainActivity extends Activity {
         cats.addAll(display);
         catAdapter.notifyDataSetChanged();
         if (cats.isEmpty()) {
-            showState(Loc.t("Keine Kategorien gefunden.", "No categories found."));
+            showState(Loc.s(R.string.m_no_categories_found));
             return;
         }
         String want = selectedCat[t];
@@ -1082,7 +1108,7 @@ public class MainActivity extends Activity {
                 if (!isHidden("live", ch.catId)) favs.add(liveTile(ch));
             }
             if (favs.isEmpty()) {
-                showState(Loc.t("Noch keine Favoriten.\nHalte auf einem Sender OK gedrückt, um ihn hier abzulegen.", "No favourites yet.\nPress and hold OK on a channel to add it here."), false);
+                showState(Loc.s(R.string.m_no_favourites_yet_npress_and_hold_ok), false);
             } else {
                 applyTiles(favs);
             }
@@ -1109,11 +1135,11 @@ public class MainActivity extends Activity {
                     }
                     long pos = o.optLong("pos", 0);
                     long dur = o.optLong("dur", 0);
-                    tl.sub = dur > 0 ? Math.min(99, pos * 100 / dur) + Loc.t(" % gesehen", "% watched") : Loc.t("Weiterschauen", "Continue watching");
+                    tl.sub = dur > 0 ? Math.min(99, pos * 100 / dur) + Loc.s(R.string.m_watched) : Loc.s(R.string.m_continue_watching);
                     out.add(tl);
                 }
                 if (out.isEmpty()) {
-                    showState(Loc.t("Noch nichts angefangen.\nÖffne einen Film oder eine Folge – der Fortschritt wird automatisch gespeichert.", "Nothing started yet.\nOpen a movie or an episode – the progress is saved automatically."), false);
+                    showState(Loc.s(R.string.m_nothing_started_yet_nopen_a_movie_or), false);
                 } else {
                     applyTiles(out);
                 }
@@ -1124,7 +1150,7 @@ public class MainActivity extends Activity {
                     out.add(storedTile(o, kind));
                 }
                 if (out.isEmpty()) {
-                    showState(Loc.t("Die Merkliste ist leer.\nHalte auf einem Film oder einer Serie OK gedrückt, um sie hier abzulegen.", "The watchlist is empty.\nPress and hold OK on a movie or a series to add it here."), false);
+                    showState(Loc.s(R.string.m_the_watchlist_is_empty_npress_and_ho), false);
                 } else {
                     applyTiles(out);
                 }
@@ -1133,14 +1159,14 @@ public class MainActivity extends Activity {
         }
 
         final List<String> cf = new ArrayList<>(countryFilter);
-        showAutoWaitState(t == TAB_LIVE ? Loc.t("Sender werden geladen …", "Loading channels …") : (t == TAB_VOD ? Loc.t("Filme werden geladen …", "Loading movies …") : Loc.t("Serien werden geladen …", "Loading series …")));
+        showAutoWaitState(t == TAB_LIVE ? Loc.s(R.string.m_loading_channels) : (t == TAB_VOD ? Loc.s(R.string.m_loading_movies) : Loc.s(R.string.m_loading_series)));
         exec.execute(() -> {
             try {
                 final int total = Catalog.countItems(MainActivity.this, t, c.id, null, cf);
                 if (total <= 0) {
                     ui.post(() -> {
                         if (destroyed || req != gen) return;
-                        showState(Loc.t("Keine Einträge in dieser Kategorie.", "No entries in this category."));
+                        showState(Loc.s(R.string.m_no_entries_in_this_category));
                     });
                     return;
                 }
@@ -1148,7 +1174,7 @@ public class MainActivity extends Activity {
                     final List<Models.Tile> parsed = Catalog.loadItems(MainActivity.this, t, c.id, cf);
                     ui.post(() -> {
                         if (destroyed || req != gen) return;
-                        if (parsed.isEmpty()) showState(Loc.t("Keine Einträge in dieser Kategorie.", "No entries in this category."));
+                        if (parsed.isEmpty()) showState(Loc.s(R.string.m_no_entries_in_this_category));
                         else applyTiles(parsed);
                     });
                 } else {
@@ -1157,7 +1183,7 @@ public class MainActivity extends Activity {
                     pt.get(0);
                     ui.post(() -> {
                         if (destroyed || req != gen) return;
-                        if (pt.size() <= 0) showState(Loc.t("Keine Einträge in dieser Kategorie.", "No entries in this category."));
+                        if (pt.size() <= 0) showState(Loc.s(R.string.m_no_entries_in_this_category));
                         else applyPagedTiles(pt);
                     });
                 }
@@ -1217,19 +1243,6 @@ public class MainActivity extends Activity {
         } else {
             catsMem.remove(tab);
             switchTab(tab);
-        }
-    }
-
-    private void showLoading(boolean show) {
-        loading.setVisibility(show ? View.VISIBLE : View.GONE);
-        if (show) {
-            showingCatalogProgress = false;
-            catalogProgress.setVisibility(View.GONE);
-            tvCatalogProgress.setVisibility(View.GONE);
-            grid.setVisibility(View.INVISIBLE);
-            liveList.setVisibility(View.GONE);
-            guidePane.setVisibility(View.GONE);
-            stateBox.setVisibility(View.GONE);
         }
     }
 
@@ -1351,11 +1364,6 @@ public class MainActivity extends Activity {
         return position >= 0 && position < tiles.size() ? tiles.get(position) : null;
     }
 
-    private Models.Tile tileAtForEpg(int position) {
-        if (pagedMode) return pagedTiles == null ? null : pagedTiles.get(position);
-        return position >= 0 && position < tiles.size() ? tiles.get(position) : null;
-    }
-
     /** SQLite page cache: a small window of rows instead of the whole (possibly huge) category. */
     private final class PagedTiles {
         final int type;
@@ -1432,7 +1440,7 @@ public class MainActivity extends Activity {
     private boolean onTileLongClick(Models.Tile t) {
         if ("live".equals(t.kind) && t.live != null) {
             boolean added = prefs.toggleFavorite(t.live);
-            Toast.makeText(this, added ? Loc.t("★ Zu Favoriten hinzugefügt", "★ Added to favourites") : Loc.t("Aus Favoriten entfernt", "Removed from favourites"), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, added ? Loc.s(R.string.m_added_to_favourites) : Loc.s(R.string.m_removed_from_favourites), Toast.LENGTH_SHORT).show();
             if (!searchMode && tab == TAB_LIVE) {
                 if (FAV_ID.equals(currentCatId)) {
                     Models.Category cc = findCat(FAV_ID);
@@ -1443,7 +1451,7 @@ public class MainActivity extends Activity {
         }
         if ("movie".equals(t.kind) || "series".equals(t.kind)) {
             boolean added = prefs.toggleWatch(t.kind, t.id, t.name, t.logo, t.ext, t.cat);
-            Toast.makeText(this, added ? Loc.t("★ Zur Merkliste hinzugefügt", "★ Added to watchlist") : Loc.t("Aus der Merkliste entfernt", "Removed from watchlist"), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, added ? Loc.s(R.string.m_added_to_watchlist) : Loc.s(R.string.m_removed_from_watchlist), Toast.LENGTH_SHORT).show();
             if (!searchMode && tab <= TAB_SERIES) {
                 if (RESUME_ID.equals(currentCatId) || WATCH_ID.equals(currentCatId)) {
                     Models.Category cc = findCat(currentCatId);
@@ -1474,7 +1482,7 @@ public class MainActivity extends Activity {
         long now = System.currentTimeMillis();
         int end = Math.min(total, start + Math.max(0, count));
         for (int i = Math.max(0, start); i < end; i++) {
-            Models.Tile t = tileAtForEpg(i);
+            Models.Tile t = getTileAt(i);
             if (t == null || t.live == null) continue;
             String key = t.id + "|" + today;
             if (epgCache.containsKey(key) || liveEpgPending.contains(key)) continue;
@@ -1542,17 +1550,17 @@ public class MainActivity extends Activity {
     private String liveNowLine(String cid) {
         ArrayList<Models.Programme> list = epgCache.get(cid + "|" + dayStart(0));
         if (list == null) return "";
-        if (list.isEmpty()) return Loc.t("Kein Programm", "No programme");
+        if (list.isEmpty()) return Loc.s(R.string.m_no_programme);
         long now = System.currentTimeMillis();
         for (Models.Programme p : list) {
             if (p.s <= now && p.e > now) {
-                return Loc.t("Jetzt: ", "Now: ") + p.title + "  ·  " + hhmm.format(new Date(p.s)) + "–" + hhmm.format(new Date(p.e));
+                return Loc.s(R.string.m_now) + p.title + "  ·  " + hhmm.format(new Date(p.s)) + "–" + hhmm.format(new Date(p.e));
             }
         }
         for (Models.Programme p : list) {
-            if (p.s > now) return Loc.t("Ab ", "From ") + hhmm.format(new Date(p.s)) + ": " + p.title;
+            if (p.s > now) return Loc.s(R.string.m_from) + hhmm.format(new Date(p.s)) + ": " + p.title;
         }
-        return Loc.t("Kein Programm", "No programme");
+        return Loc.s(R.string.m_no_programme);
     }
 
     private void updateColumns() {
@@ -1569,7 +1577,7 @@ public class MainActivity extends Activity {
 
     private String errorText(Exception e) {
         if (e instanceof Api.ApiException) return e.getMessage();
-        return Loc.t("Server nicht erreichbar.\nPrüfe deine Internetverbindung und versuche es erneut.\n(", "Server not reachable.\nCheck your internet connection and try again.\n(") + e.getMessage() + ")";
+        return Loc.s(R.string.m_server_not_reachable_ncheck_your_int) + e.getMessage() + ")";
     }
 
     private boolean handleSessionError(Exception e) {
@@ -1600,8 +1608,8 @@ public class MainActivity extends Activity {
         guidePane.setVisibility(View.GONE);
         liveList.setVisibility(View.GONE);
         etSearch.setHint(tab == TAB_GUIDE
-                ? Loc.t("Sendung im Guide suchen (heute) …", "Search programmes in the guide (today) …")
-                : Loc.t("Sender, Filme, Serien suchen …", "Search channels, movies, series …"));
+                ? Loc.s(R.string.m_search_programmes_in_the_guide_today)
+                : Loc.s(R.string.m_search_channels_movies_series));
         suppressSearch = true;
         etSearch.setText("");
         suppressSearch = false;
@@ -1698,8 +1706,8 @@ public class MainActivity extends Activity {
     /** Message shown in the search area before at least two characters are typed. */
     private void showSearchStartState() {
         showState(tab == TAB_GUIDE
-                ? Loc.t("Sendungen von heute durchsuchen.\nTippe mindestens 2 Zeichen.", "Search today's programmes.\nType at least 2 characters.")
-                : Loc.t("Suche nach Sendern, Filmen und Serien.\nTippe mindestens 2 Zeichen.", "Search for channels, movies and series.\nType at least 2 characters."), false);
+                ? Loc.s(R.string.m_search_today_s_programmes_ntype_at_l)
+                : Loc.s(R.string.m_search_for_channels_movies_and_serie), false);
     }
 
     /** After a keyboard search the focus jumps to the first hit. */
@@ -1720,7 +1728,7 @@ public class MainActivity extends Activity {
         searchWaitingForLists = false;
         guideSearchWaiting = false;
         pendingGuideSearchQuery = "";
-        showAutoWaitState(Loc.t("Suche läuft …", "Searching …"));
+        showAutoWaitState(Loc.s(R.string.m_searching));
         grid.setVisibility(View.INVISIBLE);
         guidePane.setVisibility(View.GONE);
         final String[] tokens = q.toLowerCase(Locale.GERMANY).split("\\s+");
@@ -1758,9 +1766,9 @@ public class MainActivity extends Activity {
                 if (fout.isEmpty()) {
                     focusSearchResults = false;
                     if (stillLoading) {
-                        showAutoWaitState(Loc.t("Die Listen werden noch geladen …\nDie Suche startet automatisch.", "The lists are still loading …\nThe search starts automatically."));
+                        showAutoWaitState(Loc.s(R.string.m_the_lists_are_still_loading_nthe_sea));
                     } else {
-                        showState(Loc.t("Keine Treffer für „", "No results for “") + q + Loc.t("“.", "”."), false);
+                        showState(Loc.s(R.string.m_no_results_for) + q + Loc.s(R.string.m_text_2), false);
                     }
                     return;
                 }
@@ -1830,7 +1838,7 @@ public class MainActivity extends Activity {
         final int req = ++searchGen;
         pendingGuideSearchQuery = "";
         guideSearchWaiting = false;
-        showAutoWaitState(Loc.t("Suche im Guide läuft …", "Searching the guide …"));
+        showAutoWaitState(Loc.s(R.string.m_searching_the_guide));
         grid.setVisibility(View.INVISIBLE);
         guidePane.setVisibility(View.GONE);
         startProgressTicker();
@@ -1839,7 +1847,7 @@ public class MainActivity extends Activity {
         if (prefs.isDirect() && !DirectEpg.hasData(this) && DirectEpg.refreshInBackground(this, false)) {
             pendingGuideSearchQuery = q;
             guideSearchWaiting = true;
-            showAutoWaitState(Loc.t("TV-Guide wird geladen …\nDie Suche startet automatisch.", "TV guide is loading …\nThe search starts automatically."));
+            showAutoWaitState(Loc.s(R.string.m_tv_guide_is_loading_nthe_search_star));
             return;
         }
         final String base = prefs.getServer();
@@ -1858,7 +1866,7 @@ public class MainActivity extends Activity {
                             if (destroyed || req != searchGen || !searchMode || tab != TAB_GUIDE) return;
                             pendingGuideSearchQuery = q;
                             guideSearchWaiting = true;
-                            showAutoWaitState(Loc.t("Die Senderliste wird geladen …\nDie Suche startet automatisch.", "The channel list is loading …\nThe search starts automatically."));
+                            showAutoWaitState(Loc.s(R.string.m_the_channel_list_is_loading_nthe_sea));
                         });
                         return;
                     }
@@ -1869,7 +1877,7 @@ public class MainActivity extends Activity {
                             if (destroyed || req != searchGen || !searchMode || tab != TAB_GUIDE) return;
                             pendingGuideSearchQuery = q;
                             guideSearchWaiting = true;
-                            showAutoWaitState(Loc.t("TV-Guide wird geladen …\nDie Suche startet automatisch.", "TV guide is loading …\nThe search starts automatically."));
+                            showAutoWaitState(Loc.s(R.string.m_tv_guide_is_loading_nthe_search_star));
                         });
                         return;
                     }
@@ -1915,7 +1923,7 @@ public class MainActivity extends Activity {
                     guideSearchChannels.clear();
                     if (fh.isEmpty()) {
                         focusSearchResults = false;
-                        showState(Loc.t("Keine Sendungen gefunden für „", "No programmes found for “") + q + Loc.t("“.", "”."), false);
+                        showState(Loc.s(R.string.m_no_programmes_found_for) + q + Loc.s(R.string.m_text_2), false);
                         return;
                     }
                     showingCatalogProgress = false;
@@ -1939,8 +1947,8 @@ public class MainActivity extends Activity {
                         guideSearchChannels.put(h.ch.id, h.ch);
                     }
                     if (fcapped) {
-                                Toast.makeText(MainActivity.this, Loc.t("Es werden die ersten ", "Only the first ") + GUIDE_SEARCH_LIMIT
-                + Loc.t(" Treffer angezeigt. Bitte die Suche eingrenzen.", " results are shown. Please narrow the search."), Toast.LENGTH_LONG).show();
+                                Toast.makeText(MainActivity.this, Loc.s(R.string.m_only_the_first) + GUIDE_SEARCH_LIMIT
+                + Loc.s(R.string.m_results_are_shown_please_narrow_the), Toast.LENGTH_LONG).show();
                     }
                     notifyTileAdapters();
                     updateColumns();
@@ -1975,12 +1983,12 @@ public class MainActivity extends Activity {
     private void updateDayLabel() {
         long day = dayStart(guideDayOffset);
         String prefix;
-        if (guideDayOffset == 0) prefix = Loc.t("Heute", "Today");
-        else if (guideDayOffset == 1) prefix = Loc.t("Morgen", "Tomorrow");
-        else if (guideDayOffset == -1) prefix = Loc.t("Gestern", "Yesterday");
+        if (guideDayOffset == 0) prefix = Loc.s(R.string.m_today);
+        else if (guideDayOffset == 1) prefix = Loc.s(R.string.m_tomorrow);
+        else if (guideDayOffset == -1) prefix = Loc.s(R.string.m_yesterday);
         else prefix = "";
-        SimpleDateFormat longFmt = new SimpleDateFormat(Loc.t("EEE, dd.MM.", "EEE, MMM d"), numLocale());
-        SimpleDateFormat shortFmt = new SimpleDateFormat(Loc.t("dd.MM.", "MMM d"), numLocale());
+        SimpleDateFormat longFmt = new SimpleDateFormat(Loc.s(R.string.m_eee_mmm_d), numLocale());
+        SimpleDateFormat shortFmt = new SimpleDateFormat(Loc.s(R.string.m_mmm_d), numLocale());
         String date = prefix.isEmpty() ? longFmt.format(new Date(day)) : shortFmt.format(new Date(day));
         tvGuideDay.setText(prefix.isEmpty() ? date : prefix + ", " + date);
     }
@@ -2013,7 +2021,7 @@ public class MainActivity extends Activity {
         accountView.setVisibility(View.GONE);
         leftPane.setVisibility(View.VISIBLE);
         leftDivider.setVisibility(View.VISIBLE);
-        tvLeftTitle.setText(Loc.t("Sender", "Channels"));
+        tvLeftTitle.setText(Loc.s(R.string.m_channels));
         pagedMode = false;
         pagedTiles = null;
         showingCatalogProgress = false;
@@ -2029,7 +2037,7 @@ public class MainActivity extends Activity {
         if (!guideLoaded || guideStore == null) {
             guidePane.setVisibility(View.GONE);
             guideAdapter.notifyDataSetChanged();
-            showState(Loc.t("TV-Guide wird geladen …", "TV guide is loading …"), false);
+            showState(Loc.s(R.string.m_tv_guide_is_loading), false);
             loadGuideChannels();
         } else {
             if (guideSelected < 0 || guideSelected >= guideCount()) guideSelected = 0;
@@ -2052,14 +2060,14 @@ public class MainActivity extends Activity {
             try {
                 if (!Catalog.hasType(MainActivity.this, Catalog.TYPE_LIVE)) {
                     ui.post(() -> {
-                        if (destroyed || req != gen) return;
+                        if (destroyed || req != gen || searchMode) return;
                         if (catalogRefreshing) {
-                            showAutoWaitState(Loc.t("Die Senderliste wird geladen …\nDer TV-Guide erscheint automatisch.", "The channel list is loading …\nThe TV guide appears automatically."));
+                            showAutoWaitState(Loc.s(R.string.m_the_channel_list_is_loading_nthe_tv));
                         } else if (autoRefreshAllowed()) {
                             showCatalogProgressState();
                             startCatalogRefresh(false);
                         } else {
-                            showState(Loc.t("Die Senderliste konnte noch nicht geladen werden.\nBitte erneut versuchen.", "The channel list could not be loaded yet.\nPlease try again."), true);
+                            showState(Loc.s(R.string.m_the_channel_list_could_not_be_loaded), true);
                         }
                     });
                     return;
@@ -2076,9 +2084,9 @@ public class MainActivity extends Activity {
                 }
                 final int fsel = sel;
                 ui.post(() -> {
-                    if (destroyed) return;
+                    if (destroyed || req != gen || searchMode) return;
                     if (total <= 0) {
-                        if (tab == TAB_GUIDE && req == gen) showState(Loc.t("Keine Sender gefunden.", "No channels found."), true);
+                        if (tab == TAB_GUIDE) showState(Loc.s(R.string.m_no_channels_found), true);
                         return;
                     }
                     guideStore = store;
@@ -2098,12 +2106,13 @@ public class MainActivity extends Activity {
                 });
             } catch (final Exception e) {
                 ui.post(() -> {
-                    if (destroyed || req != gen) return;
+                    if (destroyed || req != gen || searchMode) return;
                     if (handleSessionError(e)) return;
                     if (tab == TAB_GUIDE) showState(errorText(e), true);
                 });
             }
         });
+
     }
 
     private void selectGuideAt(int position) {
@@ -2147,11 +2156,11 @@ public class MainActivity extends Activity {
         // progress bar and render the programmes automatically when it is ready.
         if (firstEpgLoad) {
             guideWaitingForEpg = true;
-            showAutoWaitState(Loc.t("TV-Guide wird geladen …\nDie Sendungen erscheinen automatisch.", "TV guide is loading …\nThe programmes appear automatically."));
+            showAutoWaitState(Loc.s(R.string.m_tv_guide_is_loading_nthe_programmes));
             startProgressTicker();
             return;
         }
-        showAutoWaitState(Loc.t("Sendungen werden geladen …", "Loading programmes …"));
+        showAutoWaitState(Loc.s(R.string.m_loading_programmes));
         grid.setVisibility(View.GONE);
         final String base = prefs.getServer();
         final String token = prefs.getToken();
@@ -2318,36 +2327,36 @@ public class MainActivity extends Activity {
         boolean canCatch = past && hasArchive
                 && p.s >= now - ch.live.archiveDays * DAY_MS && p.e - p.s >= 60000;
         StringBuilder msg = new StringBuilder();
-        msg.append(hhmm.format(new Date(p.s))).append(" – ").append(hhmm.format(new Date(p.e))).append(Loc.t(" Uhr", ""));
+        msg.append(hhmm.format(new Date(p.s))).append(" – ").append(hhmm.format(new Date(p.e))).append(Loc.s(R.string.m_text_3));
         if (p.cat != null && !p.cat.isEmpty()) msg.append("  ·  ").append(p.cat);
         if (p.desc != null && !p.desc.trim().isEmpty()) msg.append("\n\n").append(p.desc.trim());
-        if (past && !hasArchive) msg.append(Loc.t("\n\nNachholen ist für diesen Sender nicht verfügbar.", "\n\nCatch-up is not available for this channel."));
+        if (past && !hasArchive) msg.append(Loc.s(R.string.m_n_ncatch_up_is_not_available_for_thi));
         AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle(p.title)
                 .setMessage(msg.toString())
-                .setNegativeButton(Loc.t("Schließen", "Close"), null);
+                .setNegativeButton(Loc.s(R.string.m_close), null);
         if (past) {
-            if (canCatch) b.setPositiveButton(Loc.t("Nachholen", "Catch up"), (d, w) -> startCatchup(ch, p));
+            if (canCatch) b.setPositiveButton(Loc.s(R.string.m_catch_up), (d, w) -> startCatchup(ch, p));
         } else if (current) {
-            b.setPositiveButton(Loc.t("Ansehen", "Watch"), (d, w) -> startPlayer("live", ch.id, "ts", ch.name, CAT_ALL, ch.logo));
-            b.setNeutralButton(Loc.t("Aufnehmen", "Record"), (d, w) -> startRecordingNow(ch, p));
+            b.setPositiveButton(Loc.s(R.string.m_watch), (d, w) -> startPlayer("live", ch.id, "ts", ch.name, CAT_ALL, ch.logo));
+            b.setNeutralButton(Loc.s(R.string.m_record), (d, w) -> startRecordingNow(ch, p));
         } else {
             final boolean has = prefs.hasReminder(ch.id, p.s);
-            b.setPositiveButton(has ? Loc.t("Erinnerung löschen", "Delete reminder") : Loc.t("Erinnern", "Remind me"), (d, w) -> {
+            b.setPositiveButton(has ? Loc.s(R.string.m_delete_reminder) : Loc.s(R.string.m_remind_me), (d, w) -> {
                 if (has) {
                     Reminders.remove(MainActivity.this, ch.id, p.s);
-                    Toast.makeText(MainActivity.this, Loc.t("Erinnerung gelöscht.", "Reminder deleted."), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, Loc.s(R.string.m_reminder_deleted), Toast.LENGTH_SHORT).show();
                 } else {
                     Reminders.add(MainActivity.this, ch.id, ch.name, p.title, p.s, p.e);
-                    Toast.makeText(MainActivity.this, Loc.t("Erinnerung gesetzt: 5 Minuten vor Beginn.", "Reminder set: 5 minutes before the start."), Toast.LENGTH_LONG).show();
+                    Toast.makeText(MainActivity.this, Loc.s(R.string.m_reminder_set_5_minutes_before_the_st), Toast.LENGTH_LONG).show();
                     requestNotifPermission();
                 }
             });
             final boolean scheduled = prefs.hasScheduledRecording(ch.id, p.s);
-            b.setNeutralButton(scheduled ? Loc.t("Aufnahme löschen", "Delete recording") : Loc.t("Aufnehmen", "Record"), (d, w) -> {
+            b.setNeutralButton(scheduled ? Loc.s(R.string.m_delete_recording) : Loc.s(R.string.m_record), (d, w) -> {
                 if (prefs.hasScheduledRecording(ch.id, p.s)) {
                     ScheduledRecordings.remove(MainActivity.this, ch.id, p.s);
-                    Toast.makeText(MainActivity.this, Loc.t("Geplante Aufnahme gelöscht.", "Scheduled recording deleted."), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, Loc.s(R.string.m_scheduled_recording_deleted), Toast.LENGTH_SHORT).show();
                 } else {
                     scheduleRecording(ch, p);
                 }
@@ -2359,32 +2368,71 @@ public class MainActivity extends Activity {
     /** Starts a recording of the running programme right away; it stops at the programme end. */
     private void startRecordingNow(Models.Tile ch, Models.Programme p) {
         if (RecordingService.isRecording()) {
-            Toast.makeText(this, Loc.t("Es läuft bereits eine Aufnahme.", "A recording is already running."), Toast.LENGTH_LONG).show();
+            RecordingService.notifyNotStarted(this);
+            Toast.makeText(this, Loc.s(R.string.m_a_recording_is_already_running), Toast.LENGTH_LONG).show();
             return;
         }
         requestNotifPermission();
         try {
             String title = p != null && p.title != null && !p.title.isEmpty() ? ch.name + " – " + p.title : ch.name;
+            long endMs = p == null ? 0 : p.e + prefs.getRecPost() * 1000L;
             RecordingService.start(this, api.streamUrl("live", ch.id, "ts"), api.streamUrl("live", ch.id, "m3u8"),
-                    title, p == null ? 0 : p.e);
-            Toast.makeText(this, Loc.t("Aufnahme gestartet: ", "Recording started: ") + ch.name, Toast.LENGTH_SHORT).show();
+                    title, endMs);
+            Toast.makeText(this, Loc.s(R.string.m_recording_started) + ch.name, Toast.LENGTH_SHORT).show();
         } catch (Throwable t) {
-            Toast.makeText(this, Loc.t("Aufnahme konnte nicht gestartet werden.", "The recording could not be started."), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, Loc.s(R.string.m_the_recording_could_not_be_started), Toast.LENGTH_LONG).show();
         }
     }
 
-    /** Stores a planned recording and hints to the exact-alarm permission needed on Android 12+. */
-    private void scheduleRecording(Models.Tile ch, Models.Programme p) {
+    /** Stores a planned recording; asks when it overlaps another plan, hints to exact alarms. */
+    private void scheduleRecording(final Models.Tile ch, final Models.Programme p) {
+        final int pre = prefs.getRecPre();
+        final int post = prefs.getRecPost();
+        final long ns = p.s - pre * 1000L;
+        final long ne = p.e + post * 1000L;
+        long now = System.currentTimeMillis();
+        boolean clash = false;
+        for (JSONObject r : prefs.getScheduledRecordings()) {
+            long oe = r.optLong("e", 0);
+            if (oe <= now) continue;
+            long as = r.optLong("s", 0) - pre * 1000L;
+            long ae = oe + post * 1000L;
+            if (ns < ae && as < ne) { clash = true; break; }
+        }
+        if (clash) {
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.rec_conflict_title)
+                    .setMessage(Loc.s(R.string.rec_conflict_msg, p.title))
+                    .setPositiveButton(R.string.rec_conflict_replace, (d, w) -> {
+                        long now2 = System.currentTimeMillis();
+                        for (JSONObject r : prefs.getScheduledRecordings()) {
+                            long oe = r.optLong("e", 0);
+                            if (oe <= now2) continue;
+                            long as = r.optLong("s", 0) - pre * 1000L;
+                            long ae = oe + post * 1000L;
+                            if (ns < ae && as < ne) {
+                                ScheduledRecordings.remove(MainActivity.this, r.optString("cid", ""), r.optLong("s", 0));
+                            }
+                        }
+                        addScheduledRecording(ch, p);
+                    })
+                    .setNegativeButton(R.string.m_cancel, null)
+                    .show();
+            return;
+        }
+        addScheduledRecording(ch, p);
+    }
+
+    private void addScheduledRecording(Models.Tile ch, Models.Programme p) {
         ScheduledRecordings.add(this, ch.id, ch.name, p.title, p.s, p.e);
-        Toast.makeText(this, Loc.t("Aufnahme geplant: ", "Recording scheduled: ") + hhmm.format(new Date(p.s)) + Loc.t(" Uhr.", "."), Toast.LENGTH_LONG).show();
+        Toast.makeText(this, Loc.s(R.string.m_recording_scheduled) + hhmm.format(new Date(p.s)) + Loc.s(R.string.m_text_4), Toast.LENGTH_LONG).show();
         requestNotifPermission();
         if (ScheduledRecordings.needsExactAlarmPermission(this)) {
             new AlertDialog.Builder(this)
-                    .setTitle(Loc.t("Pünktlicher Aufnahmestart", "On-time recording start"))
-                    .setMessage(Loc.t("Android erlaubt pünktliche Aufnahmen nur mit der Berechtigung „Wecker und Erinnerungen“. Ohne sie kann die Aufnahme später beginnen.\n\nBitte in den Einstellungen „Wecker und Erinnerungen“ (oder „Alarme und Erinnerungen“) für NovaTV erlauben.",
-                            "Android only allows recordings to start on time with the “Alarms & reminders” permission. Without it, the recording may start later.\n\nPlease allow “Alarms & reminders” (or “Alarms and reminders”) for NovaTV in the settings."))
-                    .setPositiveButton(Loc.t("Einstellungen öffnen", "Open settings"), (d, w) -> ScheduledRecordings.openExactAlarmSettings(MainActivity.this))
-                    .setNegativeButton(Loc.t("Später", "Later"), null)
+                    .setTitle(Loc.s(R.string.m_on_time_recording_start))
+                    .setMessage(Loc.s(R.string.m_android_only_allows_recordings_to_st))
+                    .setPositiveButton(Loc.s(R.string.m_open_settings), (d, w) -> ScheduledRecordings.openExactAlarmSettings(MainActivity.this))
+                    .setNegativeButton(Loc.s(R.string.m_later), null)
                     .show();
         }
     }
@@ -2399,13 +2447,13 @@ public class MainActivity extends Activity {
         Collections.sort(list, (a, b) -> Long.compare(a.optLong("s", 0), b.optLong("s", 0)));
         if (list.isEmpty()) {
             new AlertDialog.Builder(this)
-                    .setTitle(Loc.t("Erinnerungen", "Reminders"))
-                    .setMessage(Loc.t("Keine Erinnerungen geplant.", "No reminders scheduled."))
-                    .setPositiveButton(Loc.t("Schließen", "Close"), null)
+                    .setTitle(Loc.s(R.string.m_reminders))
+                    .setMessage(Loc.s(R.string.m_no_reminders_scheduled))
+                    .setPositiveButton(Loc.s(R.string.m_close), null)
                     .show();
             return;
         }
-        SimpleDateFormat dayFmt = new SimpleDateFormat(Loc.t("EEE, dd.MM. HH:mm", "EEE, MMM d, HH:mm"), numLocale());
+        SimpleDateFormat dayFmt = new SimpleDateFormat(Loc.s(R.string.m_eee_mmm_d_hh_mm), numLocale());
         String[] labels = new String[list.size()];
         for (int i = 0; i < list.size(); i++) {
             JSONObject r = list.get(i);
@@ -2414,9 +2462,9 @@ public class MainActivity extends Activity {
             labels[i] = dayFmt.format(new Date(r.optLong("s", 0))) + " · " + r.optString("cname", "") + " · " + t;
         }
         new AlertDialog.Builder(this)
-                .setTitle(Loc.t("Erinnerungen", "Reminders"))
+                .setTitle(Loc.s(R.string.m_reminders))
                 .setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, labels), (d, which) -> showReminderDetail(list.get(which)))
-                .setNegativeButton(Loc.t("Schließen", "Close"), null)
+                .setNegativeButton(Loc.s(R.string.m_close), null)
                 .show();
     }
 
@@ -2424,17 +2472,17 @@ public class MainActivity extends Activity {
         final String cid = r.optString("cid", "");
         final long s = r.optLong("s", 0);
         String msg = r.optString("cname", "") + "\n"
-                + new SimpleDateFormat(Loc.t("EEE, dd.MM.yyyy · HH:mm", "EEE, MMM d, yyyy · HH:mm"), numLocale()).format(new Date(s)) + " – "
-                + new SimpleDateFormat("HH:mm", numLocale()).format(new Date(r.optLong("e", 0))) + Loc.t(" Uhr", "")
-                + Loc.t("\n\nErinnerung: 5 Minuten vor Beginn", "\n\nReminder: 5 minutes before the start");
+                + new SimpleDateFormat(Loc.s(R.string.m_eee_mmm_d_yyyy_hh_mm), numLocale()).format(new Date(s)) + " – "
+                + new SimpleDateFormat("HH:mm", numLocale()).format(new Date(r.optLong("e", 0))) + Loc.s(R.string.m_text_3)
+                + Loc.s(R.string.m_n_nreminder_5_minutes_before_the_sta);
         new AlertDialog.Builder(this)
-                .setTitle(r.optString("title", Loc.t("Erinnerung", "Reminder")))
+                .setTitle(r.optString("title", Loc.s(R.string.m_reminder)))
                 .setMessage(msg)
-                .setPositiveButton(Loc.t("Erinnerung löschen", "Delete reminder"), (d, w) -> {
+                .setPositiveButton(Loc.s(R.string.m_delete_reminder), (d, w) -> {
                     Reminders.remove(MainActivity.this, cid, s);
-                    Toast.makeText(MainActivity.this, Loc.t("Erinnerung gelöscht.", "Reminder deleted."), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, Loc.s(R.string.m_reminder_deleted), Toast.LENGTH_SHORT).show();
                 })
-                .setNegativeButton(Loc.t("Schließen", "Close"), null)
+                .setNegativeButton(Loc.s(R.string.m_close), null)
                 .show();
     }
 
@@ -2491,7 +2539,7 @@ public class MainActivity extends Activity {
                 if (destroyed || req != gen) return;
                 loading.setVisibility(View.GONE);
                 if (eps.isEmpty()) {
-                    Toast.makeText(MainActivity.this, Loc.t("Keine Folgen gefunden.", "No episodes found."), Toast.LENGTH_LONG).show();
+                    Toast.makeText(MainActivity.this, Loc.s(R.string.m_no_episodes_found), Toast.LENGTH_LONG).show();
                     return;
                 }
                 String[] labels = new String[eps.size()];
@@ -2501,7 +2549,7 @@ public class MainActivity extends Activity {
                         .setAdapter(new ArrayAdapter<>(MainActivity.this, android.R.layout.simple_list_item_1, labels), (dlg, which) -> {
                             startEpisode(tl, eps.get(which));
                         })
-                        .setNegativeButton(Loc.t("Schließen", "Close"), null)
+                        .setNegativeButton(Loc.s(R.string.m_close), null)
                         .create();
                 d.show();
             });
@@ -2539,20 +2587,21 @@ public class MainActivity extends Activity {
     private void showAccount() {
         boolean direct = prefs.isDirect();
         cardDevice.setVisibility(direct ? View.GONE : View.VISIBLE);
-        tvAccTitle.setText(direct ? Loc.t("Konto & Zugang", "Account & access") : Loc.t("Konto & Gerät", "Account & device"));
+        tvAccTitle.setText(direct ? Loc.s(R.string.m_account_access) : Loc.s(R.string.m_account_device));
         tvAccSubtitle.setText(direct
-                ? Loc.t("Direkter Zugang zum IPTV-Anbieter. Die Zugangsdaten sind nur auf diesem Gerät gespeichert.", "Direct access to the IPTV provider. The access data is stored only on this device.")
-                : Loc.t("Dieses Gerät wird über seine MAC-Adresse und das Geräte-Passwort erkannt.", "This device is identified by its MAC address and device password."));
-        tvAccNameLabel.setText(direct ? Loc.t("Benutzer", "User") : Loc.t("Gerät / Name", "Device / name"));
+                ? Loc.s(R.string.m_direct_access_to_the_iptv_provider_t)
+                : Loc.s(R.string.m_this_device_is_identified_by_its_mac));
+        tvAccNameLabel.setText(direct ? Loc.s(R.string.m_user) : Loc.s(R.string.m_device_name));
         int serverCount = direct ? prefs.getDirectServers().size() : 0;
-        tvAccServerLabel.setText(direct ? (serverCount > 1 ? Loc.t("Anbieter-Adresse (mehrere Server)", "Provider address (several servers)") : Loc.t("Anbieter-Adresse", "Provider address")) : Loc.t("Server-Adresse", "Server address"));
+        tvAccServerLabel.setText(direct ? (serverCount > 1 ? Loc.s(R.string.m_provider_address_several_servers) : Loc.s(R.string.m_provider_address)) : Loc.s(R.string.m_server_address));
         tvAccMac.setText(prefs.getMac());
         tvAccPw.setText(prefs.getPassword());
         tvAccServer.setText(direct ? prefs.getDirectHost() : prefs.getServer());
-        btnAccServer.setText(direct ? Loc.t("Zugang ändern", "Change access") : Loc.t("Server-Adresse ändern", "Change server address"));
+        btnAccServer.setText(direct ? Loc.s(R.string.m_change_access) : Loc.s(R.string.m_change_server_address));
         btnAccUpdate.setVisibility(View.VISIBLE);
         btnAccUpdateUrl.setVisibility(direct ? View.VISIBLE : View.GONE);
         updateComfortLabels();
+        updateDisplayLabels();
         applyAccountLabels();
         updateCatalogLabel();
         refreshPing(false);
@@ -2563,18 +2612,18 @@ public class MainActivity extends Activity {
         long at = Catalog.lastUpdated(this);
         String text;
         if (at <= 0) {
-            text = Loc.t("Noch keine lokalen Daten. Die Listen werden beim Öffnen geladen.", "No local data yet. The lists are loaded when opening.");
+            text = Loc.s(R.string.m_no_local_data_yet_the_lists_are_load);
         } else {
-            text = Loc.t("Lokal gespeichert: ", "Saved locally: ")
-                    + new SimpleDateFormat(Loc.t("dd.MM.yyyy, HH:mm", "MMM d, yyyy, HH:mm"), numLocale()).format(new Date(at)) + Loc.t(" Uhr", "");
+            text = Loc.s(R.string.m_saved_locally)
+                    + new SimpleDateFormat(Loc.s(R.string.m_mmm_d_yyyy_hh_mm), numLocale()).format(new Date(at)) + Loc.s(R.string.m_text_3);
         }
-        text += Loc.t("\nAutomatische Aktualisierung alle 12 Stunden.", "\nAutomatic update every 12 hours.");
-        if (catalogRefreshing) text += Loc.t("\nLokale Listen werden aktualisiert …", "\nLocal lists are being updated …");
+        text += Loc.s(R.string.m_nautomatic_update_every_12_hours);
+        if (catalogRefreshing) text += Loc.s(R.string.m_nlocal_lists_are_being_updated);
         DirectEpg.Progress ep = prefs != null && prefs.isDirect() ? DirectEpg.progress() : null;
-        if (ep != null && ep.active) text += Loc.t("\nTV-Guide wird im Hintergrund geladen …", "\nTV guide is loading in the background …");
+        if (ep != null && ep.active) text += Loc.s(R.string.m_ntv_guide_is_loading_in_the_backgrou);
         setTextIfChanged(tvAccCatalogInfo, text);
         if (btnAccCatalog != null) {
-            setTextIfChanged(btnAccCatalog, catalogRefreshing ? Loc.t("Aktualisierung läuft …", "Update running …") : Loc.t("Liste & TV-Guide aktualisieren", "Update lists & TV guide"));
+            setTextIfChanged(btnAccCatalog, catalogRefreshing ? Loc.s(R.string.m_update_running) : Loc.s(R.string.m_update_lists_tv_guide));
         }
         updateCatalogProgressViews();
     }
@@ -2589,9 +2638,9 @@ public class MainActivity extends Activity {
         if (tv != null && s != null && !s.equals(tv.getText().toString())) tv.setText(s);
     }
 
-    /** Number and date locale matching the app language (German or English). */
+    /** Number and date locale matching the selected app language. */
     private static Locale numLocale() {
-        return Loc.german() ? Locale.GERMANY : Locale.US;
+        return Loc.locale();
     }
 
     private static String fmtData(long bytes) {
@@ -2603,40 +2652,40 @@ public class MainActivity extends Activity {
 
     /** Text with the data amount for the list download / import progress bar. */
     private String catalogProgressText(Catalog.Progress p) {
-        if (p == null || !p.active) return Loc.t("Listen werden vorbereitet …", "Preparing lists …");
-        String name = p.type >= 0 && p.type < 3 ? new String[]{Loc.t("Live", "Live"), Loc.t("Filme", "Movies"), Loc.t("Serien", "Series")}[p.type] : Loc.t("Liste", "List");
-        String step = Loc.t("Liste ", "List ") + (p.type + 1) + "/3";
+        if (p == null || !p.active) return Loc.s(R.string.m_preparing_lists);
+        String name = p.type >= 0 && p.type < 3 ? new String[]{Loc.s(R.string.m_live), Loc.s(R.string.m_movies), Loc.s(R.string.m_series)}[p.type] : Loc.s(R.string.m_list);
+        String step = Loc.s(R.string.m_list_2) + (p.type + 1) + "/3";
         if (p.phase == Catalog.PHASE_DOWNLOAD) {
             if (p.total > 0) {
                 int pct = (int) Math.min(100L, Math.max(0L, p.bytes * 100L / p.total));
-                return step + " · " + name + Loc.t("-Liste: ", " list: ") + fmtData(p.bytes) + Loc.t(" von ", " of ") + fmtData(p.total) + " (" + pct + " %)";
+                return step + " · " + name + Loc.s(R.string.m_list_3) + fmtData(p.bytes) + Loc.s(R.string.m_of) + fmtData(p.total) + " (" + pct + " %)";
             }
-            return step + " · " + name + Loc.t("-Liste: ", " list: ") + fmtData(p.bytes) + Loc.t(" geladen", " loaded");
+            return step + " · " + name + Loc.s(R.string.m_list_3) + fmtData(p.bytes) + Loc.s(R.string.m_loaded);
         }
         if (p.phase == Catalog.PHASE_PARSE) {
-            String items = String.format(numLocale(), "%,d", p.items) + (Loc.german() ? " Einträge" : (p.items == 1 ? " entry" : " entries"));
+            String items = Loc.s(R.string.entries_count, String.format(numLocale(), "%,d", p.items));
             if (p.total > 0) {
                 int pct = (int) Math.min(100L, Math.max(0L, p.bytes * 100L / p.total));
-                return step + " · " + name + Loc.t(" wird eingelesen: ", " is being imported: ") + fmtData(p.bytes) + Loc.t(" von ", " of ") + fmtData(p.total) + " (" + pct + " %) · " + items;
+                return step + " · " + name + Loc.s(R.string.m_is_being_imported) + fmtData(p.bytes) + Loc.s(R.string.m_of) + fmtData(p.total) + " (" + pct + " %) · " + items;
             }
-            return step + " · " + name + Loc.t(" wird eingelesen: ", " is being imported: ") + fmtData(p.bytes) + " · " + items;
+            return step + " · " + name + Loc.s(R.string.m_is_being_imported) + fmtData(p.bytes) + " · " + items;
         }
-        return step + " · " + name + Loc.t(": Kategorien werden geladen …", ": loading categories …");
+        return step + " · " + name + Loc.s(R.string.m_loading_categories);
     }
 
     /** Text for the background XMLTV download/import (direct mode). */
     private String epgProgressText(DirectEpg.Progress p) {
-        if (p == null || !p.active) return Loc.t("TV-Guide wird geladen …", "TV guide is loading …");
-        if (p.phase == DirectEpg.PROGRESS_PREPARE) return Loc.t("TV-Guide wird geladen: Verbindung wird aufgebaut …", "TV guide is loading: connecting …");
+        if (p == null || !p.active) return Loc.s(R.string.m_tv_guide_is_loading);
+        if (p.phase == DirectEpg.PROGRESS_PREPARE) return Loc.s(R.string.m_tv_guide_is_loading_connecting);
         String data;
         if (p.total > 0) {
             int pct = (int) Math.min(100L, Math.max(0L, p.bytes * 100L / p.total));
-            data = fmtData(p.bytes) + Loc.t(" von ", " of ") + fmtData(p.total) + " (" + pct + " %)";
+            data = fmtData(p.bytes) + Loc.s(R.string.m_of) + fmtData(p.total) + " (" + pct + " %)";
         } else {
-            data = fmtData(p.bytes) + Loc.t(" geladen", " loaded");
+            data = fmtData(p.bytes) + Loc.s(R.string.m_loaded);
         }
-        String items = p.items > 0 ? " · " + String.format(numLocale(), "%,d", p.items) + Loc.t(" Sendungen", " programmes") : "";
-        return Loc.t("TV-Guide wird geladen: ", "TV guide is loading: ") + data + items;
+        String items = p.items > 0 ? " · " + String.format(numLocale(), "%,d", p.items) + Loc.s(R.string.m_programmes) : "";
+        return Loc.s(R.string.m_tv_guide_is_loading_2) + data + items;
     }
 
     private void applyCatalogProgress(ProgressBar bar, Catalog.Progress p) {
@@ -2747,7 +2796,7 @@ public class MainActivity extends Activity {
         liveList.setVisibility(View.GONE);
         guidePane.setVisibility(View.GONE);
         stateBox.setVisibility(View.VISIBLE);
-        tvState.setText(Loc.t("Lokale Listen werden geladen …", "Loading local lists …"));
+        tvState.setText(Loc.s(R.string.m_loading_local_lists));
         btnRetry.setVisibility(View.GONE);
         updateCatalogProgressViews();
     }
@@ -2759,7 +2808,7 @@ public class MainActivity extends Activity {
     }
 
     private void scheduleAutoRefresh() {
-        if (destroyed || !ready) return;
+        if (destroyed || !ready || !resumed) return;
         ui.removeCallbacks(autoRefreshTask);
         long now = System.currentTimeMillis();
         long delay;
@@ -2786,7 +2835,7 @@ public class MainActivity extends Activity {
     }
 
     private void maybeAutoRefresh() {
-        if (destroyed || catalogRefreshing || prefs == null || !prefs.isLoggedIn()) return;
+        if (destroyed || !resumed || catalogRefreshing || prefs == null || !prefs.isLoggedIn()) return;
         if (Catalog.needsRefresh(this)) {
             if (!autoRefreshAllowed()) return;
             startCatalogRefresh(false);
@@ -2896,7 +2945,7 @@ public class MainActivity extends Activity {
         updateCatalogProgressViews();
         updateProgressStrip();
         if (manual && !catalogRefreshing) {
-            Toast.makeText(MainActivity.this, ok ? Loc.t("TV-Guide aktualisiert.", "TV guide updated.") : Loc.t("TV-Guide konnte nicht aktualisiert werden.", "TV guide could not be updated."),
+            Toast.makeText(MainActivity.this, ok ? Loc.s(R.string.m_tv_guide_updated) : Loc.s(R.string.m_tv_guide_could_not_be_updated),
                     ok ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
         }
         scheduleAutoRefresh();
@@ -2904,7 +2953,7 @@ public class MainActivity extends Activity {
 
     private void startCatalogRefresh(final boolean manual) {
         if (catalogRefreshing) {
-            if (manual) Toast.makeText(this, Loc.t("Aktualisierung läuft bereits …", "Update is already running …"), Toast.LENGTH_SHORT).show();
+            if (manual) Toast.makeText(this, Loc.s(R.string.m_update_is_already_running), Toast.LENGTH_SHORT).show();
             return;
         }
         if (prefs == null || !prefs.isLoggedIn()) return;
@@ -2917,7 +2966,7 @@ public class MainActivity extends Activity {
         updateCatalogLabel();
         startProgressTicker();
         updateProgressUi();
-        if (manual) Toast.makeText(this, Loc.t("Liste und TV-Guide werden aktualisiert …", "Updating lists and TV guide …"), Toast.LENGTH_SHORT).show();
+        if (manual) Toast.makeText(this, Loc.s(R.string.m_updating_lists_and_tv_guide), Toast.LENGTH_SHORT).show();
         exec.execute(() -> {
             final Catalog.RefreshResult res = Catalog.refreshAll(MainActivity.this, api, manual,
                     type -> {
@@ -2942,8 +2991,8 @@ public class MainActivity extends Activity {
                 }
                 if (!searchMode && tab <= TAB_SERIES && !Catalog.hasType(this, tab)) {
                     String msg = res.error.isEmpty()
-                            ? Loc.t("Die Listen konnten nicht geladen werden.", "The lists could not be loaded.")
-                            : Loc.t("Die Listen konnten nicht geladen werden.\n", "The lists could not be loaded.\n") + res.error;
+                            ? Loc.s(R.string.m_the_lists_could_not_be_loaded)
+                            : Loc.s(R.string.m_the_lists_could_not_be_loaded_n) + res.error;
                     showState(msg, true);
                 }
                 updateCatalogLabel();
@@ -2952,19 +3001,25 @@ public class MainActivity extends Activity {
                 tryResumeLastChannel();
                 if (manual) {
                     if (!res.error.isEmpty()) {
-                        Toast.makeText(MainActivity.this, Loc.t("Aktualisiert, mit Hinweis: ", "Updated, with a note: ") + res.error, Toast.LENGTH_LONG).show();
+                        Toast.makeText(MainActivity.this, Loc.s(R.string.m_updated_with_a_note) + res.error, Toast.LENGTH_LONG).show();
                     } else if (prefs.isDirect() && epgStartedForRefresh && (DirectEpg.isRefreshing() || !epgDoneForRefresh)) {
-                        Toast.makeText(MainActivity.this, Loc.t("Liste aktualisiert. TV-Guide wird im Hintergrund geladen …", "List updated. TV guide is loading in the background …"), Toast.LENGTH_SHORT).show();
+                        Toast.makeText(MainActivity.this, Loc.s(R.string.m_list_updated_tv_guide_is_loading_in), Toast.LENGTH_SHORT).show();
                     } else if (prefs.isDirect() && epgDoneForRefresh) {
                         Toast.makeText(MainActivity.this, DirectEpg.lastOk()
-                                ? Loc.t("Liste und TV-Guide aktualisiert.", "Lists and TV guide updated.")
-                                : Loc.t("Liste aktualisiert, TV-Guide konnte nicht geladen werden.", "List updated, TV guide could not be loaded."),
+                                ? Loc.s(R.string.m_lists_and_tv_guide_updated)
+                                : Loc.s(R.string.m_list_updated_tv_guide_could_not_be_l),
                                 DirectEpg.lastOk() ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
                     } else if (prefs.isDirect()) {
-                        Toast.makeText(MainActivity.this, Loc.t("Liste aktualisiert. TV-Guide ist aktuell.", "List updated. TV guide is up to date."), Toast.LENGTH_SHORT).show();
+                        Toast.makeText(MainActivity.this, Loc.s(R.string.m_list_updated_tv_guide_is_up_to_date), Toast.LENGTH_SHORT).show();
                     } else {
-                        Toast.makeText(MainActivity.this, Loc.t("Liste und TV-Guide aktualisiert.", "Lists and TV guide updated."), Toast.LENGTH_SHORT).show();
+                        Toast.makeText(MainActivity.this, Loc.s(R.string.m_lists_and_tv_guide_updated), Toast.LENGTH_SHORT).show();
                     }
+                }
+                if (!searchMode && tab <= TAB_SERIES && Catalog.hasType(this, tab)) {
+                    switchTab(tab);
+                } else if (!searchMode && tab == TAB_GUIDE && Catalog.hasType(this, Catalog.TYPE_LIVE)) {
+                    resetGuide();
+                    enterGuide();
                 }
                 scheduleAutoRefresh();
                 rerunPendingSearchIfNeeded();
@@ -2978,10 +3033,149 @@ public class MainActivity extends Activity {
         resetGuide();
     }
 
+    /** Shrinks the tab labels a little when a long translation would not fit on a narrow phone screen. */
+    private void fitHeaderTabs() {
+        if (header == null) return;
+        header.post(() -> {
+            if (destroyed || header.getWidth() <= 0) return;
+            final TextView[] tabs = {tabLive, tabVod, tabSeries, tabGuide, tabAccount};
+            float d = getResources().getDisplayMetrics().density;
+            int width = header.getWidth() - header.getPaddingLeft() - header.getPaddingRight();
+            int fixed = tvBrand.getMeasuredWidth() + btnSearch.getMeasuredWidth();
+            if (tvTag != null && tvTag.getVisibility() == View.VISIBLE) {
+                fixed += tvTag.getMeasuredWidth() + Math.round(8 * d);
+            }
+            if (btnSearch.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams slp = (ViewGroup.MarginLayoutParams) btnSearch.getLayoutParams();
+                fixed += slp.getMarginStart() + slp.getMarginEnd();
+            }
+            int tabSpace = width - fixed;
+            int pad = 0;
+            float textTotal = 0;
+            for (TextView tb : tabs) {
+                pad += tb.getPaddingLeft() + tb.getPaddingRight();
+                if (tb.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                    pad += ((ViewGroup.MarginLayoutParams) tb.getLayoutParams()).getMarginStart();
+                }
+                textTotal += tb.getPaint().measureText(tb.getText().toString());
+            }
+            if (tabSpace <= 0 || textTotal + pad <= tabSpace) return;
+            int newPad = Math.round(3 * d);
+            for (TextView tb : tabs) {
+                tb.setPadding(newPad, 0, newPad, 0);
+                if (tb.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                    ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) tb.getLayoutParams();
+                    lp.setMarginStart(0);
+                    tb.setLayoutParams(lp);
+                }
+            }
+            float avail = tabSpace - newPad * 2 * tabs.length;
+            if (avail <= 0) return;
+            if (textTotal > avail) {
+                float curSp = tabs[0].getTextSize() / getResources().getDisplayMetrics().scaledDensity;
+                float newSp = Math.max(8.5f, Math.min(curSp, curSp * avail / textTotal - 0.2f));
+                for (TextView tb : tabs) tb.setTextSize(newSp);
+            }
+        });
+    }
+
+    private void updateDisplayLabels() {
+        if (btnAccLanguage != null) btnAccLanguage.setText(Loc.s(R.string.acc_language, languageLabel(prefs.getAppLang())));
+        if (btnAccTheme != null) btnAccTheme.setText(Loc.s(R.string.acc_theme, themeLabel(prefs.getUiTheme())));
+        if (btnAccRecPre != null) btnAccRecPre.setText(Loc.s(R.string.acc_rec_pre, durationLabel(prefs.getRecPre())));
+        if (btnAccRecPost != null) btnAccRecPost.setText(Loc.s(R.string.acc_rec_post, durationLabel(prefs.getRecPost())));
+    }
+
+    private static String languageLabel(String code) {
+        if ("de".equals(code)) return Loc.s(R.string.lang_de);
+        if ("en".equals(code)) return Loc.s(R.string.lang_en);
+        if ("es".equals(code)) return Loc.s(R.string.lang_es);
+        if ("tr".equals(code)) return Loc.s(R.string.lang_tr);
+        if ("fr".equals(code)) return Loc.s(R.string.lang_fr);
+        if ("it".equals(code)) return Loc.s(R.string.lang_it);
+        if ("pt".equals(code)) return Loc.s(R.string.lang_pt);
+        if ("nl".equals(code)) return Loc.s(R.string.lang_nl);
+        if ("pl".equals(code)) return Loc.s(R.string.lang_pl);
+        if ("ru".equals(code)) return Loc.s(R.string.lang_ru);
+        if ("el".equals(code)) return Loc.s(R.string.lang_el);
+        return Loc.s(R.string.lang_system);
+    }
+
+    private static String themeLabel(String value) {
+        if ("light".equals(value)) return Loc.s(R.string.theme_light);
+        if ("dark".equals(value)) return Loc.s(R.string.theme_dark);
+        return Loc.s(R.string.theme_auto);
+    }
+
+    private static String durationLabel(int seconds) {
+        if (seconds >= 60) return Loc.s(R.string.dur_min, seconds / 60);
+        if (seconds > 0) return Loc.s(R.string.dur_sec, seconds);
+        return Loc.s(R.string.dur_off);
+    }
+
+    private void showLanguageDialog() {
+        final String[] codes = Loc.languages();
+        final String[] labels = new String[codes.length];
+        int checked = 0;
+        for (int i = 0; i < codes.length; i++) {
+            labels[i] = languageLabel(codes[i]);
+            if (codes[i].equals(prefs.getAppLang())) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.lang_dialog_title)
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    d.dismiss();
+                    String code = codes[which];
+                    if (!code.equals(prefs.getAppLang())) {
+                        prefs.setAppLang(code);
+                        recreate();
+                    }
+                })
+                .setNegativeButton(R.string.m_cancel, null)
+                .show();
+    }
+
+    private void showThemeDialog() {
+        final String[] values = {"auto", "light", "dark"};
+        final String[] labels = {themeLabel("auto"), themeLabel("light"), themeLabel("dark")};
+        int checked = 0;
+        String cur = prefs.getUiTheme();
+        for (int i = 0; i < values.length; i++) if (values[i].equals(cur)) checked = i;
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.theme_dialog_title)
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    d.dismiss();
+                    if (!values[which].equals(prefs.getUiTheme())) {
+                        prefs.setUiTheme(values[which]);
+                        recreate();
+                    }
+                })
+                .setNegativeButton(R.string.m_cancel, null)
+                .show();
+    }
+
+    private void showRecBufferDialog(final boolean pre) {
+        final int[] values = {0, 30, 60, 120, 300};
+        final String[] labels = {durationLabel(0), durationLabel(30), durationLabel(60), durationLabel(120), durationLabel(300)};
+        int cur = pre ? prefs.getRecPre() : prefs.getRecPost();
+        int checked = 0;
+        for (int i = 0; i < values.length; i++) if (values[i] == cur) checked = i;
+        new AlertDialog.Builder(this)
+                .setTitle(pre ? R.string.rec_pre_title : R.string.rec_post_title)
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    d.dismiss();
+                    if (pre) prefs.setRecPre(values[which]);
+                    else prefs.setRecPost(values[which]);
+                    updateDisplayLabels();
+                })
+                .setNegativeButton(R.string.m_cancel, null)
+                .show();
+    }
+
     private void updateComfortLabels() {
-        if (btnAccZapFav != null) btnAccZapFav.setText(Loc.t("Zappen nur durch Favoriten: ", "Zap only through favourites: ") + (prefs.isZapFavorites() ? Loc.t("An", "On") : Loc.t("Aus", "Off")));
-        if (btnAccResumeLast != null) btnAccResumeLast.setText(Loc.t("Letzten Sender beim Start fortsetzen: ", "Resume last channel on start: ") + (prefs.isResumeLastChannel() ? Loc.t("An", "On") : Loc.t("Aus", "Off")));
-        if (btnAccCountries != null) btnAccCountries.setText(Loc.t("Länder / Sprachen: ", "Countries / languages: ") + (countryFilter.isEmpty() ? Loc.t("Alle", "All") : joinCodes(countryFilter)));
+        if (btnAccZapFav != null) btnAccZapFav.setText(Loc.s(R.string.m_zap_only_through_favourites) + (prefs.isZapFavorites() ? Loc.s(R.string.m_on) : Loc.s(R.string.m_off)));
+        if (btnAccResumeLast != null) btnAccResumeLast.setText(Loc.s(R.string.m_resume_last_channel_on_start) + (prefs.isResumeLastChannel() ? Loc.s(R.string.m_on) : Loc.s(R.string.m_off)));
+        if (btnAccCountries != null) btnAccCountries.setText(Loc.s(R.string.m_countries_languages) + (countryFilter.isEmpty() ? Loc.s(R.string.m_all) : joinCodes(countryFilter)));
     }
 
     private void applyAccountLabels() {
@@ -2992,7 +3186,7 @@ public class MainActivity extends Activity {
         String exp = prefs.getExpires();
         ExpiryInfo expInfo = parseExpiry(exp);
         if (exp.isEmpty() || "null".equals(exp) || "unbegrenzt".equalsIgnoreCase(exp)) {
-            tvAccExpires.setText(Loc.t("Unbegrenzt", "Unlimited"));
+            tvAccExpires.setText(Loc.s(R.string.m_unlimited));
             tvAccExpires.setTextColor(getResources().getColor(R.color.text));
         } else if (expInfo != null && expInfo.daysLeft <= EXPIRY_WARN_DAYS) {
             tvAccExpires.setText(expInfo.displayDate + " · " + relativeExpiry(expInfo.daysLeft));
@@ -3005,19 +3199,19 @@ public class MainActivity extends Activity {
         String label;
         int color;
         if ("active".equals(status)) {
-            label = prefs.isDirect() ? Loc.t("Aktiv", "Active") : Loc.t("Aktiv / Freigegeben", "Active / approved");
+            label = prefs.isDirect() ? Loc.s(R.string.m_active_3) : Loc.s(R.string.m_active_approved);
             color = getResources().getColor(R.color.ok);
         } else if ("blocked".equals(status)) {
-            label = Loc.t("Gesperrt", "Blocked");
+            label = Loc.s(R.string.m_blocked);
             color = getResources().getColor(R.color.danger);
         } else if ("expired".equals(status)) {
-            label = Loc.t("Abgelaufen", "Expired");
+            label = Loc.s(R.string.m_expired);
             color = getResources().getColor(R.color.warn);
         } else if ("pending".equals(status)) {
-            label = Loc.t("Wartet auf Freigabe", "Waiting for approval");
+            label = Loc.s(R.string.m_waiting_for_approval);
             color = getResources().getColor(R.color.warn);
         } else {
-            label = Loc.t("Unbekannt", "Unknown");
+            label = Loc.s(R.string.m_unknown);
             color = getResources().getColor(R.color.muted);
         }
         tvAccStatus.setText(label);
@@ -3033,11 +3227,11 @@ public class MainActivity extends Activity {
             String srvText = prefs.getDirectHost();
             if (multiProviders) srvText = prefs.getProviderDisplayName(prefs.getActiveProviderIndex()) + "\n" + srvText;
             if (multi) {
-                srvText += Loc.t("\nServer ", "\nServer ") + (activeIdx + 1) + Loc.t(" von ", " of ") + servers.size()
-                        + Loc.t(" aktiv · bei Ausfall automatischer Wechsel", " active · automatic switch on failure");
+                srvText += Loc.s(R.string.m_nserver) + (activeIdx + 1) + Loc.s(R.string.m_of) + servers.size()
+                        + Loc.s(R.string.m_active_automatic_switch_on_failure);
             }
             tvAccServer.setText(srvText);
-            tvAccServerLabel.setText(multiProviders ? Loc.t("Anbieter / Server", "Provider / server") : (multi ? Loc.t("Anbieter-Adresse (mehrere Server)", "Provider address (several servers)") : Loc.t("Anbieter-Adresse", "Provider address")));
+            tvAccServerLabel.setText(multiProviders ? Loc.s(R.string.m_provider_server) : (multi ? Loc.s(R.string.m_provider_address_several_servers) : Loc.s(R.string.m_provider_address)));
             btnAccSwitchServer.setVisibility(multi ? View.VISIBLE : View.GONE);
             if (btnAccSwitchProvider != null) btnAccSwitchProvider.setVisibility(multiProviders ? View.VISIBLE : View.GONE);
             if (btnAccManageProviders != null) btnAccManageProviders.setVisibility(View.VISIBLE);
@@ -3048,27 +3242,23 @@ public class MainActivity extends Activity {
         }
         tvAccInfo.setText(prefs.isDirect()
                 ? "App: " + Config.APP_NAME + " " + Config.VERSION_NAME
-                + Loc.t("\nDirekter Zugang (Xtream Codes). Die Zugangsdaten bleiben nur auf diesem Gerät gespeichert.", "\nDirect access (Xtream Codes). The access data stays on this device only.")
+                + Loc.s(R.string.m_ndirect_access_xtream_codes_the_acce)
                 : "App: " + Config.APP_NAME + " " + Config.VERSION_NAME
-                + Loc.t("\nDie Zugangsdaten zum IPTV-Anbieter werden nur auf deinem Server verwaltet. Dieses Gerät speichert nur sein Sitzungs-Token.", "\nThe IPTV provider access data is managed only on your server. This device stores only its session token."));
+                + Loc.s(R.string.m_nthe_iptv_provider_access_data_is_ma));
 
         String pin = prefs.getPin();
         int hiddenCount = hiddenCats.size();
-        String hiddenInfo = hiddenCount > 0
-                ? (Loc.german()
-                ? (hiddenCount == 1 ? " · 1 Kategorie ausgeblendet" : " · " + hiddenCount + " Kategorien ausgeblendet")
-                : (hiddenCount == 1 ? " · 1 category hidden" : " · " + hiddenCount + " categories hidden"))
-                : "";
+        String hiddenInfo = hiddenCount > 0 ? Loc.s(R.string.hidden_cats_count, hiddenCount) : "";
         if (pin.isEmpty()) {
-            tvAccLock.setText(Loc.t("Aus", "Off") + hiddenInfo);
+            tvAccLock.setText(Loc.s(R.string.m_off) + hiddenInfo);
             tvAccLock.setTextColor(getResources().getColor(R.color.muted));
             btnAccLock.setVisibility(View.GONE);
         } else if (unlocked) {
-            tvAccLock.setText(Loc.t("Aktiv – für diese Sitzung entsperrt", "Active – unlocked for this session") + hiddenInfo);
+            tvAccLock.setText(Loc.s(R.string.m_active_unlocked_for_this_session) + hiddenInfo);
             tvAccLock.setTextColor(getResources().getColor(R.color.ok));
             btnAccLock.setVisibility(View.VISIBLE);
         } else {
-            tvAccLock.setText(Loc.t("Aktiv (Filme & Serien mit PIN geschützt)", "Active (movies & series protected by PIN)") + hiddenInfo);
+            tvAccLock.setText(Loc.s(R.string.m_active_movies_series_protected_by_pi) + hiddenInfo);
             tvAccLock.setTextColor(getResources().getColor(R.color.accent_light));
             btnAccLock.setVisibility(View.GONE);
         }
@@ -3076,7 +3266,7 @@ public class MainActivity extends Activity {
         btnAccPin.setVisibility(direct ? View.VISIBLE : View.GONE);
         btnAccHideCats.setVisibility(direct ? View.VISIBLE : View.GONE);
         btnAccRemovePin.setVisibility(direct && !pin.isEmpty() ? View.VISIBLE : View.GONE);
-        if (direct) btnAccPin.setText(pin.isEmpty() ? Loc.t("PIN setzen", "Set PIN") : Loc.t("PIN ändern", "Change PIN"));
+        if (direct) btnAccPin.setText(pin.isEmpty() ? Loc.s(R.string.m_set_pin) : Loc.s(R.string.m_change_pin));
     }
 
     private void refreshPing(final boolean announce) {
@@ -3103,7 +3293,7 @@ public class MainActivity extends Activity {
                     final List<String> newHidden = prefs.getHiddenCats();
                     final boolean policyChanged = !oldPin.equals(prefs.getPin()) || !oldHidden.equals(newHidden);
                     if (announce) ui.post(() -> {
-                        if (!destroyed) Toast.makeText(MainActivity.this, Loc.t("Konto ist aktiv.", "Account is active."), Toast.LENGTH_SHORT).show();
+                        if (!destroyed) Toast.makeText(MainActivity.this, Loc.s(R.string.m_account_is_active), Toast.LENGTH_SHORT).show();
                     });
                     ui.post(() -> {
                         if (destroyed) return;
@@ -3119,7 +3309,7 @@ public class MainActivity extends Activity {
                         maybeShowExpiryWarning(null);
                     });
                 } else {
-                    final String msg = r.optString("message", Loc.t("Die Freigabe für dieses Gerät ist nicht mehr aktiv.", "The approval for this device is no longer active."));
+                    final String msg = r.optString("message", Loc.s(R.string.m_the_approval_for_this_device_is_no_l));
                     ui.post(() -> {
                         if (!destroyed) sessionLost(msg);
                     });
@@ -3133,7 +3323,7 @@ public class MainActivity extends Activity {
                     });
                 } else if (announce) {
                     ui.post(() -> {
-                        if (!destroyed) Toast.makeText(MainActivity.this, Loc.t("Server nicht erreichbar.", "Server not reachable."), Toast.LENGTH_SHORT).show();
+                        if (!destroyed) Toast.makeText(MainActivity.this, Loc.s(R.string.m_server_not_reachable), Toast.LENGTH_SHORT).show();
                     });
                 }
             }
@@ -3170,7 +3360,7 @@ public class MainActivity extends Activity {
     private void changeServerDialog() {
         if (prefs.isDirect()) {
             if (catalogRefreshing || Catalog.isRefreshing()) {
-                Toast.makeText(this, Loc.t("Bitte warten, die Listen werden noch geladen …", "Please wait, the lists are still loading …"), Toast.LENGTH_LONG).show();
+                Toast.makeText(this, Loc.s(R.string.m_please_wait_the_lists_are_still_load), Toast.LENGTH_LONG).show();
                 return;
             }
             Intent i = new Intent(this, ActivationActivity.class);
@@ -3188,13 +3378,13 @@ public class MainActivity extends Activity {
         box.setPadding(pad, pad / 2, pad, 0);
         box.addView(et, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle(Loc.t("Server-Adresse", "Server address"))
-                .setMessage(Loc.t("Nach dem Wechsel wird das Gerät auf dem neuen Server neu angemeldet.", "After the change the device signs in again on the new server."))
+                .setTitle(Loc.s(R.string.m_server_address))
+                .setMessage(Loc.s(R.string.m_after_the_change_the_device_signs_in))
                 .setView(box)
-                .setPositiveButton(Loc.t("Speichern", "Save"), (d, w) -> {
+                .setPositiveButton(Loc.s(R.string.m_save), (d, w) -> {
                     String base = Api.normalizeBase(et.getText().toString());
                     if (base.isEmpty()) {
-                        Toast.makeText(MainActivity.this, Loc.t("Bitte eine gültige Adresse eingeben.", "Please enter a valid address."), Toast.LENGTH_LONG).show();
+                        Toast.makeText(MainActivity.this, Loc.s(R.string.m_please_enter_a_valid_address), Toast.LENGTH_LONG).show();
                         return;
                     }
                     prefs.setServer(base);
@@ -3207,7 +3397,7 @@ public class MainActivity extends Activity {
                     startActivity(i);
                     finish();
                 })
-                .setNegativeButton(Loc.t("Abbrechen", "Cancel"), null)
+                .setNegativeButton(Loc.s(R.string.m_cancel), null)
                 .show();
         focusPositiveOnDpad(dlg, et);
     }
@@ -3222,15 +3412,15 @@ public class MainActivity extends Activity {
         CharSequence[] items = new CharSequence[providers.size()];
         for (int i = 0; i < providers.size(); i++) {
             Prefs.Provider p = providers.get(i);
-            String name = prefs.getProviderDisplayName(i) + (i == active ? Loc.t("  (aktiv)", "  (active)") : "");
+            String name = prefs.getProviderDisplayName(i) + (i == active ? Loc.s(R.string.m_active) : "");
             String srv = p.servers.isEmpty() ? "" : p.servers.get(p.active).host + " · " + p.servers.get(p.active).user
-                    + Loc.t("\nServer ", "\nServer ") + (p.active + 1) + Loc.t(" von ", " of ") + p.servers.size() + Loc.t(" aktiv", " active");
+                    + Loc.s(R.string.m_nserver) + (p.active + 1) + Loc.s(R.string.m_of) + p.servers.size() + Loc.s(R.string.m_active_2);
             items[i] = name + "\n" + srv;
         }
         new AlertDialog.Builder(this)
-                .setTitle(Loc.t("Anbieter wechseln", "Switch provider"))
+                .setTitle(Loc.s(R.string.m_switch_provider))
                 .setItems(items, (d, which) -> switchDirectProvider(which))
-                .setNegativeButton(Loc.t("Abbrechen", "Cancel"), null)
+                .setNegativeButton(Loc.s(R.string.m_cancel), null)
                 .show();
     }
 
@@ -3239,11 +3429,11 @@ public class MainActivity extends Activity {
         final List<Prefs.Provider> providers = prefs.getProviders();
         if (idx < 0 || idx >= providers.size()) return;
         if (idx == prefs.getActiveProviderIndex()) {
-            Toast.makeText(this, prefs.getProviderDisplayName(idx) + Loc.t(" ist bereits aktiv.", " is already active."), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, prefs.getProviderDisplayName(idx) + Loc.s(R.string.m_is_already_active), Toast.LENGTH_SHORT).show();
             return;
         }
         if (serverSwitchBusy || catalogRefreshing || Catalog.isRefreshing()) {
-            Toast.makeText(this, Loc.t("Bitte warten, die App arbeitet noch …", "Please wait, the app is still busy …"), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Loc.s(R.string.m_please_wait_the_app_is_still_busy), Toast.LENGTH_SHORT).show();
             return;
         }
         final Prefs.Provider target = providers.get(idx);
@@ -3255,7 +3445,7 @@ public class MainActivity extends Activity {
         int start = Math.max(0, Math.min(target.active, n - 1));
         for (int k = 0; k < n; k++) order[k] = (start + k) % n;
         serverSwitchBusy = true;
-        Toast.makeText(this, label + Loc.t(" wird geprüft …", " is being checked …"), Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, label + Loc.s(R.string.m_is_being_checked), Toast.LENGTH_SHORT).show();
         exec.execute(() -> {
             int ok = -1;
             String lastErr = null;
@@ -3284,21 +3474,21 @@ public class MainActivity extends Activity {
                     }
                 }
                 if (!same) {
-                    Toast.makeText(MainActivity.this, Loc.t("Die Anbieterliste hat sich geändert. Bitte erneut wählen.", "The provider list has changed. Please choose again."), Toast.LENGTH_LONG).show();
+                    Toast.makeText(MainActivity.this, Loc.s(R.string.m_the_provider_list_has_changed_please_2), Toast.LENGTH_LONG).show();
                     return;
                 }
                 if (okIdx < 0) {
-                    Toast.makeText(MainActivity.this, label + Loc.t(" nicht nutzbar: ", " not usable: ") + errText, Toast.LENGTH_LONG).show();
+                    Toast.makeText(MainActivity.this, label + Loc.s(R.string.m_not_usable) + errText, Toast.LENGTH_LONG).show();
                     return;
                 }
                 if (catalogRefreshing || Catalog.isRefreshing()) {
-                    Toast.makeText(MainActivity.this, Loc.t("Bitte warten, die App arbeitet noch …", "Please wait, the app is still busy …"), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, Loc.s(R.string.m_please_wait_the_app_is_still_busy), Toast.LENGTH_SHORT).show();
                     return;
                 }
                 boolean changed = prefs.switchActiveProvider(idx, okIdx);
                 if (!changed) return;
                 Api.clearCache(MainActivity.this);
-                Toast.makeText(MainActivity.this, label + Loc.t(" ist jetzt aktiv (Server ", " is now active (server ") + (okIdx + 1) + Loc.t(" von ", " of ") + targetServers.size() + ").", Toast.LENGTH_SHORT).show();
+                Toast.makeText(MainActivity.this, label + Loc.s(R.string.m_is_now_active_server) + (okIdx + 1) + Loc.s(R.string.m_of) + targetServers.size() + ").", Toast.LENGTH_SHORT).show();
                 // Fresh task: reload lists, TV guide, favourites and all labels for the new provider.
                 Intent m = new Intent(MainActivity.this, MainActivity.class);
                 m.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
@@ -3316,12 +3506,12 @@ public class MainActivity extends Activity {
         CharSequence[] items = new CharSequence[servers.size()];
         for (int i = 0; i < servers.size(); i++) {
             Prefs.DirectServer s = servers.get(i);
-            items[i] = "Server " + (i + 1) + (i == active ? Loc.t("  (aktiv)", "  (active)") : "") + "\n" + s.host + " · " + s.user;
+            items[i] = Loc.s(R.string.m_server) + (i + 1) + (i == active ? Loc.s(R.string.m_active) : "") + "\n" + s.host + " · " + s.user;
         }
         new AlertDialog.Builder(this)
-                .setTitle(Loc.t("Server wechseln", "Switch server"))
+                .setTitle(Loc.s(R.string.m_switch_server))
                 .setItems(items, (d, which) -> switchDirectServer(which))
-                .setNegativeButton(Loc.t("Abbrechen", "Cancel"), null)
+                .setNegativeButton(Loc.s(R.string.m_cancel), null)
                 .show();
     }
 
@@ -3330,16 +3520,16 @@ public class MainActivity extends Activity {
         final List<Prefs.DirectServer> servers = prefs.getDirectServers();
         if (idx < 0 || idx >= servers.size()) return;
         if (idx == prefs.getDirectActiveIndex()) {
-            Toast.makeText(this, "Server " + (idx + 1) + Loc.t(" ist bereits aktiv.", " is already active."), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Loc.s(R.string.m_server) + (idx + 1) + Loc.s(R.string.m_is_already_active), Toast.LENGTH_SHORT).show();
             return;
         }
         if (serverSwitchBusy || catalogRefreshing || Catalog.isRefreshing()) {
-            Toast.makeText(this, Loc.t("Bitte warten, die App arbeitet noch …", "Please wait, the app is still busy …"), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Loc.s(R.string.m_please_wait_the_app_is_still_busy), Toast.LENGTH_SHORT).show();
             return;
         }
         final Prefs.DirectServer s = servers.get(idx);
         serverSwitchBusy = true;
-        Toast.makeText(this, "Server " + (idx + 1) + Loc.t(" wird geprüft …", " is being checked …"), Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, Loc.s(R.string.m_server) + (idx + 1) + Loc.s(R.string.m_is_being_checked), Toast.LENGTH_SHORT).show();
         exec.execute(() -> {
             try {
                 Api.testDirectLogin(s.host, s.user, s.pass);
@@ -3348,7 +3538,7 @@ public class MainActivity extends Activity {
                     if (destroyed) return;
                     List<Prefs.DirectServer> now = prefs.getDirectServers();
                     if (idx >= now.size() || !now.get(idx).sameAccount(s)) {
-                        Toast.makeText(this, Loc.t("Die Serverliste hat sich geändert. Bitte erneut wählen.", "The server list has changed. Please choose again."), Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, Loc.s(R.string.m_the_server_list_has_changed_please_c), Toast.LENGTH_LONG).show();
                         return;
                     }
                     api.selectDirectServer(idx);
@@ -3359,13 +3549,13 @@ public class MainActivity extends Activity {
                     updateCatalogLabel();
                     if (Catalog.hasType(MainActivity.this, Catalog.TYPE_LIVE)) startEpgBackground(true);
                     if (Catalog.needsRefresh(MainActivity.this)) startCatalogRefresh(false);
-                    Toast.makeText(MainActivity.this, "Server " + (idx + 1) + Loc.t(" ist jetzt aktiv.", " is now active."), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, Loc.s(R.string.m_server) + (idx + 1) + Loc.s(R.string.m_is_now_active), Toast.LENGTH_SHORT).show();
                     refreshPing(false);
                 });
             } catch (final Exception e) {
                 ui.post(() -> {
                     serverSwitchBusy = false;
-                    if (!destroyed) Toast.makeText(MainActivity.this, "Server " + (idx + 1) + Loc.t(" nicht nutzbar: ", " not usable: ") + errorText(e), Toast.LENGTH_LONG).show();
+                    if (!destroyed) Toast.makeText(MainActivity.this, Loc.s(R.string.m_server) + (idx + 1) + Loc.s(R.string.m_not_usable) + errorText(e), Toast.LENGTH_LONG).show();
                 });
             }
         });
@@ -3378,8 +3568,8 @@ public class MainActivity extends Activity {
         int n = servers.size();
         if (n < 2) return;
         int active = activeIndex >= 0 && activeIndex < n ? activeIndex : prefs.getDirectActiveIndex();
-        String which = "Server " + (active + 1) + Loc.t(" von ", " of ") + n;
-        Toast.makeText(this, which + Loc.t(" ist jetzt aktiv (automatischer Wechsel).", " is now active (automatic switch)."), Toast.LENGTH_LONG).show();
+        String which = Loc.s(R.string.m_server) + (active + 1) + Loc.s(R.string.m_of) + n;
+        Toast.makeText(this, which + Loc.s(R.string.m_is_now_active_automatic_switch), Toast.LENGTH_LONG).show();
         // Show the user name of the new active server right away; the next ping fills the details.
         prefs.setDevName("");
         Api.clearEpgCache(this);
@@ -3432,16 +3622,16 @@ public class MainActivity extends Activity {
 
     private void changePinDialog() {
         if (!prefs.getPin().isEmpty()) {
-            final EditText et = newPinField(Loc.t("Aktuelle PIN", "Current PIN"));
+            final EditText et = newPinField(Loc.s(R.string.m_current_pin));
             AlertDialog dlg = new AlertDialog.Builder(this)
-                    .setTitle(Loc.t("PIN ändern", "Change PIN"))
-                    .setMessage(Loc.t("Gib zuerst die aktuelle PIN ein.", "First enter the current PIN."))
+                    .setTitle(Loc.s(R.string.m_change_pin))
+                    .setMessage(Loc.s(R.string.m_first_enter_the_current_pin))
                     .setView(wrapPin(et))
-                    .setPositiveButton(Loc.t("Weiter", "Next"), (d, w) -> {
+                    .setPositiveButton(Loc.s(R.string.m_next), (d, w) -> {
                         if (prefs.getPin().equals(et.getText().toString().trim())) newPinDialog();
-                        else Toast.makeText(this, Loc.t("Falsche PIN.", "Wrong PIN."), Toast.LENGTH_SHORT).show();
+                        else Toast.makeText(this, Loc.s(R.string.m_wrong_pin), Toast.LENGTH_SHORT).show();
                     })
-                    .setNegativeButton(Loc.t("Abbrechen", "Cancel"), null)
+                    .setNegativeButton(Loc.s(R.string.m_cancel), null)
                     .show();
             focusPositiveOnDpad(dlg, et);
             return;
@@ -3450,15 +3640,15 @@ public class MainActivity extends Activity {
     }
 
     private void newPinDialog() {
-        final EditText et = newPinField(Loc.t("Neue PIN (4–6 Ziffern)", "New PIN (4–6 digits)"));
+        final EditText et = newPinField(Loc.s(R.string.m_new_pin_4_6_digits));
         AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle(Loc.t("PIN setzen", "Set PIN"))
-                .setMessage(Loc.t("Die PIN schützt Filme und Serien und die ausgeblendeten Kategorien, bis sie eingegeben wird.", "The PIN protects movies, series and the hidden categories until it is entered."))
+                .setTitle(Loc.s(R.string.m_set_pin))
+                .setMessage(Loc.s(R.string.m_the_pin_protects_movies_series_and_t))
                 .setView(wrapPin(et))
-                .setPositiveButton(Loc.t("Speichern", "Save"), (d, w) -> {
+                .setPositiveButton(Loc.s(R.string.m_save), (d, w) -> {
                     String pin = validPin(et.getText().toString());
                     if (pin == null) {
-                        Toast.makeText(this, Loc.t("Bitte 4 bis 6 Ziffern eingeben.", "Please enter 4 to 6 digits."), Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, Loc.s(R.string.m_please_enter_4_to_6_digits), Toast.LENGTH_LONG).show();
                         return;
                     }
                     prefs.setLocalPin(pin);
@@ -3467,22 +3657,22 @@ public class MainActivity extends Activity {
                     hiddenCats = prefs.getHiddenCats();
                     resetGuide();
                     applyAccountLabels();
-                    Toast.makeText(this, Loc.t("PIN gespeichert.", "PIN saved."), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, Loc.s(R.string.m_pin_saved), Toast.LENGTH_SHORT).show();
                 })
-                .setNegativeButton(Loc.t("Abbrechen", "Cancel"), null)
+                .setNegativeButton(Loc.s(R.string.m_cancel), null)
                 .show();
         focusPositiveOnDpad(dlg, et);
     }
 
     private void removePinDialog() {
-        final EditText et = newPinField(Loc.t("PIN", "PIN"));
+        final EditText et = newPinField(Loc.s(R.string.m_pin));
         AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle(Loc.t("PIN entfernen", "Remove PIN"))
-                .setMessage(Loc.t("Gib die aktuelle PIN ein. Danach sind Filme, Serien und alle Kategorien wieder frei.", "Enter the current PIN. After that, movies, series and all categories are unlocked again."))
+                .setTitle(Loc.s(R.string.m_remove_pin))
+                .setMessage(Loc.s(R.string.m_enter_the_current_pin_after_that_mov))
                 .setView(wrapPin(et))
-                .setPositiveButton(Loc.t("Entfernen", "Remove"), (d, w) -> {
+                .setPositiveButton(Loc.s(R.string.m_remove), (d, w) -> {
                     if (!prefs.getPin().equals(et.getText().toString().trim())) {
-                        Toast.makeText(this, Loc.t("Falsche PIN.", "Wrong PIN."), Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, Loc.s(R.string.m_wrong_pin), Toast.LENGTH_SHORT).show();
                         return;
                     }
                     prefs.setLocalPin("");
@@ -3493,9 +3683,9 @@ public class MainActivity extends Activity {
                     resetGuide();
                     applyAccountLabels();
                     btnAccPin.post(() -> { if (!destroyed) btnAccPin.requestFocus(); });
-                    Toast.makeText(this, Loc.t("Kindersicherung entfernt.", "Parental lock removed."), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, Loc.s(R.string.m_parental_lock_removed), Toast.LENGTH_SHORT).show();
                 })
-                .setNegativeButton(Loc.t("Abbrechen", "Cancel"), null)
+                .setNegativeButton(Loc.s(R.string.m_cancel), null)
                 .show();
         focusPositiveOnDpad(dlg, et);
     }
@@ -3503,8 +3693,12 @@ public class MainActivity extends Activity {
     /** Lets the user hide live, movie and series categories on this device (direct mode). */
     private void chooseHiddenCatsDialog() {
         if (prefs.getPin().isEmpty()) {
-            Toast.makeText(this, Loc.t("Bitte zuerst eine PIN setzen.", "Please set a PIN first."), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, Loc.s(R.string.m_please_set_a_pin_first), Toast.LENGTH_LONG).show();
             newPinDialog();
+            return;
+        }
+        if (lockActive() && !unlocked) {
+            askPin(TAB_ACCOUNT, this::chooseHiddenCatsDialog);
             return;
         }
         final String base = prefs.getServer();
@@ -3512,7 +3706,7 @@ public class MainActivity extends Activity {
         exec.execute(() -> {
             final ArrayList<String> values = new ArrayList<>();
             final ArrayList<String> labels = new ArrayList<>();
-            String[] names = {Loc.t("Live", "Live"), Loc.t("Filme", "Movies"), Loc.t("Serien", "Series")};
+            String[] names = {Loc.s(R.string.m_live), Loc.s(R.string.m_movies), Loc.s(R.string.m_series)};
             String[] prefixes = {"live", "vod", "series"};
             for (int t = 0; t < 3; t++) {
                 try {
@@ -3536,15 +3730,15 @@ public class MainActivity extends Activity {
             ui.post(() -> {
                 if (destroyed) return;
                 if (values.isEmpty()) {
-                    Toast.makeText(MainActivity.this, Loc.t("Keine Kategorien gefunden.", "No categories found."), Toast.LENGTH_LONG).show();
+                    Toast.makeText(MainActivity.this, Loc.s(R.string.m_no_categories_found), Toast.LENGTH_LONG).show();
                     return;
                 }
                 final boolean[] checked = new boolean[values.size()];
                 for (int i = 0; i < values.size(); i++) checked[i] = hiddenCats.contains(values.get(i));
                 new AlertDialog.Builder(MainActivity.this)
-                        .setTitle(Loc.t("Kategorien ausblenden", "Hide categories"))
+                        .setTitle(Loc.s(R.string.m_hide_categories))
                         .setMultiChoiceItems(labels.toArray(new String[0]), checked, (d, which, isChecked) -> checked[which] = isChecked)
-                        .setPositiveButton(Loc.t("Speichern", "Save"), (d, w) -> {
+                        .setPositiveButton(Loc.s(R.string.m_save), (d, w) -> {
                             ArrayList<String> sel = new ArrayList<>();
                             for (int i = 0; i < values.size(); i++) if (checked[i]) sel.add(values.get(i));
                             prefs.setLocalHiddenCats(sel);
@@ -3553,13 +3747,11 @@ public class MainActivity extends Activity {
                             applyAccountLabels();
                             Toast.makeText(MainActivity.this,
                                     sel.isEmpty()
-                                            ? Loc.t("Alle Kategorien sind sichtbar.", "All categories are visible.")
-                                            : (Loc.german()
-                                            ? (sel.size() == 1 ? "1 Kategorie ausgeblendet." : sel.size() + " Kategorien ausgeblendet.")
-                                            : (sel.size() == 1 ? "1 category hidden." : sel.size() + " categories hidden.")),
+                                            ? Loc.s(R.string.m_all_categories_are_visible)
+                                            : Loc.s(R.string.hidden_cats_count_toast, sel.size()),
                                     Toast.LENGTH_SHORT).show();
                         })
-                        .setNegativeButton(Loc.t("Abbrechen", "Cancel"), null)
+                        .setNegativeButton(Loc.s(R.string.m_cancel), null)
                         .show();
             });
         });
@@ -3586,13 +3778,13 @@ public class MainActivity extends Activity {
     }
 
     private static String countryLabel(String code, int count) {
-        return code + "  ·  " + String.format(numLocale(), "%,d", count) + (Loc.german() ? " Einträge" : (count == 1 ? " entry" : " entries"));
+        return code + "  ·  " + Loc.s(R.string.entries_count, String.format(numLocale(), "%,d", count));
     }
 
     private void updateSearchCountryLabel() {
         if (btnSearchCountry == null) return;
         ArrayList<String> eff = effectiveSearchCountries();
-        btnSearchCountry.setText(eff.isEmpty() ? Loc.t("Land: Alle", "Country: All") : Loc.t("Land: ", "Country: ") + joinCodes(eff));
+        btnSearchCountry.setText(eff.isEmpty() ? Loc.s(R.string.m_country_all) : Loc.s(R.string.m_country) + joinCodes(eff));
     }
 
     /** Search: choose one or more countries for this search (only countries allowed in Konto). */
@@ -3611,7 +3803,7 @@ public class MainActivity extends Activity {
             ui.post(() -> {
                 if (destroyed || !searchMode) return;
                 if (codes.isEmpty()) {
-                    Toast.makeText(MainActivity.this, Loc.t("Keine Länder-Kürzel in den Listen gefunden.", "No country codes found in the lists."), Toast.LENGTH_LONG).show();
+                    Toast.makeText(MainActivity.this, Loc.s(R.string.m_no_country_codes_found_in_the_lists), Toast.LENGTH_LONG).show();
                     return;
                 }
                 final boolean[] checked = new boolean[codes.size()];
@@ -3620,16 +3812,16 @@ public class MainActivity extends Activity {
                 }
                 new AlertDialog.Builder(MainActivity.this)
                         .setTitle(countryFilter.isEmpty()
-                                ? Loc.t("Land in der Suche (nichts wählen = alle)", "Country in the search (nothing selected = all)")
-                                : Loc.t("Land in der Suche (nichts wählen = Konto-Länder)", "Country in the search (nothing selected = account countries)"))
+                                ? Loc.s(R.string.m_country_in_the_search_nothing_select)
+                                : Loc.s(R.string.m_country_in_the_search_nothing_select_2))
                         .setMultiChoiceItems(labels.toArray(new String[0]), checked, (d, which, isChecked) -> checked[which] = isChecked)
                         .setPositiveButton("OK", (d, w) -> applySearchCountries(codes, checked))
-                        .setNeutralButton(Loc.t("Alle", "All"), (d, w) -> {
+                        .setNeutralButton(Loc.s(R.string.m_all), (d, w) -> {
                             searchCountries.clear();
                             updateSearchCountryLabel();
                             rerunSearchIfPossible();
                         })
-                        .setNegativeButton(Loc.t("Abbrechen", "Cancel"), null)
+                        .setNegativeButton(Loc.s(R.string.m_cancel), null)
                         .show();
             });
         });
@@ -3656,7 +3848,7 @@ public class MainActivity extends Activity {
             ui.post(() -> {
                 if (destroyed) return;
                 if (all.isEmpty()) {
-                    Toast.makeText(MainActivity.this, Loc.t("Keine Länder-Kürzel gefunden. Erkannt werden Namen wie „DE|Sender“. ", "No country codes found. Names like “DE|Channel” are recognised. "), Toast.LENGTH_LONG).show();
+                    Toast.makeText(MainActivity.this, Loc.s(R.string.m_no_country_codes_found_names_like_de), Toast.LENGTH_LONG).show();
                     return;
                 }
                 final String[] codes = all.keySet().toArray(new String[0]);
@@ -3667,17 +3859,17 @@ public class MainActivity extends Activity {
                 final boolean[] checked = new boolean[codes.length];
                 for (int i = 0; i < codes.length; i++) checked[i] = countryFilter.contains(codes[i]);
                 new AlertDialog.Builder(MainActivity.this)
-                        .setTitle(Loc.t("Länder / Sprachen anzeigen (nichts wählen = alle)", "Show countries / languages (nothing selected = all)"))
+                        .setTitle(Loc.s(R.string.m_show_countries_languages_nothing_sel))
                         .setMultiChoiceItems(labels, checked, (d, which, isChecked) -> checked[which] = isChecked)
-                        .setPositiveButton(Loc.t("Speichern", "Save"), (d, w) -> {
+                        .setPositiveButton(Loc.s(R.string.m_save), (d, w) -> {
                             ArrayList<String> sel = new ArrayList<>();
                             for (int i = 0; i < codes.length; i++) if (checked[i]) sel.add(codes[i]);
                             applyCountryFilter(sel, sel.isEmpty()
-                                    ? Loc.t("Alle Länder werden angezeigt.", "All countries are shown.")
-                                    : Loc.t("Angezeigt werden: ", "Shown: ") + joinCodes(sel));
+                                    ? Loc.s(R.string.m_all_countries_are_shown)
+                                    : Loc.s(R.string.m_shown) + joinCodes(sel));
                         })
-                        .setNeutralButton(Loc.t("Alle", "All"), (d, w) -> applyCountryFilter(new ArrayList<>(), Loc.t("Alle Länder werden angezeigt.", "All countries are shown.")))
-                        .setNegativeButton(Loc.t("Abbrechen", "Cancel"), null)
+                        .setNeutralButton(Loc.s(R.string.m_all), (d, w) -> applyCountryFilter(new ArrayList<>(), Loc.s(R.string.m_all_countries_are_shown)))
+                        .setNegativeButton(Loc.s(R.string.m_cancel), null)
                         .show();
             });
         });
@@ -3754,17 +3946,17 @@ public class MainActivity extends Activity {
             final String fp = path;
             ui.post(() -> {
                 if (!destroyed) Toast.makeText(MainActivity.this,
-                        fp.isEmpty() ? Loc.t("Sicherung fehlgeschlagen.", "Backup failed.") : Loc.t("Sicherung gespeichert:\n", "Backup saved:\n") + fp, Toast.LENGTH_LONG).show();
+                        fp.isEmpty() ? Loc.s(R.string.m_backup_failed) : Loc.s(R.string.m_backup_saved_n) + fp, Toast.LENGTH_LONG).show();
             });
         });
     }
 
     private void confirmImportDialog() {
         new AlertDialog.Builder(this)
-                .setTitle(Loc.t("Daten wiederherstellen", "Restore data"))
-                .setMessage(Loc.t("Vorhandene Favoriten, Merkliste, Fortschritt und Erinnerungen werden durch die Sicherung ersetzt. Die PIN bleibt unverändert.", "Existing favourites, watchlist, progress and reminders are replaced by the backup. The PIN stays unchanged."))
-                .setPositiveButton(Loc.t("Datei wählen", "Choose file"), (d, w) -> pickImportFile())
-                .setNegativeButton(Loc.t("Abbrechen", "Cancel"), null)
+                .setTitle(Loc.s(R.string.m_restore_data))
+                .setMessage(Loc.s(R.string.m_existing_favourites_watchlist_progre))
+                .setPositiveButton(Loc.s(R.string.m_choose_file), (d, w) -> pickImportFile())
+                .setNegativeButton(Loc.s(R.string.m_cancel), null)
                 .show();
     }
 
@@ -3800,7 +3992,7 @@ public class MainActivity extends Activity {
             ui.post(() -> {
                 if (destroyed) return;
                 if (fmissing) {
-                    Toast.makeText(MainActivity.this, Loc.t("Kein Dateiauswahl-Dialog auf diesem Gerät. Sichere die Daten zuerst mit „Daten sichern“ im App-Ordner.", "No file picker on this device. First save the data with “Export data” in the app folder."), Toast.LENGTH_LONG).show();
+                    Toast.makeText(MainActivity.this, Loc.s(R.string.m_no_file_picker_on_this_device_first), Toast.LENGTH_LONG).show();
                 } else {
                     applyImport(fobj);
                 }
@@ -3828,7 +4020,7 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) { }
                 final boolean fok = ok;
                 ui.post(() -> {
-                    if (!destroyed) Toast.makeText(MainActivity.this, fok ? Loc.t("Sicherung gespeichert.", "Backup saved.") : Loc.t("Sicherung fehlgeschlagen.", "Backup failed."), Toast.LENGTH_SHORT).show();
+                    if (!destroyed) Toast.makeText(MainActivity.this, fok ? Loc.s(R.string.m_backup_saved) : Loc.s(R.string.m_backup_failed), Toast.LENGTH_SHORT).show();
                 });
             });
         } else if (requestCode == REQ_IMPORT) {
@@ -3853,7 +4045,7 @@ public class MainActivity extends Activity {
             byte[] buf = new byte[8192];
             int n;
             while ((n = in.read(buf)) > 0) {
-                if (bos.size() + n > MAX_BACKUP_BYTES) throw new IOException(Loc.t("Sicherungsdatei zu groß", "Backup file too large"));
+                if (bos.size() + n > MAX_BACKUP_BYTES) throw new IOException(Loc.s(R.string.m_backup_file_too_large));
                 bos.write(buf, 0, n);
             }
             return new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
@@ -3864,7 +4056,7 @@ public class MainActivity extends Activity {
 
     private void applyImport(JSONObject o) {
         if (o == null || (!o.has("favorites") && !o.has("watchlist") && !o.has("progress") && !o.has("reminders"))) {
-            Toast.makeText(this, Loc.t("Diese Datei ist keine NovaTV-Sicherung.", "This file is not a NovaTV backup."), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, Loc.s(R.string.m_this_file_is_not_a_novatv_backup), Toast.LENGTH_LONG).show();
             return;
         }
         // Remove alarms of the previous reminders before replacing them with the imported ones.
@@ -3873,17 +4065,18 @@ public class MainActivity extends Activity {
                 Reminders.cancel(this, r.optString("cid", ""), r.optLong("s", 0));
             }
         } catch (Throwable ignored) { }
-        int[] c = prefs.importBackup(o);
+        boolean importHidden = !lockActive() || unlocked;
+        int[] c = prefs.importBackup(o, importHidden);
         try { Reminders.rescheduleAll(this); } catch (Throwable ignored) { }
-        hiddenCats = prefs.getHiddenCats();
+        if (importHidden) hiddenCats = prefs.getHiddenCats();
         unlocked = false;
         pinFails = 0;
         resetGuide();
         catsMem.clear();
         applyAccountLabels();
-        Toast.makeText(this, Loc.t("Wiederhergestellt: ", "Restored: ") + c[0] + Loc.t(" Favoriten, ", " favourites, ")
-                + c[1] + Loc.t(" Merkliste, ", " watchlist, ") + c[2] + Loc.t(" Fortschritt, ", " progress, ")
-                + c[3] + Loc.t(" Erinnerungen.", " reminders."), Toast.LENGTH_LONG).show();
+        Toast.makeText(this, Loc.s(R.string.m_restored) + c[0] + Loc.s(R.string.m_favourites_2)
+                + c[1] + Loc.s(R.string.m_watchlist_2) + c[2] + Loc.s(R.string.m_progress)
+                + c[3] + Loc.s(R.string.m_reminders_2), Toast.LENGTH_LONG).show();
     }
 
     // ---------------------------------------------------------------- update
@@ -3924,28 +4117,27 @@ public class MainActivity extends Activity {
         box.setPadding(pad, pad / 2, pad, 0);
         box.addView(et, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle(Loc.t("Update-Adresse", "Update address"))
-                .setMessage(Loc.t("Adresse der version.json für Updates ohne Server, z. B. https://…/releases/latest/download/version.json. Die APK muss im selben Ordner liegen. Leer lassen schaltet die Update-Prüfung aus.",
-                        "Address of version.json for updates without a server, e.g. https://…/releases/latest/download/version.json. The APK must be in the same folder. Leave empty to switch the update check off."))
+                .setTitle(Loc.s(R.string.m_update_address))
+                .setMessage(Loc.s(R.string.m_address_of_version_json_for_updates))
                 .setView(box)
-                .setPositiveButton(Loc.t("Speichern", "Save"), (d, w) -> {
+                .setPositiveButton(Loc.s(R.string.m_save), (d, w) -> {
                     String v = et.getText().toString().trim();
                     if (v.isEmpty()) {
                         prefs.setUpdateUrl("");
-                        Toast.makeText(this, Loc.t("Update-Prüfung ausgeschaltet.", "Update check switched off."), Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, Loc.s(R.string.m_update_check_switched_off), Toast.LENGTH_SHORT).show();
                         return;
                     }
                     if (!v.matches("(?i)^https?://.*")) v = "https://" + v;
                     prefs.setUpdateUrl(v);
-                    Toast.makeText(this, Loc.t("Update-Adresse gespeichert.", "Update address saved."), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, Loc.s(R.string.m_update_address_saved), Toast.LENGTH_SHORT).show();
                     if (thenCheck) checkForUpdate(true);
                 })
-                .setNeutralButton(Loc.t("Standard", "Default"), (d, w) -> {
+                .setNeutralButton(Loc.s(R.string.m_default), (d, w) -> {
                     prefs.clearUpdateUrl();
-                    Toast.makeText(this, Loc.t("Standard-Adresse wiederhergestellt.", "Default address restored."), Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, Loc.s(R.string.m_default_address_restored), Toast.LENGTH_SHORT).show();
                     if (thenCheck) checkForUpdate(true);
                 })
-                .setNegativeButton(Loc.t("Abbrechen", "Cancel"), null)
+                .setNegativeButton(Loc.s(R.string.m_cancel), null)
                 .show();
         focusPositiveOnDpad(dlg, et);
     }
@@ -3981,7 +4173,7 @@ public class MainActivity extends Activity {
                 if (!manual && !resumed) return;
                 int cur = currentVersionCode();
                 if (finfo == null) {
-                    if (manual) Toast.makeText(MainActivity.this, Loc.t("Update-Server nicht erreichbar. (", "Update server not reachable. (") + ferr + ")", Toast.LENGTH_LONG).show();
+                    if (manual) Toast.makeText(MainActivity.this, Loc.s(R.string.m_update_server_not_reachable) + ferr + ")", Toast.LENGTH_LONG).show();
                     return;
                 }
                 final int code = finfo.optInt("code", 0);
@@ -3989,17 +4181,17 @@ public class MainActivity extends Activity {
                 final String apk = finfo.optString("apk", "novatv.apk");
                 final String sha = finfo.optString("sha256", "");
                 if (code <= cur) {
-                    if (manual) Toast.makeText(MainActivity.this, Loc.t("Du hast die neueste Version (", "You have the latest version (") + Config.VERSION_NAME + ").", Toast.LENGTH_SHORT).show();
+                    if (manual) Toast.makeText(MainActivity.this, Loc.s(R.string.m_you_have_the_latest_version) + Config.VERSION_NAME + ").", Toast.LENGTH_SHORT).show();
                     return;
                 }
                 if (!manual && prefs.getSkippedUpdate() >= code) return;
                 final String baseDir = jsonUrl.substring(0, jsonUrl.lastIndexOf('/') + 1);
                 updateDialogShowing = true;
                 new AlertDialog.Builder(MainActivity.this)
-                        .setTitle(Loc.t("Update verfügbar", "Update available"))
-                        .setMessage("Version " + name + Loc.t(" ist verfügbar (du hast ", " is available (you have ") + Config.VERSION_NAME + Loc.t(").\nJetzt installieren?", ").\nInstall now?"))
-                        .setPositiveButton(Loc.t("Installieren", "Install"), (d, w) -> UpdateManager.downloadAndInstall(MainActivity.this, baseDir + apk, sha))
-                        .setNegativeButton(Loc.t("Später", "Later"), (d, w) -> prefs.setSkippedUpdate(code))
+                        .setTitle(Loc.s(R.string.m_update_available))
+                        .setMessage("Version " + name + Loc.s(R.string.m_is_available_you_have) + Config.VERSION_NAME + Loc.s(R.string.m_ninstall_now))
+                        .setPositiveButton(Loc.s(R.string.m_install), (d, w) -> UpdateManager.downloadAndInstall(MainActivity.this, baseDir + apk, sha))
+                        .setNegativeButton(Loc.s(R.string.m_later), (d, w) -> prefs.setSkippedUpdate(code))
                         .setOnDismissListener(d -> updateDialogShowing = false)
                         .show();
             });
@@ -4105,9 +4297,7 @@ public class MainActivity extends Activity {
             today.set(Calendar.SECOND, 0);
             today.set(Calendar.MILLISECOND, 0);
             long days = Math.round((expMs - today.getTimeInMillis()) / (double) DAY_MS);
-            String shown = Loc.german()
-                    ? String.format(Locale.GERMANY, "%02d.%02d.%04d", d, mo, y)
-                    : String.format(Locale.US, "%04d-%02d-%02d", y, mo, d);
+            String shown = new SimpleDateFormat(Loc.s(R.string.date_pattern_short), Loc.locale()).format(exp.getTime());
             return new ExpiryInfo(shown, days);
         } catch (Exception e) {
             return null;
@@ -4115,23 +4305,23 @@ public class MainActivity extends Activity {
     }
 
     private static String relativeExpiry(long daysLeft) {
-        if (daysLeft < 0) return Loc.t("abgelaufen", "expired");
-        if (daysLeft == 0) return Loc.t("läuft heute ab", "expires today");
-        if (daysLeft == 1) return Loc.t("läuft morgen ab", "expires tomorrow");
-        return Loc.t("läuft in ", "expires in ") + daysLeft + Loc.t(" Tagen ab", " days");
+        if (daysLeft < 0) return Loc.s(R.string.m_expired_2);
+        if (daysLeft == 0) return Loc.s(R.string.m_expires_today);
+        if (daysLeft == 1) return Loc.s(R.string.m_expires_tomorrow);
+        return Loc.s(R.string.m_expires_in) + daysLeft + Loc.s(R.string.m_days);
     }
 
     private static String expiryWarningMessage(ExpiryInfo ei) {
         if (ei.daysLeft < 0) {
-            return Loc.t("Dein IPTV-Zugang ist am ", "Your IPTV access expired on ") + ei.displayDate + Loc.t(" abgelaufen.\nBitte verlängere ihn bei deinem Anbieter.", ".\nPlease renew it with your provider.");
+            return Loc.s(R.string.m_your_iptv_access_expired_on) + ei.displayDate + Loc.s(R.string.m_nplease_renew_it_with_your_provider);
         }
         if (ei.daysLeft == 0) {
-            return Loc.t("Dein IPTV-Zugang läuft heute (", "Your IPTV access expires today (") + ei.displayDate + Loc.t(") ab.\nBitte verlängere ihn rechtzeitig bei deinem Anbieter.", ").\nPlease renew it with your provider in time.");
+            return Loc.s(R.string.m_your_iptv_access_expires_today) + ei.displayDate + Loc.s(R.string.m_nplease_renew_it_with_your_provider_2);
         }
         if (ei.daysLeft == 1) {
-            return Loc.t("Dein IPTV-Zugang läuft morgen (", "Your IPTV access expires tomorrow (") + ei.displayDate + Loc.t(") ab.\nBitte verlängere ihn rechtzeitig bei deinem Anbieter.", ").\nPlease renew it with your provider in time.");
+            return Loc.s(R.string.m_your_iptv_access_expires_tomorrow) + ei.displayDate + Loc.s(R.string.m_nplease_renew_it_with_your_provider_2);
         }
-        return Loc.t("Dein IPTV-Zugang läuft am ", "Your IPTV access expires on ") + ei.displayDate + Loc.t(" ab (in ", " (in ") + ei.daysLeft + Loc.t(" Tagen).\nBitte verlängere ihn rechtzeitig bei deinem Anbieter.", " days).\nPlease renew it with your provider in time.");
+        return Loc.s(R.string.m_your_iptv_access_expires_on) + ei.displayDate + Loc.s(R.string.m_in) + ei.daysLeft + Loc.s(R.string.m_days_nplease_renew_it_with_your_prov);
     }
 
     private static Runnable chain(Runnable first, Runnable second) {
@@ -4164,7 +4354,7 @@ public class MainActivity extends Activity {
         final boolean expired = ei.daysLeft < 0;
         try {
             new AlertDialog.Builder(this)
-                    .setTitle(expired ? Loc.t("Zugang abgelaufen", "Access expired") : Loc.t("Zugang läuft bald ab", "Access expires soon"))
+                    .setTitle(expired ? Loc.s(R.string.m_access_expired) : Loc.s(R.string.m_access_expires_soon))
                     .setMessage(expiryWarningMessage(ei))
                     .setPositiveButton("OK", null)
                     .setOnDismissListener(d -> {
@@ -4220,6 +4410,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         resumed = false;
         ui.removeCallbacks(progressTask);
+        ui.removeCallbacks(autoRefreshTask);
         super.onPause();
     }
 
@@ -4245,7 +4436,7 @@ public class MainActivity extends Activity {
         if (!onTab && activeTab != null) activeTab.requestFocus();
         backArmed = true;
         backPressedAt = now;
-        Toast.makeText(this, Loc.t("Noch einmal Zurück drücken, um die App zu beenden.", "Press Back again to close the app."), Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, Loc.s(R.string.m_press_back_again_to_close_the_app), Toast.LENGTH_SHORT).show();
     }
 
     private TextView activeTabView() {
@@ -4261,6 +4452,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         destroyed = true;
+        UpdateManager.dismissProgress();
         Api.clearDirectServerListener(directListener);
         ui.removeCallbacksAndMessages(null);
         exec.shutdownNow();
@@ -4350,10 +4542,10 @@ public class MainActivity extends Activity {
         private String nowTitle(String cid) {
             ArrayList<Models.Programme> list = epgCache.get(cid + "|" + dayStart(0));
             if (list == null) return "";
-            if (list.isEmpty()) return Loc.t("Kein Programm", "No programme");
+            if (list.isEmpty()) return Loc.s(R.string.m_no_programme);
             long now = System.currentTimeMillis();
             for (Models.Programme p : list) {
-                if (p.s <= now && p.e > now) return Loc.t("Jetzt: ", "Now: ") + p.title;
+                if (p.s <= now && p.e > now) return Loc.s(R.string.m_now) + p.title;
             }
             return "";
         }

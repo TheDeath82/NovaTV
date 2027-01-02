@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Fallback for Android 5.0/5.1 (API 21-22); the accent bar version needs API 23 and lives in drawable-v23. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="#16283F"/>
+    <solid android:color="@color/cat_selected_bg"/>
     <corners android:radius="10dp"/>
 </shape>

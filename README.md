@@ -1,10 +1,12 @@
-# NovaTV 2.10.0 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
+# NovaTV 2.11.0 – IPTV-App mit direktem IPTV-Zugang (wie TiviMate) oder eigenem Wartungsserver
 
 Repository: <https://github.com/TheDeath82/NovaTV>
 
 NovaTV ist eine eigenständige Android-IPTV-App (APK, kein PWA) auf Basis der Xtream-Codes-API.
 Sie übernimmt den direkten Zugang mit einmaliger Eingabe der Zugangsdaten von **TiviMate** und die
 Geräte-Bindung per MAC-Adresse von **Smart IPTV** – ohne Code oder Grafiken dieser Apps zu kopieren.
+
+**Neu in 2.11.0:** Die App spricht jetzt **elf Sprachen**: Deutsch, Englisch, Spanisch, Türkisch, Französisch, Italienisch, Portugiesisch, Polnisch, Russisch, Niederländisch und Griechisch. In **Konto → Darstellung & Sprache** wählt man die Sprache (oder Systemsprache; nicht unterstützte Systemsprachen werden Englisch). Alle Texte liegen in einer gemeinsamen Tabelle `tools/i18n/strings.tsv`; `tools/gen_i18n.py` erzeugt daraus die `strings.xml`-Dateien (Englisch in `res/values`, die zehn Übersetzungen in `res/values-xx`). Sprachwahl gilt auch für Datumsformate und die Sprachanforderung an den Server (`Accept-Language`). Der **Wartungsserver** antwortet in allen elf Sprachen; das **Admin-Panel** ist auf Deutsch und Englisch umschaltbar (`server/lang.php`). Dazu kommt die **Darstellung**: hell, OLED-Schwarz oder automatisch nach Tageszeit (dunkel von 19 bis 7 Uhr), sofort umschaltbar; der Player bleibt immer dunkel. Der **Player** hat ein Zahnrad-Menü: **Tonspur** wählen (wenn der Stream mehrere hat; bevorzugt die App-Sprache), **Untertitel** aus oder eine vorhandene Spur (eigene Einblendung), **Bildformat/Zoom** (Original, 16:9, 4:3, füllen) und **Wiedergabegeschwindigkeit** 0,5× bis 2× für Filme und Serien. **Aufnahmen**: Konto → Aufnahmen stellt **Vorlauf** und **Nachlauf** ein (Aus, 30 s, 1, 2, 5 min; Vorlauf für geplante Aufnahmen, Nachlauf auch beim direkten Start). Überschneidet sich eine geplante Aufnahme (mit Puffern) mit einer anderen, fragt die App **„Überschneidung“** und bietet **Ersetzen** an. Die Aufnahmenliste zeigt den **Speicherort mit freiem Platz**; langes Drücken einer Aufnahme öffnet **Export** („Speichern unter“, z. B. in Downloads) und **Löschen**. Geprüft: 260 Server-Prüfungen, Build und Signatur, Code-Review in drei Runden mit Korrekturen und Vereinfachungen, Android-11-Handy-Emulator und Android-TV-Emulator mit Fernbedienung (finaler Build: direkter Zugang, Live, Film, Guide, Aufnahme, Teilen, Deutsch, OLED-Schwarz, Drehung; TV mit D-Pad; keine Abstürze in `logcat`); frühere 2.11.0-Test-Builds: Deutsch, Russisch, Griechisch, hell, OLED, Automatik am Tag und am Abend, Player-Spuren/Bildformat/Geschwindigkeit/Untertitel, Aufnahme-Puffer/Konflikt/Export/Liste.
 
 **Neu in 2.10.0:** Die QR-Übertragung zwischen Geräten lässt sich jetzt auch **ohne Kamera** nutzen: Unter **„Code eingeben“** trägt man die Adresse mit Port und den 8-Zeichen-Code ein, die unter dem QR-Code des anderen Geräts stehen (z. B. `192.168.1.20:41234` und `K7Q2 M9XD`). Groß-/Kleinschreibung und Leerzeichen sind egal; die App prüft die Eingabe und meldet klar, wenn Adresse, Code oder Verbindung nicht stimmen. Der Scanner hat jetzt zusätzlich **„Taschenlampe an/aus“** (wenn die Kamera Dauerlicht kann), **„Frontkamera“/„Hinterkamera“** (wenn beide Kameras vorhanden sind), **„Code eingeben“** und **„Erneut scannen“**; ein ungültiger QR-Code beendet den Scanner nicht mehr. Die Vorschau nutzt 4:3 (1280×960), damit QR-Codes quadratisch bleiben. Dazu kamen Korrekturen aus dem Code-Review: sauberes Abbrechen laufender Verbindungen beim Verlassen des Bildschirms (keine alten Dialoge oder Antworten), sichere Kamerazustände und Taschenlampen-Schaltung, QR- und Code-Übertragung teilen sich geprüfte HTTP-Helfer. Geprüft: 240 Server-Prüfungen, Build und Signatur, Handy-Emulator Android 11 (Deutsch und Englisch) mit Code-Eingabe, Fehlerfällen, Übernahme, Scanner und Taschenlampe; frühere QR-Scanner-Tests mit demselben Code (gültiger/ungültiger QR, Frontkamera, Home/Pause, verzögerte Antworten).
 
@@ -57,9 +59,10 @@ Der bisherige Wartungsserver mit Geräte-Freigabe bleibt als zweite Option erhal
 
 | Pfad | Inhalt |
 |---|---|
-| `dist/NovaTV-2.10.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
-| `dist/NovaTV-2.10.0-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.10.0.apk` (die App enthält keine nativen Bibliotheken) |
-| `screenshots/2.10.0/` | 8 Bildschirmfotos aus dem Android-11-Test (Handy, Deutsch): Teilen-Start mit „Code eingeben“, Code-Eingabe, falscher Code, „Daten übernehmen?“, „Nichts übernommen.“, Empfangs-QR mit Code und Adresse, Kamera-Berechtigung, Scanner mit Taschenlampe, „Code eingeben“ und „Erneut scannen“ |
+| `dist/NovaTV-2.11.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
+| `dist/NovaTV-2.11.0-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.11.0.apk` (die App enthält keine nativen Bibliotheken) |
+| `screenshots/2.11.0/` | 28 Bildschirmfotos aus den Android-11-Tests: 01–18 Handy (Konto dunkel/hell mit Sprache, Design und Aufnahmen, Design- und Sprachwahl, Start und Konto auf Russisch und Griechisch, Live hell, Live-OSD, Bildformat-Dialog und 4:3, Wiedergabe-Einstellungen, Geschwindigkeit 1,5×, Untertitel-Einblendung, Guide mit geplanter Aufnahme, Überschneidungs-Dialog, Aufnahmenliste, Automatik hell/OLED); 19–23 Android TV (Anmeldung, Live, Player-OSD, Guide, Konto); 24–28 Handy mit dem finalen Build (Live-Player, Guide, Teilen, Konto Deutsch, Konto OLED-Schwarz) |
+| `screenshots/2.10.0/` | 8 Bildschirmfotos aus dem Android-11-Test der Vorversion 2.10.0 (Code-Eingabe, Scanner, Taschenlampe) |
 | `dist/NovaTV-2.9.0.apk` | fertige, signierte APK (Installation auf Android-TV, Fire-TV, Smartphone ab Android 5.0; 32-Bit ARMv7 und 64-Bit) |
 | `dist/NovaTV-2.9.0-armv7.apk` | dieselbe APK für 32-Bit-Geräte (ARMv7) – Inhalt identisch mit `NovaTV-2.9.0.apk` (die App enthält keine nativen Bibliotheken) |
 | `screenshots/2.9.0/` | 23 Bildschirmfotos aus den Android-11-Tests: QR-Übertragung zwischen Handy- und Android-TV-Emulator (Konto mit Anbieterverwaltung, Anbieterliste, Teilen-Start, QR-Codes, Bestätigungs- und Übernahmedialoge, Fehlerfälle) – Handy auf Englisch und Deutsch, Android TV auf Englisch |
@@ -82,7 +85,9 @@ Der bisherige Wartungsserver mit Geräte-Freigabe bleibt als zweite Option erhal
 | `app/` | Quellcode der App (Java, Android SDK, ohne Gradle) |
 | `app/libs/` | ExoPlayer 2.15.1 + Guava (Apache-2.0) als JARs für die Wiedergabe, ZXing core 3.5.3 (Apache-2.0) für QR-Codes |
 | `tools/build_apk.sh` | Build-Skript (aapt2 + javac + d8 + zipalign + apksigner) |
-| `tools/test_server.py` | End-to-End-Test des Servers mit Mock-Xtream-Server (240 Prüfungen, inkl. mehrerer Anbieter mit je bis zu drei Servern, Server-Fallback für Listen, EPG und Streams, Passwörter mit Leerzeichen) |
+| `tools/i18n/strings.tsv` | gemeinsame Texttabelle: 647 Schlüssel in zwölf Spalten (`key, de, en, es, tr, fr, it, pt, nl, pl, ru, el`) – einzige Quelle für alle App-Texte |
+| `tools/gen_i18n.py` | erzeugt aus `strings.tsv` alle elf `app/res/values*/strings.xml` (nicht von Hand ändern) |
+| `tools/test_server.py` | End-to-End-Test des Servers mit Mock-Xtream-Server (260 Prüfungen, inkl. mehrerer Anbieter mit je bis zu drei Servern, Server-Fallback für Listen, EPG und Streams, Passwörter mit Leerzeichen, Fehlermeldungen in elf Sprachen, Admin-Panel Deutsch/Englisch) |
 | `keystore/` | **Signaturschlüssel – unbedingt aufbewahren!** Liegt nur lokal, nicht im Repository. Nur damit lassen sich Updates installieren, die die alte APK ersetzen. |
 | `Muster/` | die beiden Original-APKs (unverändert) – liegen nur lokal, nicht im Repository |
 
@@ -141,7 +146,8 @@ Der Server- und App-Code ist neu geschrieben.
    Derselbe Algorithmus steht in `server/inc.php` (`device_password`), der Server prüft es bei jeder Anmeldung.
 3. **Registrierung**: Die App schickt MAC + Passwort an `app.php`. Neue Geräte landen als „Wartet auf Freigabe“.
 4. **Freigabe**: Der Administrator öffnet `/admin/`, hinterlegt die Xtream-Zugangsdaten (oder nutzt die Standard-Zugangsdaten)
-   und drückt „Freigeben“. Die App merkt das automatisch und startet die Oberfläche.
+   und drückt „Freigeben“. Die App merkt das automatisch und startet die Oberfläche. Das Admin-Panel ist oben auf
+   **Deutsch oder Englisch** umschaltbar; die Meldungen des Servers folgen der Sprache des Geräts (`Accept-Language`).
 5. **Wartung**: Die App spricht **nur** mit dem eigenen Server:
    - `xtream.php` prüft das Geräte-Token und leitet die Xtream-Aufrufe (`player_api.php`) serverseitig weiter.
    - `epg.php` liefert den TV-Guide: lädt die XMLTV-Datei (`xmltv.php`) des Anbieters in eine temporäre Datei,
@@ -150,6 +156,8 @@ Der Server- und App-Code ist neu geschrieben.
      Nach einem fehlgeschlagenen Abruf wartet der Server 15 Minuten bis zum nächsten Versuch.
    - `stream.php` prüft das Token erneut und leitet per 302 auf den echten Stream weiter – auch auf den
      Catch-up-Speicher des Anbieters (`kind=catchup`).
+   - Antworten und Fehlermeldungen gibt es in allen elf Sprachen (`server/lang.php`, Auswahl über `Accept-Language`),
+     das Admin-Panel auf Deutsch und Englisch (`admin_lang()`, `A()`).
    - Die App speichert nur ihr Sitzungs-Token und bekommt die Xtream-Zugangsdaten in keiner API-Antwort zu sehen.
      Beim Stream-Redirect (`stream.php`) steht in der Weiterleitungs-Adresse zum Anbieter dessen Zugangsdaten –
      das ist bei Xtream üblich. Deshalb HTTPS verwenden.
@@ -189,14 +197,25 @@ Der Server- und App-Code ist neu geschrieben.
   Fehlerdialog mit **Erneut versuchen** und **In anderem Player öffnen** (übergibt die Stream-Adresse an eine
   andere installierte Player-App); bei Codec-/Formatfehlern erscheint der Hinweis, es in einem anderen Player
   zu versuchen. Im direkten Zugang mit mehreren Servern prüft die App bei einem Stream-Fehler den Anbieter-Zugang
-  im Hintergrund, wechselt bei Bedarf den Server und startet den Stream neu.
+  im Hintergrund, wechselt bei Bedarf den Server und startet den Stream neu. Das Zahnrad im OSD öffnet
+  **Wiedergabe**: Tonspur (bei mehreren Spuren, bevorzugt die App-Sprache), Untertitel (Aus oder vorhandene Spur,
+  eigene Einblendung), Bildformat (Original, 16:9, 4:3, Füllen) und Geschwindigkeit (0,5×–2×, nur Filme und Serien).
 - **Aufnahmen**: Live-Sendung im Player aufnehmen (läuft als Vordergrund-Dienst weiter, auch im Hintergrund).
   **Geplante Aufnahmen** aus dem Guide starten automatisch zur Sendezeit (AlarmManager, exakt wenn erlaubt) und
   enden am Sendungsende (überstehen Neustart). **HLS-Sender** werden ebenfalls aufgenommen: liefert die
   `.ts`-Adresse keinen Stream, lädt die App die HLS-Playlist (bei Master-Playlist die erste Variante) und hängt
   die Segmente an eine `.ts`-Datei an. Liste unter Live TV → Aufnahmen: geplante Aufnahmen oben (lange drücken
   zum Löschen), fertige und laufende Aufnahmen darunter: abspielen, lange drücken zum Löschen. (Aufnahmen liegen
-  im App-Speicher, nicht auf einer SD-Karte.)
+  im App-Speicher, nicht auf einer SD-Karte.) In Konto → Aufnahmen lassen sich **Vorlauf** und **Nachlauf** einstellen
+  (Aus, 30 s, 1, 2, 5 min; Vorlauf für geplante Aufnahmen, Nachlauf auch beim direkten Start). Überschneidet sich eine
+  geplante Aufnahme (mit Puffern) mit einer anderen, fragt die App **„Überschneidung“** und bietet **Ersetzen** an.
+  Die Aufnahmenliste zeigt **Speicherort und freien Platz**; langes Drücken einer Aufnahme öffnet **Export**
+  („Speichern unter“) und **Löschen**.
+- **Sprachen & Darstellung**: In Konto → Darstellung & Sprache wählt man die Sprache (Systemsprache, Deutsch, Englisch,
+  Spanisch, Türkisch, Französisch, Italienisch, Portugiesisch, Polnisch, Russisch, Niederländisch, Griechisch); ohne
+  eigene Wahl folgt die App der Systemsprache, nicht unterstützte Sprachen werden Englisch. Texte, Datumsformate und
+  `Accept-Language` wechseln sofort. Design: **Hell**, **OLED-Schwarz** oder **Automatisch** (dunkel 19–7 Uhr); der
+  Player bleibt dunkel. Alle Texte stehen in `tools/i18n/strings.tsv` (Generator `tools/gen_i18n.py`).
 - **Kindersicherung**: PIN (4–6 Ziffern) im Admin-Panel (Servermodus) oder lokal unter Konto → „PIN setzen“
   (direkter Zugang) setzen/ändern/entfernen; sperrt Filme/Serien mit PIN-Abfrage (nach 5 Fehlversuchen
   30 Sekunden Pause) und blendet markierte Kategorien aus – in Kategorienliste, Suche, Guide, Favoriten,
@@ -260,7 +279,7 @@ APK-Download und die neueste Versionsinfo.
 
 ## App installieren und verbinden
 
-1. `dist/NovaTV-2.10.0.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
+1. `dist/NovaTV-2.11.0.apk` auf das Gerät bringen (USB, Download-Link des Servers oder GitHub-Release) und installieren
    („Unbekannte Quellen“ bzw. „Dieser Quelle vertrauen“ erlauben). Voraussetzung: Android 5.0 oder neuer.
 2. App starten. Beim ersten Start erscheint **IPTV-Zugang (Xtream Codes)**: Anbieter-Adresse (z. B. `http://anbieter.de:8080`),
    Benutzername und Passwort eingeben und „Anmelden & speichern“ drücken. Optional Server 2 und Server 3 mit eigenen
@@ -325,6 +344,11 @@ eigenen Server (Stream-Weiterleitung, EPG-Abruf) weniger zuverlässig.
 
 - **Name / Branding**: `app/res/values/strings.xml` (`app_name`), `app/src/app/novatv/iptv/Config.java` (`APP_NAME`)
   und Icon/Banner über `tools/make_icons.py` bzw. eigene PNGs ersetzen. Danach neu bauen.
+- **Texte / Sprachen**: Alle App-Texte stehen in `tools/i18n/strings.tsv` (eine Zeile pro Schlüssel, Spalten
+  `de, en, es, tr, fr, it, pt, nl, pl, ru, el`). Nach Änderungen `python3 tools/gen_i18n.py` ausführen; das Skript
+  schreibt `app/res/values/strings.xml` (Englisch) und `values-de` … `values-el`. Die `strings.xml`-Dateien nicht von
+  Hand ändern. Server-Texte: `server/lang.php` (dieselben elf Sprachen), Admin-Panel: `server/admin/index.php`
+  (Deutsch/Englisch).
 - **Feste Server-Adresse**: in `Config.java` `DEFAULT_SERVER_URL` setzen, z. B. `https://deine-domain.tld/iptv`.
   Dann müssen Nutzer die Adresse nicht eintippen.
 - **Eigenes Passwort-Geheimnis**: `PEPPER` in `Config.java` **und** `server/config.php` auf denselben neuen Wert ändern.
@@ -351,7 +375,7 @@ eigenen Server (Stream-Weiterleitung, EPG-Abruf) weniger zuverlässig.
 | `GET download/version.json`, `GET download/novatv.apk` | Versionsinfo und APK für das In-App-Update (ohne Token erreichbar) |
 
 Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`, `blocked`, `expired`, `xtream_not_configured`,
-`xtream_unreachable`, `bad_upstream`, `bad_action`, `bad_request`; bei zu vielen Versuchen HTTP 429 `rate_limited`.
+`xtream_unreachable`, `bad_upstream`, `bad_action`, `bad_request`; bei zu vielen Versuchen HTTP 429 `rate_limited`. Meldungen folgen `Accept-Language` in allen elf Sprachen.
 
 ## Ausblick: Windows-App und LG webOS (Plan, noch nicht umgesetzt)
 
@@ -380,7 +404,29 @@ Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`,
 - **Aufwand:** Datenlogik und Oberfläche sind der Hauptteil; mit libmpv/LibVLCSharp ist der Player der kleinste Teil. Grobe Schätzung: 4–8 Wochen Nebenarbeit bis zur ersten stabilen Version. Lizenzen beachten: libmpv = GPL (Quellen/Nots mitliefern), LibVLCSharp = LGPL.
 - **Gemeinsam nutzbar:** Backup-Datei (`novatv-backup.json`), Update-Format (`version.json`) und Xtream-Zugang bleiben identisch; Android, Windows und webOS können dieselben Zugangsdaten und Sicherungen verwenden.
 
-## Geprüft / nicht geprüft (Version 2.10.0)
+## Geprüft / nicht geprüft (Version 2.11.0)
+
+- **Gebaut (2.11.0):** APK erfolgreich kompiliert, verlinkt und mit v1/v2/v3 sowie demselben Zertifikat wie 2.10.0 signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`, SHA-256 `3c08c5332c88ff33f57a8aadb2fa713d00a7662a8cf0f4182cad39bbbf48e4ba`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 24, versionName 2.11.0, `sdkVersion 21`, `targetSdkVersion 34`, Label NovaTV in allen elf Sprachen. `dist/NovaTV-2.11.0.apk` (2.609.282 Bytes, SHA-256 `d29659a57eafd3cc5954fe5d5bc113669cc162c9e5498fe19e3f9ec8194b0fc5`) ist identisch mit `dist/NovaTV-2.11.0-armv7.apk`, `server/download/novatv.apk` und `server/download/version.json` (code 24, name 2.11.0, apk `novatv.apk`, gleiche Größe und SHA-256); die `.idsig`-Datei wurde entfernt. Keine neuen Bibliotheken; APK 434 KB größer als 2.10.0 (Texte in elf Sprachen, neue Ansichten).
+- **Server-Test (`tools/test_server.py`, PHP 8.3.6 + Mock-Xtream):** **260 Prüfungen bestanden** (`ALL TESTS PASSED`, 20 neu: Fehlermeldungen in zehn Sprachen, Admin-Panel Deutsch/Englisch). PHP-Lint (`php -l`) für `server/inc.php`, `server/app.php`, `server/admin/index.php` ohne Fehler.
+- **Texttabelle:** `tools/i18n/strings.tsv` mit 647 Schlüsseln in zwölf Spalten (Schlüssel + elf Sprachen); `python3 tools/gen_i18n.py` erzeugt alle elf `strings.xml` fehlerfrei; Platzhalter (`%1$s`, `%d` usw.) in allen Sprachen geprüft (keine Abweichungen). Die alten Dateien `strings_activation.xml`/`strings_transfer.xml` (auch `values-de/`) sind entfernt; alle Java-Texte kommen aus der Tabelle.
+- **Änderungen durch das Code-Review in drei Runden (2.11.0):**
+  - Server: Daten- und Rate-Limit-Schreibvorgänge atomar (Lock-Datei, Temp-Datei, Umbenennen, Abbruch bei Schreibfehler); alte Rate-Buckets werden bereinigt; `str_limit` schneidet UTF-8-sicher; `is_https_request` vertraut Proxy-Headern nur mit neuem `TRUST_PROXY` in `config.php`; Host-Prüfung in Weiterleitungen, Basis-URL und E-Mails; JSON-Ausgaben, Backups und EPG-Dateien mit `JSON_INVALID_UTF8_SUBSTITUTE`; eindeutige EPG-Temp-Dateien; Admin-Logout nur per POST mit CSRF, Datums- und Textprüfung, Xtream-Passwort nicht getrimmt, Ablaufdatum nur numerisch; `app.php` nutzt `str_limit` und validierten Host.
+  - Katalog und Cache: Katalog-Commit erst nach erfolgreichem Speichern der Datei, gemeinsamer Zähler über Seiten, Abbruch bei gelöschtem Katalog; `clearCache` leert Datenbank, Katalog, Ersatz-EPG und Bilder; Backup-Import validiert und begrenzt ausgeblendete Kategorien; DirectEpg setzt ohne Zugang keine Fehlmarkierung und stoppt Abrufe nach Zeitüberschreitung; `Loc.textContext` synchronisiert; `ImageLoader` legt sein Verzeichnis neu an.
+  - Aufnahmen, Player, Transfer, Update: `RecordingService` ruft bei jedem Start `startForeground` auf, beendet auf dem Hauptthread, räumt Datei und Zustand auf, bricht HLS bei fehlendem Segment ab, begrenzt Abrufe auf 64 MB, vergibt Kollisions-Suffixe und meldet fehlgeschlagenen Start; Player nutzt `getPlayWhenReady()`; Transfer-Server schließt den Client bei Stopp und fängt Fehler ab; Update-Empfänger wird bei Fehlern abgemeldet, Fortschrittsdialog beim Beenden geschlossen.
+  - Aktivierung und Lebenszyklus: Server-Polling pausiert im Hintergrund, nutzt Sequenznummern und zeigt den Setup-Link erst nach Bestätigung; Anmeldung verwirft alte Antworten; Hauptbildschirm fragt vor versteckten Kategorien nach der PIN, übernimmt keinen Import in gesperrte Kategorien, lädt den Tab nach Drehung/Aktualisierung neu, verwirft alte Guide-Antworten, begrenzt den EPG-Cache auf 1500 Einträge und aktualisiert automatisch nur im Vordergrund.
+  - Vereinfacht/entfernt: leere `NovaApp.onCreate`, ungenutzte Felder, Überladungen und Hilfsmethoden (`showLoading`, `tileAtForEpg`, `worker`, `getDirectPass`, ungenutzte 5-Argument-Überladung des EPG-Fensters – der Aufrufer nutzt jetzt die 6-Argument-Form), doppelte Helfer und doppelte Aktualisierungsaufrufe.
+- **Geprüft mit dem finalen Build 2.11.0 (SHA-256 `d29659a57eafd3cc5954fe5d5bc113669cc162c9e5498fe19e3f9ec8194b0fc5`):**
+  - **Handy-Emulator Android 11/API 30 x86_64, 540×960 px bei 240 dpi, Mock-Xtream `10.0.2.2:18080` (Testvideo MPEG-TS und MP4, XMLTV):** Installation des finalen APK, frische App-Daten, Anmeldung im direkten Zugang „Mock“ als Benutzer `test`; Katalog mit Live-Liste und „Now“-EPG; Live-Wiedergabe mit OSD und Bild; Direktaufnahme im Live-OSD (Dienst startete, `.ts`-Datei 1,3 MB); Filmwiedergabe (HTTP-Anfrage `/movie/test/test/301.mp4`); Guide mit XMLTV-Sendungen (Now/Nächste); Teilen-Bildschirm; Sprache auf Deutsch, Design OLED-Schwarz; Drehung während „Liste & TV-Guide aktualisieren“; keine `FATAL EXCEPTION`/ANR-Meldungen in `logcat`.
+  - **Android-TV-Emulator Android 11/API 30 x86, 1920×1080, D-Pad-Fernbedienung, Systemsprache Englisch:** Anmeldung im direkten Zugang per D-Pad und Tastatur; Live-Liste mit EPG; Live-Player mit OSD (OK/Up/Down/Ziffern/Rück), Bild und Fokus auf den OSD-Tasten; Rückkehr zur Live-Liste mit Fokus; Tab-Wechsel per D-Pad zu Guide und Konto; nach `force-stop` und Neustart öffnet sich der Hauptbildschirm mit erhaltenem Anbieter und Live-Liste; keine `FATAL EXCEPTION`/ANR-Meldungen, Crash-Puffer leer.
+  - **Zusätzlich mit früheren 2.11.0-Test-Builds geprüft (vor den Korrekturen; Oberfläche und Texte unverändert):**
+    - Sprachen: Systemsprache (Englisch auf dem Emulator), Deutsch, Polnisch, Russisch und Griechisch umgeschaltet; Oberfläche, Konto-Karten, Dialoge, Datumsformate und Aufnahmenliste wechseln sofort; Russisch/Griechisch auf schmalem Bildschirm: die Tab-Leiste passt sich an und schneidet nichts ab. Sprache bleibt nach App-Neustart erhalten.
+    - Darstellung: Hell, OLED-Schwarz (echtes Schwarz) und Automatisch; Automatik zeigte am Tag hell und nach Umstellen der Geräteuhr auf 20:30 Uhr OLED-Schwarz, nach Zurückstellen wieder hell. Der Player blieb dunkel.
+    - Player (Testvideo mit zwei Tonspuren Deutsch/Englisch und zwei Untertitelspuren): OSD auf Deutsch; Zahnrad-Dialog „Wiedergabe“ mit Tonspur, Untertitel („Aus“ → „Deutsch“), Bildformat (Original, 16:9, 4:3, Füllen) und Geschwindigkeit (1× → 1,5×); bei Live nur Bildformat.
+    - Aufnahmen: Vorlauf 1 min und Nachlauf 30 s–5 min in Konto; geplante Aufnahme aus dem Guide, Überschneidungsdialog mit „Ersetzen“; Aufnahmenliste mit Speicherort, freiem Platz, Plan und Datei; Direktaufnahme (1,8 MB), Export nach Downloads, Löschen per Langdruck; Speicher ca. 53 MB PSS bei zwei offenen Activities.
+- **Nicht geprüft (2.11.0):** echte Geräte/Android-TV-Boxen mit Fernbedienung, Android 5–10 und 12+, Querformat/Tablet im Alltag (nur kurze Drehung während einer Aktualisierung), alle zehn Übersetzungen im Detail auf dem Gerät (Deutsch, Englisch, Polnisch, Russisch und Griechisch in Emulator-Tests; Spanisch, Türkisch, Französisch, Italienisch, Portugiesisch und Niederländisch nur über Tabelle, Generator und Server-Tests), Wiedergabe echter Anbieter-Streams (nur Mock mit Testvideo), Aufnahmen über mehrere Stunden oder Sendungsgrenzen, Konflikt mit drei oder mehr Plänen, HLS-Aufnahmen und Aufnahmen auf echtem externem Speicher, Untertitelformate ASS/VobSub, Tonspur-Wechsel bei echten Streams, Lesbarkeit der kleinen Tab-Schrift in langen Sprachen auf kleinen Fernsehern, RAM-Messung auf echten alten Geräten, In-App-Update von 2.10.0 auf 2.11.0 (nur Installation per `adb`), QR-Übertragung mit dem finalen Build.
+- **Bildschirmfotos:** `screenshots/2.11.0/`: 01 Konto dunkel (Sprache & Design, Aufnahmen), 02 Konto hell, 03 Design-Dialog, 04 Start auf Russisch, 05 Konto Griechisch, 06 Sprachwahl Griechisch, 07 Live hell, 08 Live-OSD, 09 Bildformat-Dialog, 10 4:3, 11 Wiedergabe-Einstellungen, 12 Geschwindigkeit 1,5×, 13 Untertitel, 14 Guide/Aufnahme geplant, 15 Überschneidung, 16 Aufnahmenliste hell, 16b Konto hell/automatisch, 17 Automatik abends (OLED), 18 Automatik tagsüber (hell), 19 Android TV Anmeldung, 20 Android TV Live, 21 Android TV Player-OSD, 22 Android TV Guide, 23 Android TV Konto, 24 Handy Live-Player (finaler Build), 25 Handy Guide, 26 Handy Teilen, 27 Handy Konto Deutsch, 28 Handy Konto OLED-Schwarz.
+
+## Geprüft / nicht geprüft (Version 2.10.0, durch 2.11.0 ersetzt)
 
 - **Gebaut (2.10.0):** APK erfolgreich kompiliert, verlinkt und mit v1/v2/v3 sowie demselben Zertifikat wie 2.9.0 signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`, SHA-256 `3c08c5332c88ff33f57a8aadb2fa713d00a7662a8cf0f4182cad39bbbf48e4ba`); `aapt2 dump badging`: Paket `app.novatv.iptv`, versionCode 23, versionName 2.10.0, `sdkVersion 21`, `targetSdkVersion 34`, Label NovaTV, Berechtigung `android.permission.CAMERA`. `dist/NovaTV-2.10.0.apk` (2.175.032 Bytes, SHA-256 `06cdbac622ce58ed90e967962b72a1409b71059212e5379be7a31a0b437a65b3`) ist identisch mit `dist/NovaTV-2.10.0-armv7.apk`, `server/download/novatv.apk` und `server/download/version.json` (code 23, name 2.10.0, apk `novatv.apk`, gleiche Größe und SHA-256); die `.idsig`-Datei wurde entfernt. Keine Warnungen beim Build.
 - **Server-Test (`tools/test_server.py`, PHP 8.5 + Mock-Xtream):** **240 Prüfungen bestanden** (Servercode gegenüber 2.9.0 unverändert).
@@ -410,7 +456,7 @@ Fehlercodes von `xtream.php`/`stream.php`/`epg.php`: `unauthorized`, `inactive`,
   - **Nicht geprüft (2.10.0):** echte Geräte und echtes WLAN (Testadresse war `10.0.2.2:18080`, Kamera eine Emulator-/Bilddatei-Kamera), Taschenlampe mit echtem LED-Blitz, Geräte mit nur einer Kamera, Kamera-Öffnungsfehler (nur per Code abgedeckt), Spiegelung der Frontkamera auf echten Geräten, Code-Eingabe mit Fernbedienung auf dem TV, Tablet/Querformat, Android 5–10 und 12+, QR-Scan mit dem finalen 2.10.0-Build (nur mit dem Test-Build desselben App-Codes), Regressionen bei Video/Aufnahmen/Timeshift/Kindersicherung/Backup.
 - **Bildschirmfotos:** `screenshots/2.10.0/`: Handy (Deutsch) 01 Teilen-Start mit „Code eingeben“, 02 Code-Eingabe, 03 falscher Code, 04 „Daten übernehmen?“, 05 „Nichts übernommen.“, 06 Empfangs-QR mit Code und Adresse, 07 Kamera-Berechtigung, 08 Scanner mit Taschenlampe, „Code eingeben“ und „Erneut scannen“.
 
-## Geprüft / nicht geprüft (Version 2.9.0, durch 2.10.0 ersetzt)
+## Geprüft / nicht geprüft (Version 2.9.0, durch 2.11.0 ersetzt)
 
 - **Gebaut (2.9.0)**: APK erfolgreich kompiliert, verlinkt und mit v1/v2/v3 sowie demselben Zertifikat wie 2.8.0
   signiert (`apksigner verify` bestätigt, Zertifikat `CN=NovaTV`, SHA-256 `3c08c5332c88ff33f57a8aadb2fa713d00a7662a8cf0f4182cad39bbbf48e4ba`);

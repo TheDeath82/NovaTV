@@ -27,7 +27,7 @@ import java.util.concurrent.Executors;
  * one server of it; if the active server fails, the next saved server of the same provider is used
  * automatically. The own maintenance server (device approval) stays available as a second option.
  */
-public class ActivationActivity extends Activity {
+public class ActivationActivity extends BaseActivity {
     /** True when the form must be shown even if a direct login is already saved (Konto > Zugang ändern). */
     public static final String EXTRA_EDIT = "edit";
     /** Message shown on the form after the saved access was rejected. */
@@ -56,6 +56,7 @@ public class ActivationActivity extends Activity {
     private final ExecutorService exec = Executors.newSingleThreadExecutor();
     private boolean busy = false;
     private boolean destroyed = false;
+    private int loginSeq = 0;
     private boolean editMode = false;
     /** -1 = the form edits a new provider; otherwise index in prefs.getProviders(). */
     private int editingIdx = -1;
@@ -129,11 +130,10 @@ public class ActivationActivity extends Activity {
         }
 
         if (error != null && !error.trim().isEmpty()) {
-            showStatus(Loc.t("Nicht angemeldet", "Not signed in"), error, false, R.color.warn);
+            showStatus(Loc.s(R.string.m_not_signed_in), error, false, R.color.warn);
         } else if (edit && prefs.hasDirectCreds()) {
-            showStatus(Loc.t("Zugang ändern", "Change access"),
-                    Loc.t("Bis zu drei Server ändern und neu anmelden. Leere Ersatz-Server bleiben ungenutzt.",
-                            "Change up to three servers and sign in again. Empty backup servers stay unused."),
+            showStatus(Loc.s(R.string.m_change_access),
+                    Loc.s(R.string.m_change_up_to_three_servers_and_sign),
                     false, R.color.accent);
         }
 
@@ -207,6 +207,9 @@ public class ActivationActivity extends Activity {
     }
 
     private void openServerScreen(Uri data) {
+        // Drop any running direct login so its late result cannot open the main screen.
+        loginSeq++;
+        busy = false;
         Intent s = new Intent(this, ServerActivationActivity.class).setData(data);
         startActivity(s);
         finish();
@@ -265,8 +268,8 @@ public class ActivationActivity extends Activity {
         if (pickerVisible) {
             String current = editingIdx >= 0 && editingIdx < providers.size()
                     ? prefs.getProviderDisplayName(editingIdx)
-                    : Loc.t("Neuer Anbieter", "New provider");
-            btnPickProvider.setText(Loc.t("Anbieter: ", "Provider: ") + current);
+                    : Loc.s(R.string.m_new_provider);
+            btnPickProvider.setText(Loc.s(R.string.m_provider) + current);
         }
         boolean canDelete = pickerVisible && editingIdx >= 0 && editingIdx < providers.size();
         btnDeleteProvider.setVisibility(canDelete ? View.VISIBLE : View.GONE);
@@ -283,29 +286,27 @@ public class ActivationActivity extends Activity {
         int activeProv = prefs.getActiveProviderIndex();
         for (int i = 0; i < providers.size(); i++) {
             Prefs.Provider p = providers.get(i);
-            String label = prefs.getProviderDisplayName(i) + (i == activeProv ? Loc.t("  (aktiv)", "  (active)") : "");
-            String srv = "Server " + (p.active + 1) + Loc.t(" von ", " of ") + p.servers.size() + Loc.t(" aktiv", " active");
+            String label = prefs.getProviderDisplayName(i) + (i == activeProv ? Loc.s(R.string.m_active) : "");
+            String srv = Loc.s(R.string.m_server) + (p.active + 1) + Loc.s(R.string.m_of) + p.servers.size() + Loc.s(R.string.m_active_2);
             items[i] = label + "\n" + p.servers.get(0).host + " · " + p.servers.get(0).user + " · " + srv;
         }
-        if (canAdd) items[providers.size()] = Loc.t("＋ Neuer Anbieter", "＋ New provider");
+        if (canAdd) items[providers.size()] = Loc.s(R.string.m_new_provider_2);
         new AlertDialog.Builder(this)
-                .setTitle(Loc.t("Anbieter wählen", "Choose provider"))
+                .setTitle(Loc.s(R.string.m_choose_provider))
                 .setItems(items, (d, which) -> {
                     if (which == providers.size()) {
                         loadProvider(-1);
-                        showStatus(Loc.t("Neuer Anbieter", "New provider"),
-                                Loc.t("Name (optional) und Server 1–3 eingeben. Server 2 und 3 sind Ersatz.",
-                                        "Enter a name (optional) and servers 1–3. Servers 2 and 3 are backups."),
+                        showStatus(Loc.s(R.string.m_new_provider),
+                                Loc.s(R.string.m_enter_a_name_optional_and_servers_1),
                                 false, R.color.accent);
                     } else {
                         loadProvider(which);
-                        showStatus(Loc.t("Anbieter bearbeiten", "Edit provider"),
-                                Loc.t("Zugang bearbeiten und neu anmelden. Leere Ersatz-Server bleiben ungenutzt.",
-                                        "Edit the access and sign in again. Empty backup servers stay unused."),
+                        showStatus(Loc.s(R.string.m_edit_provider),
+                                Loc.s(R.string.m_edit_the_access_and_sign_in_again_em),
                                 false, R.color.accent);
                     }
                 })
-                .setNegativeButton(Loc.t("Abbrechen", "Cancel"), null)
+                .setNegativeButton(Loc.s(R.string.m_cancel), null)
                 .show();
     }
 
@@ -328,57 +329,53 @@ public class ActivationActivity extends Activity {
         // Server 1 is required; Server 2 and 3 are only backups. No gaps between the backups.
         if (!any[0]) {
             if (any[1] || any[2]) {
-                showStatus(Loc.t("Server 1 fehlt", "Server 1 missing"),
-                        Loc.t("Bitte zuerst Server 1 ausfüllen. Server 2 und 3 sind nur Ersatz.",
-                                "Please fill in Server 1 first. Servers 2 and 3 are only backups."),
+                showStatus(Loc.s(R.string.m_server_1_missing),
+                        Loc.s(R.string.m_please_fill_in_server_1_first_server),
                         false, R.color.warn);
             } else {
-                showStatus(Loc.t("Adresse fehlt", "Address missing"),
-                        Loc.t("Bitte die Adresse des IPTV-Anbieters eingeben, z. B. http://anbieter.de:8080",
-                                "Please enter the IPTV provider address, e.g. http://provider.com:8080"),
+                showStatus(Loc.s(R.string.m_address_missing),
+                        Loc.s(R.string.m_please_enter_the_iptv_provider_addre),
                         false, R.color.warn);
             }
             etHosts[0].requestFocus();
             return;
         }
         if (any[2] && !any[1]) {
-            showStatus(Loc.t("Server 2 fehlt", "Server 2 missing"),
-                    Loc.t("Bitte Server 2 ausfüllen oder Server 3 leer lassen.",
-                            "Please fill in Server 2 or leave Server 3 empty."),
+            showStatus(Loc.s(R.string.m_server_2_missing),
+                    Loc.s(R.string.m_please_fill_in_server_2_or_leave_ser),
                     false, R.color.warn);
             etHosts[1].requestFocus();
             return;
         }
         for (int i = 0; i < 3; i++) {
             if (!any[i]) continue;
-            String srvName = "Server " + (i + 1);
+            String srvName = Loc.s(R.string.m_server) + (i + 1);
             if (hosts[i].isEmpty()) {
                 if (i == 0) {
-                    showStatus(Loc.t("Adresse fehlt", "Address missing"),
-                            Loc.t("Bitte die Adresse des IPTV-Anbieters eingeben, z. B. http://anbieter.de:8080",
-                                    "Please enter the IPTV provider address, e.g. http://provider.com:8080"),
+                    showStatus(Loc.s(R.string.m_address_missing),
+                            Loc.s(R.string.m_please_enter_the_iptv_provider_addre),
                             false, R.color.warn);
                 } else {
-                    showStatus(Loc.t("Server " + (i + 1) + " unvollständig", "Server " + (i + 1) + " incomplete"),
-                            Loc.t("Bitte die Adresse für ", "Please enter the address for ") + srvName
-                                    + Loc.t(" eingeben oder die Felder leer lassen.", " or leave the fields empty."),
+                    showStatus(Loc.s(R.string.server_incomplete, i + 1),
+                            Loc.s(R.string.m_please_enter_the_address_for) + srvName
+                                    + Loc.s(R.string.m_or_leave_the_fields_empty),
                             false, R.color.warn);
                 }
                 etHosts[i].requestFocus();
                 return;
             }
             if (users[i].isEmpty()) {
-                showStatus(Loc.t("Benutzername fehlt", "User name missing"),
-                        Loc.t("Bitte den Benutzernamen für ", "Please enter the user name for ") + srvName
-                                + Loc.t(" eingeben.", "."),
+                showStatus(Loc.s(R.string.m_user_name_missing),
+                        Loc.s(R.string.m_please_enter_the_user_name_for) + srvName
+                                + Loc.s(R.string.m_text),
                         false, R.color.warn);
                 etUsers[i].requestFocus();
                 return;
             }
             if (passes[i].isEmpty()) {
-                showStatus(Loc.t("Passwort fehlt", "Password missing"),
-                        Loc.t("Bitte das Passwort für ", "Please enter the password for ") + srvName
-                                + Loc.t(" eingeben.", "."),
+                showStatus(Loc.s(R.string.m_password_missing),
+                        Loc.s(R.string.m_please_enter_the_password_for) + srvName
+                                + Loc.s(R.string.m_text),
                         false, R.color.warn);
                 etPasses[i].requestFocus();
                 return;
@@ -401,10 +398,9 @@ public class ActivationActivity extends Activity {
             oldAccount = oldServers.get(Math.max(0, Math.min(oldActive, oldServers.size() - 1)));
         }
         if (isNew && oldProviders.size() >= Prefs.MAX_PROVIDERS) {
-            showStatus(Loc.t("Zu viele Anbieter", "Too many providers"),
-                    Loc.t("Es können höchstens ", "At most ") + Prefs.MAX_PROVIDERS
-                            + Loc.t(" Anbieter gespeichert werden. Bitte zuerst einen Anbieter löschen.",
-                            " providers can be saved. Please delete a provider first."),
+            showStatus(Loc.s(R.string.m_too_many_providers),
+                    Loc.s(R.string.m_at_most) + Prefs.MAX_PROVIDERS
+                            + Loc.s(R.string.m_providers_can_be_saved_please_delete),
                     false, R.color.warn);
             return;
         }
@@ -440,11 +436,12 @@ public class ActivationActivity extends Activity {
         for (int i = 0; i < count; i++) {
             if (i != preferred) probe[probePos++] = i;
         }
+        final int seq = ++loginSeq;
         busy = true;
-        showStatus(Loc.t("Verbinde …", "Connecting …"), count == 1
-                        ? Loc.t("Anmeldung beim IPTV-Anbieter: ", "Signing in to the IPTV provider: ") + entered.get(0).host
-                        : Loc.t("Anmeldung beim IPTV-Anbieter (bis zu ", "Signing in to the IPTV provider (up to ")
-                        + count + Loc.t(" Server) …", " servers) …"),
+        showStatus(Loc.s(R.string.m_connecting), count == 1
+                        ? Loc.s(R.string.m_signing_in_to_the_iptv_provider) + entered.get(0).host
+                        : Loc.s(R.string.m_signing_in_to_the_iptv_provider_up_t)
+                        + count + Loc.s(R.string.m_servers),
                 true, R.color.accent);
         exec.execute(() -> {
             int ok = -1;
@@ -454,10 +451,10 @@ public class ActivationActivity extends Activity {
                 final int step = k;
                 if (k > 0) {
                     ui.post(() -> {
-                        if (!destroyed) {
-                            showStatus(Loc.t("Verbinde …", "Connecting …"),
-                                    "Server " + (slotOf[idx] + 1) + ": " + entered.get(idx).host
-                                            + " (" + (step + 1) + Loc.t(" von ", " of ") + count + ")",
+                        if (!destroyed && seq == loginSeq) {
+                            showStatus(Loc.s(R.string.m_connecting),
+                                    Loc.s(R.string.m_server) + (slotOf[idx] + 1) + " · " + entered.get(idx).host
+                                            + " (" + (step + 1) + Loc.s(R.string.m_of) + count + ")",
                                     true, R.color.accent);
                         }
                     });
@@ -472,7 +469,7 @@ public class ActivationActivity extends Activity {
             }
             final int okIdx = ok;
             ui.post(() -> {
-                if (destroyed) return;
+                if (destroyed || seq != loginSeq) return;
                 busy = false;
                 progress.setVisibility(View.GONE);
                 if (okIdx < 0) {
@@ -480,19 +477,18 @@ public class ActivationActivity extends Activity {
                     if (count == 1) {
                         sb.append(fails[0]);
                     } else {
-                        sb.append(Loc.t("Kein Server hat funktioniert.", "No server worked."));
+                        sb.append(Loc.s(R.string.m_no_server_worked));
                         for (int i = 0; i < count; i++) {
-                            sb.append("\nServer ").append(slotOf[i] + 1).append(": ").append(fails[i]);
+                            sb.append("\n").append(Loc.s(R.string.m_server)).append(slotOf[i] + 1).append(" · ").append(fails[i]);
                         }
                     }
-                    showStatus(Loc.t("Anmeldung fehlgeschlagen", "Sign-in failed"), sb.toString(), false, R.color.danger);
+                    showStatus(Loc.s(R.string.m_sign_in_failed), sb.toString(), false, R.color.danger);
                     return;
                 }
                 // Defensive check: the provider list must still match the form that was tested.
                 if (!isNew && (startIdx != editingIdx || startIdx >= prefs.getProviders().size())) {
-                    showStatus(Loc.t("Anmeldung fehlgeschlagen", "Sign-in failed"),
-                            Loc.t("Die Anbieterliste hat sich geändert. Bitte erneut anmelden.",
-                                    "The provider list has changed. Please sign in again."),
+                    showStatus(Loc.s(R.string.m_sign_in_failed),
+                            Loc.s(R.string.m_the_provider_list_has_changed_please),
                             false, R.color.danger);
                     return;
                 }
@@ -500,8 +496,8 @@ public class ActivationActivity extends Activity {
                 boolean switchingProvider = isNew || !wasActive;
                 boolean saved = prefs.saveProviderAt(isNew ? -1 : startIdx, name, entered, okIdx, true, accountChanged);
                 if (!saved) {
-                    showStatus(Loc.t("Anmeldung fehlgeschlagen", "Sign-in failed"),
-                            Loc.t("Der Anbieter konnte nicht gespeichert werden.", "The provider could not be saved."),
+                    showStatus(Loc.s(R.string.m_sign_in_failed),
+                            Loc.s(R.string.m_the_provider_could_not_be_saved),
                             false, R.color.danger);
                     return;
                 }
@@ -510,18 +506,18 @@ public class ActivationActivity extends Activity {
                 String providerName = prefs.getProviderDisplayName(savedIdx);
                 StringBuilder msg = new StringBuilder();
                 if (count > 1) {
-                    msg.append("Server ").append(slotOf[okIdx] + 1).append(Loc.t(" von ", " of ")).append(count)
-                            .append(Loc.t(" ist aktiv. ", " is active. "));
+                    msg.append(Loc.s(R.string.m_server)).append(slotOf[okIdx] + 1).append(Loc.s(R.string.m_of)).append(count)
+                            .append(Loc.s(R.string.m_is_active));
                     boolean server1Failed = false;
                     for (int i = 0; i < count; i++) {
                         if (slotOf[i] == 0 && fails[i] != null) server1Failed = true;
                     }
-                    if (server1Failed) msg.append(Loc.t("Server 1 ist nicht verfügbar. ", "Server 1 is not available. "));
+                    if (server1Failed) msg.append(Loc.s(R.string.m_server_1_is_not_available));
                 } else {
-                    msg.append(Loc.t("Zugang gespeichert. ", "Access saved. "));
+                    msg.append(Loc.s(R.string.m_access_saved));
                 }
-                msg.append(Loc.t("Viel Spaß mit ", "Enjoy ")).append(Config.APP_NAME).append("!");
-                showStatus(Loc.t("Angemeldet", "Signed in"), providerName + " · " + msg, false, R.color.ok);
+                msg.append(Loc.s(R.string.m_enjoy)).append(Config.APP_NAME).append("!");
+                showStatus(Loc.s(R.string.m_signed_in), providerName + " · " + msg, false, R.color.ok);
                 final long delay = count > 1 ? 900 : 450;
                 ui.postDelayed(() -> {
                     if (!destroyed && !isFinishing()) openMain();
@@ -537,17 +533,17 @@ public class ActivationActivity extends Activity {
         final int idx = editingIdx;
         String label = prefs.getProviderDisplayName(idx);
         boolean activeProv = idx == prefs.getActiveProviderIndex();
-        String msg = "\"" + label + "\" " + Loc.t("wird mit seinen Servern entfernt.", "will be removed with its servers.");
+        String msg = "\"" + label + "\" " + Loc.s(R.string.m_will_be_removed_with_its_servers);
         if (providers.size() <= 1) {
-            msg += Loc.t(" Alle gespeicherten Zugänge werden entfernt.", " All saved access data will be removed.");
+            msg += Loc.s(R.string.m_all_saved_access_data_will_be_remove);
         } else if (activeProv) {
-            msg += Loc.t(" Der nächste Anbieter wird aktiv.", " The next provider becomes active.");
+            msg += Loc.s(R.string.m_the_next_provider_becomes_active);
         }
         new AlertDialog.Builder(this)
-                .setTitle(Loc.t("Anbieter löschen?", "Delete provider?"))
+                .setTitle(Loc.s(R.string.m_delete_provider))
                 .setMessage(msg)
-                .setPositiveButton(Loc.t("Löschen", "Delete"), (d, w) -> deleteProviderNow(idx))
-                .setNegativeButton(Loc.t("Abbrechen", "Cancel"), null)
+                .setPositiveButton(Loc.s(R.string.m_delete), (d, w) -> deleteProviderNow(idx))
+                .setNegativeButton(Loc.s(R.string.m_cancel), null)
                 .show();
     }
 
@@ -569,22 +565,20 @@ public class ActivationActivity extends Activity {
                 etPasses[i].setText("");
             }
             updateProviderUi();
-            showStatus(Loc.t("Anbieter gelöscht", "Provider deleted"),
-                    label + Loc.t(" wurde gelöscht. Bitte einen neuen Anbieter anmelden.",
-                            " was deleted. Please sign in a new provider."),
+            showStatus(Loc.s(R.string.m_provider_deleted),
+                    label + Loc.s(R.string.m_was_deleted_please_sign_in_a_new_pro),
                     false, R.color.warn);
         } else {
             int next = Math.max(0, Math.min(prefs.getActiveProviderIndex(), after.size() - 1));
             loadProvider(next);
-            showStatus(Loc.t("Anbieter gelöscht", "Provider deleted"),
-                    label + Loc.t(" wurde gelöscht.", " was deleted."), false, R.color.ok);
+            showStatus(Loc.s(R.string.m_provider_deleted),
+                    label + Loc.s(R.string.m_was_deleted), false, R.color.ok);
         }
     }
 
     private static String loginError(Exception e) {
         if (e instanceof Api.ApiException) return e.getMessage();
-        return Loc.t("Server nicht erreichbar oder keine gültige Xtream-Codes-Adresse. Prüfe die Adresse und deine Internetverbindung.",
-                "Server not reachable or not a valid Xtream Codes address. Check the address and your internet connection.");
+        return Loc.s(R.string.m_server_not_reachable_or_not_a_valid);
     }
 
     private void openMain() {

@@ -1,7 +1,9 @@
 package app.novatv.iptv;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -9,6 +11,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.SurfaceView;
 import android.view.View;
@@ -17,6 +21,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -24,17 +29,29 @@ import android.widget.Toast;
 
 import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.DefaultLoadControl;
+import com.google.android.exoplayer2.Format;
 import com.google.android.exoplayer2.MediaItem;
 import com.google.android.exoplayer2.PlaybackException;
+import com.google.android.exoplayer2.PlaybackParameters;
 import com.google.android.exoplayer2.Player;
 import com.google.android.exoplayer2.SimpleExoPlayer;
 import com.google.android.exoplayer2.extractor.DefaultExtractorsFactory;
 import com.google.android.exoplayer2.source.MediaSource;
+import com.google.android.exoplayer2.source.TrackGroup;
+import com.google.android.exoplayer2.source.TrackGroupArray;
 import com.google.android.exoplayer2.source.ProgressiveMediaSource;
 import com.google.android.exoplayer2.source.hls.HlsMediaSource;
+import com.google.android.exoplayer2.text.Cue;
+import com.google.android.exoplayer2.text.TextOutput;
+import com.google.android.exoplayer2.trackselection.DefaultTrackSelector;
+import com.google.android.exoplayer2.trackselection.MappingTrackSelector;
+import com.google.android.exoplayer2.trackselection.TrackSelection;
+import com.google.android.exoplayer2.trackselection.TrackSelectionArray;
+import com.google.android.exoplayer2.trackselection.TrackSelector;
 import com.google.android.exoplayer2.upstream.DataSource;
 import com.google.android.exoplayer2.upstream.DefaultDataSourceFactory;
 import com.google.android.exoplayer2.upstream.DefaultHttpDataSourceFactory;
+import com.google.android.exoplayer2.video.VideoSize;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -57,7 +74,11 @@ import java.util.concurrent.Executors;
  * Uses ExoPlayer (TS, HLS, MP4, local files). Stream URLs come from Api: directly
  * from the IPTV provider (direct mode) or via the own server's stream.php redirect.
  */
-public class PlayerActivity extends Activity {
+public class PlayerActivity extends BaseActivity {
+    @Override
+    protected boolean forceDarkTheme() {
+        return true;
+    }
     public static final String EXTRA_KIND = "kind";
     public static final String EXTRA_ID = "id";
     public static final String EXTRA_EXT = "ext";
@@ -84,13 +105,11 @@ public class PlayerActivity extends Activity {
     private static final long RESUME_END_MARGIN_MS = 15000;
     private static final long DAY_MS = 24L * 60L * 60L * 1000L;
     private static String liveHint() {
-        return Loc.t("OK: Steuerung   ·   Hoch/Runter: Sender   ·   Zahl: Sender wählen   ·   0: letzter Sender   ·   Zurück: Beenden",
-                "OK: Controls   ·   Up/Down: Channel   ·   Number: Select channel   ·   0: Last channel   ·   Back: Exit");
+        return Loc.s(R.string.m_ok_controls_up_down_channel_number_s);
     }
 
     private static String tsHint() {
-        return Loc.t("OK: Steuerung   ·   Links/Rechts: 10 Sek.   ·   LIVE: zurück zu Live",
-                "OK: Controls   ·   Left/Right: 10 sec   ·   LIVE: Back to live");
+        return Loc.s(R.string.m_ok_controls_left_right_10_sec_live_b);
     }
 
     private Prefs prefs;
@@ -111,8 +130,14 @@ public class PlayerActivity extends Activity {
     private ImageButton btnPlay;
     private ImageButton btnNext;
     private ImageButton btnRec;
+    private ImageButton btnSettings;
     private ImageButton btnExit;
     private TextView btnGoLive;
+    private FrameLayout videoBox;
+    private SubtitleOverlay subtitleView;
+    private int videoW = 16;
+    private int videoH = 9;
+    private float playSpeed = 1f;
     private View errorBox;
     private TextView tvError;
     private Button btnRetry;
@@ -228,8 +253,23 @@ public class PlayerActivity extends Activity {
         btnPlay = findViewById(R.id.btnPlay);
         btnNext = findViewById(R.id.btnNext);
         btnRec = findViewById(R.id.btnRec);
+        btnSettings = findViewById(R.id.btnSettings);
         btnExit = findViewById(R.id.btnExit);
         btnGoLive = findViewById(R.id.btnGoLive);
+        videoBox = findViewById(R.id.videoBox);
+        subtitleView = new SubtitleOverlay(this);
+        int hm = Math.round(20 * getResources().getDisplayMetrics().density);
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        sp.setMargins(hm, 0, hm, hm + Math.round(30 * getResources().getDisplayMetrics().density));
+        subtitleView.setVisibility(View.GONE);
+        if (root instanceof FrameLayout) {
+            FrameLayout box = (FrameLayout) root;
+            int osdIndex = box.indexOfChild(osd);
+            if (osdIndex >= 0) box.addView(subtitleView, osdIndex, sp);
+            else box.addView(subtitleView, sp);
+        }
         errorBox = findViewById(R.id.errorBox);
         tvError = findViewById(R.id.tvError);
         btnRetry = findViewById(R.id.btnRetry);
@@ -279,18 +319,17 @@ public class PlayerActivity extends Activity {
             btnNext.setVisibility(View.GONE);
             btnRec.setVisibility(View.GONE);
             btnGoLive.setVisibility(View.GONE);
-            osdHint.setText(Loc.t("OK: Steuerung   ·   Links/Rechts: 10 Sek. spulen   ·   Zurück: Beenden",
-                    "OK: Controls   ·   Left/Right: Seek 10 sec   ·   Back: Exit"));
+            osdHint.setText(Loc.s(R.string.m_ok_controls_left_right_seek_10_sec_b));
             osdTitle.setText(title);
             if ("catchup".equals(kind)) {
                 osdBadge.setText("CATCH-UP");
-                osdSub.setText(Loc.t("Sendung nachholen", "Catch-up"));
+                osdSub.setText(Loc.s(R.string.m_catch_up_2));
             } else if ("local".equals(kind)) {
-                osdBadge.setText(Loc.t("AUFNAHME", "RECORDING"));
-                osdSub.setText(Loc.t("Aufnahme", "Recording"));
+                osdBadge.setText(Loc.s(R.string.m_recording));
+                osdSub.setText(Loc.s(R.string.m_recording_2));
             } else {
-                osdBadge.setText(movie ? Loc.t("FILM", "MOVIE") : Loc.t("SERIE", "SERIES"));
-                String sub = movie ? Loc.t("Film", "Movie") : Loc.t("Serie", "Series");
+                osdBadge.setText(movie ? Loc.s(R.string.m_movie_2) : Loc.s(R.string.m_series_3));
+                String sub = movie ? Loc.s(R.string.m_movie_3) : Loc.s(R.string.m_series_4);
                 if (movie || series) {
                     JSONObject pg = prefs.getProgress(kind, curId);
                     if (pg != null) {
@@ -298,7 +337,7 @@ public class PlayerActivity extends Activity {
                         long d = pg.optLong("dur", 0);
                         if (p > RESUME_MIN_MS && (d <= 0 || p < d - RESUME_END_MARGIN_MS)) {
                             resumePos = p;
-                            sub += Loc.t(" · Weiter ab ", " · Resume at ") + fmt(resumePos);
+                            sub += Loc.s(R.string.m_resume_at) + fmt(resumePos);
                         }
                     }
                 }
@@ -342,7 +381,17 @@ public class PlayerActivity extends Activity {
                 .setBufferDurationsMs(15000, 45000, 1500, 3000)
                 .build();
         player = new SimpleExoPlayer.Builder(this).setLoadControl(loadControl).build();
+        try {
+            TrackSelector ts = player.getTrackSelector();
+            if (ts instanceof DefaultTrackSelector) {
+                DefaultTrackSelector dts = (DefaultTrackSelector) ts;
+                dts.setParameters(dts.getParameters().buildUpon()
+                        .setPreferredAudioLanguage(Loc.lang()).build());
+            }
+        } catch (Throwable ignored) { }
         player.setVideoSurfaceView(surface);
+        player.addTextOutput(subtitleView);
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> applyVideoLayout());
         player.addListener(new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int state) {
@@ -364,6 +413,20 @@ public class PlayerActivity extends Activity {
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
                 if (!destroyed) updatePlayIcon();
+            }
+
+            @Override
+            public void onVideoSizeChanged(VideoSize videoSize) {
+                if (videoSize != null && videoSize.width > 0 && videoSize.height > 0) {
+                    videoW = videoSize.width;
+                    videoH = videoSize.height;
+                    if (!destroyed) applyVideoLayout();
+                }
+            }
+
+            @Override
+            public void onTracksChanged(TrackGroupArray trackGroups, TrackSelectionArray trackSelections) {
+                if (subtitleView != null) subtitleView.clear();
             }
         });
         root.setOnClickListener(v -> {
@@ -390,11 +453,362 @@ public class PlayerActivity extends Activity {
             scheduleHideOsd(6000);
         });
         btnRec.setOnClickListener(v -> toggleRecording());
+        btnSettings.setOnClickListener(v -> openSettingsDialog());
         btnGoLive.setOnClickListener(v -> goLive());
         btnExit.setOnClickListener(v -> finish());
         btnRetry.setOnClickListener(v -> retry());
         btnExternal.setOnClickListener(v -> openExternal());
         osd.setOnClickListener(v -> hideOsd());
+    }
+
+    // ------------------------------------------------------------- aspect, tracks, speed, subtitles
+
+    private static class TrackInfo {
+        int renderer;
+        int groupIndex;
+        int trackIndex;
+        String label;
+    }
+
+    /** Keeps the SurfaceView at the chosen aspect ratio: original, 16:9, 4:3 or fill (crop). */
+    private void applyVideoLayout() {
+        if (root == null || videoBox == null) return;
+        int availW = root.getWidth();
+        int availH = root.getHeight();
+        if (availW <= 0 || availH <= 0) return;
+        String aspect = prefs == null ? "original" : prefs.getPlayerAspect();
+        boolean fill = "fill".equals(aspect);
+        float ratio;
+        if ("16:9".equals(aspect)) ratio = 16f / 9f;
+        else if ("4:3".equals(aspect)) ratio = 4f / 3f;
+        else ratio = (videoW > 0 && videoH > 0) ? (float) videoW / (float) videoH : (float) availW / (float) availH;
+        if (ratio <= 0.01f || Float.isNaN(ratio)) ratio = 16f / 9f;
+        int w;
+        int h;
+        float screenRatio = (float) availW / (float) availH;
+        if (fill) {
+            if (ratio >= screenRatio) { h = availH; w = Math.round(h * ratio); }
+            else { w = availW; h = Math.round(w / ratio); }
+        } else {
+            if (ratio >= screenRatio) { w = availW; h = Math.round(w / ratio); }
+            else { h = availH; w = Math.round(h * ratio); }
+        }
+        w = Math.max(1, w);
+        h = Math.max(1, h);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) videoBox.getLayoutParams();
+        if (lp.width != w || lp.height != h) {
+            lp.width = w;
+            lp.height = h;
+            lp.gravity = Gravity.CENTER;
+            videoBox.setLayoutParams(lp);
+        }
+    }
+
+    private MappingTrackSelector.MappedTrackInfo mappedInfo() {
+        if (player == null) return null;
+        TrackSelector ts = player.getTrackSelector();
+        if (ts instanceof MappingTrackSelector) return ((MappingTrackSelector) ts).getCurrentMappedTrackInfo();
+        return null;
+    }
+
+    private List<TrackInfo> trackList(int type) {
+        List<TrackInfo> out = new ArrayList<>();
+        MappingTrackSelector.MappedTrackInfo info = mappedInfo();
+        if (info == null) return out;
+        for (int r = 0; r < info.getRendererCount(); r++) {
+            if (info.getRendererType(r) != type) continue;
+            TrackGroupArray groups = info.getTrackGroups(r);
+            for (int g = 0; g < groups.length; g++) {
+                TrackGroup grp = groups.get(g);
+                for (int t = 0; t < grp.length; t++) {
+                    if (info.getTrackSupport(r, g, t) == C.FORMAT_UNSUPPORTED_TYPE) continue;
+                    TrackInfo ti = new TrackInfo();
+                    ti.renderer = r;
+                    ti.groupIndex = g;
+                    ti.trackIndex = t;
+                    ti.label = trackName(grp.getFormat(t), out.size() + 1);
+                    out.add(ti);
+                }
+            }
+        }
+        return out;
+    }
+
+    private String trackName(Format f, int number) {
+        String lang = f == null ? null : f.language;
+        String name = "";
+        if (lang != null && !lang.isEmpty() && !"und".equalsIgnoreCase(lang) && !"zxx".equalsIgnoreCase(lang)) {
+            try {
+                String dn = new Locale(lang).getDisplayLanguage(Loc.locale());
+                if (dn != null && !dn.isEmpty() && !dn.equalsIgnoreCase(lang)) name = dn;
+            } catch (Throwable ignored) { }
+        }
+        String fl = (f == null || f.label == null) ? "" : f.label.trim();
+        if (!fl.isEmpty()) name = name.isEmpty() ? fl : name + " – " + fl;
+        if (name.isEmpty()) name = Loc.s(R.string.ps_track_n, number);
+        return name;
+    }
+
+    /** {renderer, groupIndex, trackIndex} of the current selection of this track type, or null. */
+    private int[] selectedTrack(int type) {
+        if (player == null) return null;
+        MappingTrackSelector.MappedTrackInfo info = mappedInfo();
+        TrackSelectionArray arr = player.getCurrentTrackSelections();
+        if (info == null || arr == null) return null;
+        for (int r = 0; r < info.getRendererCount() && r < arr.length; r++) {
+            if (info.getRendererType(r) != type) continue;
+            TrackSelection sel = arr.get(r);
+            if (sel == null || sel.length() == 0) continue;
+            TrackGroupArray groups = info.getTrackGroups(r);
+            TrackGroup tg = sel.getTrackGroup();
+            Format f0 = sel.getFormat(0);
+            for (int g = 0; g < groups.length; g++) {
+                if (groups.get(g) == tg) {
+                    int t = f0 == null ? -1 : tg.indexOf(f0);
+                    if (t >= 0) return new int[]{r, g, t};
+                }
+            }
+        }
+        return null;
+    }
+
+    private boolean textDisabled(int renderer) {
+        if (player == null) return false;
+        TrackSelector ts = player.getTrackSelector();
+        if (ts instanceof DefaultTrackSelector) {
+            return ((DefaultTrackSelector) ts).getParameters().getRendererDisabled(renderer);
+        }
+        return false;
+    }
+
+    private void applyTrack(TrackInfo t, boolean disable) {
+        try {
+            if (player == null) return;
+            TrackSelector ts = player.getTrackSelector();
+            if (!(ts instanceof DefaultTrackSelector)) return;
+            DefaultTrackSelector dts = (DefaultTrackSelector) ts;
+            MappingTrackSelector.MappedTrackInfo info = mappedInfo();
+            if (info == null) return;
+            DefaultTrackSelector.ParametersBuilder pb = dts.getParameters().buildUpon();
+            if (disable) {
+                for (int r = 0; r < info.getRendererCount(); r++) {
+                    if (info.getRendererType(r) == C.TRACK_TYPE_TEXT) {
+                        pb.setRendererDisabled(r, true);
+                        pb.clearSelectionOverrides(r);
+                    }
+                }
+            } else if (t != null) {
+                TrackGroupArray groups = info.getTrackGroups(t.renderer);
+                pb.setRendererDisabled(t.renderer, false);
+                pb.setSelectionOverride(t.renderer, groups, new DefaultTrackSelector.SelectionOverride(t.groupIndex, t.trackIndex));
+            }
+            dts.setParameters(pb);
+        } catch (Throwable ignored) { }
+    }
+
+    private static String speedLabel(float v) {
+        if (v == 0.5f) return "0.5×";
+        if (v == 0.75f) return "0.75×";
+        if (v == 1f) return "1×";
+        if (v == 1.25f) return "1.25×";
+        if (v == 1.5f) return "1.5×";
+        if (v == 2f) return "2×";
+        return v + "×";
+    }
+
+    private static String aspectLabel(String aspect) {
+        if ("16:9".equals(aspect)) return "16:9";
+        if ("4:3".equals(aspect)) return "4:3";
+        if ("fill".equals(aspect)) return Loc.s(R.string.ps_aspect_fill);
+        return Loc.s(R.string.ps_aspect_original);
+    }
+
+    private String currentAudioName(List<TrackInfo> list) {
+        int[] sel = selectedTrack(C.TRACK_TYPE_AUDIO);
+        if (sel != null) {
+            for (TrackInfo t : list) {
+                if (t.renderer == sel[0] && t.groupIndex == sel[1] && t.trackIndex == sel[2]) return t.label;
+            }
+            for (TrackInfo t : list) {
+                if (t.renderer == sel[0] && t.groupIndex == sel[1]) return t.label;
+            }
+        }
+        return list.isEmpty() ? Loc.s(R.string.ps_off) : list.get(0).label;
+    }
+
+    private String currentSubtitleName(List<TrackInfo> list) {
+        int[] sel = selectedTrack(C.TRACK_TYPE_TEXT);
+        if (sel != null && !textDisabled(sel[0])) {
+            for (TrackInfo t : list) {
+                if (t.renderer == sel[0] && t.groupIndex == sel[1] && t.trackIndex == sel[2]) return t.label;
+            }
+            for (TrackInfo t : list) {
+                if (t.renderer == sel[0] && t.groupIndex == sel[1]) return t.label;
+            }
+        }
+        return Loc.s(R.string.ps_off);
+    }
+
+    private void openSettingsDialog() {
+        if (player == null || destroyed) return;
+        ui.removeCallbacks(hideOsdTask);
+        final List<String> labels = new ArrayList<>();
+        final List<Integer> actions = new ArrayList<>();
+        final List<TrackInfo> audio = trackList(C.TRACK_TYPE_AUDIO);
+        if (audio.size() > 1) {
+            labels.add(Loc.s(R.string.ps_audio) + ": " + currentAudioName(audio));
+            actions.add(1);
+        }
+        final List<TrackInfo> subs = trackList(C.TRACK_TYPE_TEXT);
+        if (!subs.isEmpty()) {
+            labels.add(Loc.s(R.string.ps_subtitle) + ": " + currentSubtitleName(subs));
+            actions.add(2);
+        }
+        labels.add(Loc.s(R.string.ps_aspect) + ": " + aspectLabel(prefs.getPlayerAspect()));
+        actions.add(3);
+        if (isProgressKind()) {
+            labels.add(Loc.s(R.string.ps_speed) + ": " + speedLabel(playSpeed));
+            actions.add(4);
+        }
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle(R.string.ps_title)
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    int a = actions.get(which);
+                    if (a == 1) showAudioDialog(audio);
+                    else if (a == 2) showSubtitleDialog(subs);
+                    else if (a == 3) showAspectDialog();
+                    else if (a == 4) showSpeedDialog();
+                })
+                .setNegativeButton(R.string.ps_close, null);
+        b.setOnDismissListener(d -> {
+            if (!destroyed && osdVisible) scheduleHideOsd(4000);
+        });
+        b.show();
+    }
+
+    private void showAudioDialog(final List<TrackInfo> list) {
+        final String[] names = new String[list.size()];
+        int checked = 0;
+        int[] sel = selectedTrack(C.TRACK_TYPE_AUDIO);
+        for (int i = 0; i < list.size(); i++) {
+            TrackInfo t = list.get(i);
+            names[i] = t.label;
+            if (sel != null && t.renderer == sel[0] && t.groupIndex == sel[1] && t.trackIndex == sel[2]) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.ps_audio)
+                .setSingleChoiceItems(names, checked, (d, which) -> {
+                    d.dismiss();
+                    applyTrack(list.get(which), false);
+                })
+                .setNegativeButton(R.string.m_cancel, null)
+                .show();
+    }
+
+    private void showSubtitleDialog(final List<TrackInfo> list) {
+        final String[] names = new String[list.size() + 1];
+        names[0] = Loc.s(R.string.ps_off);
+        int checked = 0;
+        int[] sel = selectedTrack(C.TRACK_TYPE_TEXT);
+        boolean on = sel != null && !textDisabled(sel[0]);
+        for (int i = 0; i < list.size(); i++) {
+            TrackInfo t = list.get(i);
+            names[i + 1] = t.label;
+            if (on && sel != null && t.renderer == sel[0] && t.groupIndex == sel[1] && t.trackIndex == sel[2]) checked = i + 1;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.ps_subtitle)
+                .setSingleChoiceItems(names, checked, (d, which) -> {
+                    d.dismiss();
+                    if (which == 0) {
+                        applyTrack(null, true);
+                        if (subtitleView != null) subtitleView.clear();
+                    } else {
+                        applyTrack(list.get(which - 1), false);
+                    }
+                })
+                .setNegativeButton(R.string.m_cancel, null)
+                .show();
+    }
+
+    private void showAspectDialog() {
+        final String[] values = {"original", "16:9", "4:3", "fill"};
+        final String[] labels = {
+                Loc.s(R.string.ps_aspect_original), "16:9", "4:3", Loc.s(R.string.ps_aspect_fill)
+        };
+        String cur = prefs.getPlayerAspect();
+        int checked = 0;
+        for (int i = 0; i < values.length; i++) if (values[i].equals(cur)) checked = i;
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.ps_aspect)
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    d.dismiss();
+                    prefs.setPlayerAspect(values[which]);
+                    applyVideoLayout();
+                })
+                .setNegativeButton(R.string.m_cancel, null)
+                .show();
+    }
+
+    private void showSpeedDialog() {
+        final float[] values = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
+        final String[] labels = {"0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"};
+        int checked = 2;
+        for (int i = 0; i < values.length; i++) if (values[i] == playSpeed) checked = i;
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.ps_speed)
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    d.dismiss();
+                    playSpeed = values[which];
+                    if (player != null) player.setPlaybackParameters(new PlaybackParameters(playSpeed));
+                })
+                .setNegativeButton(R.string.m_cancel, null)
+                .show();
+    }
+
+    /** Subtitle text overlay for the current cues. */
+    private static class SubtitleOverlay extends TextView implements TextOutput {
+        SubtitleOverlay(Context context) {
+            super(context);
+            setTextColor(0xFFFFFFFF);
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+            setGravity(Gravity.CENTER);
+            setLineSpacing(0, 1.15f);
+            setShadowLayer(4f, 1f, 1f, 0xFF000000);
+            setBackgroundColor(0x66000000);
+            setPadding(16, 8, 16, 8);
+            setMaxLines(4);
+            setClickable(false);
+            setFocusable(false);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        void clear() {
+            setText("");
+            setVisibility(GONE);
+        }
+
+        @Override
+        public void onCues(java.util.List<Cue> cues) {
+            if (cues == null || cues.isEmpty()) {
+                clear();
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            for (Cue c : cues) {
+                if (c == null || c.text == null) continue;
+                String t = c.text.toString().trim();
+                if (t.isEmpty()) continue;
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(t);
+            }
+            if (sb.length() == 0) {
+                clear();
+                return;
+            }
+            setText(sb.toString());
+            setVisibility(VISIBLE);
+        }
     }
 
     // ------------------------------------------------------------- playback
@@ -413,7 +827,7 @@ public class PlayerActivity extends Activity {
             if (wantedCh != null && hiddenForPlayback(hidden, wantedCh.catId)) {
                 ui.post(() -> {
                     if (!destroyed) {
-                        Toast.makeText(PlayerActivity.this, Loc.t("Dieser Sender ist durch die Kindersicherung ausgeblendet.", "This channel is hidden by the parental lock."), Toast.LENGTH_LONG).show();
+                        Toast.makeText(PlayerActivity.this, Loc.s(R.string.m_this_channel_is_hidden_by_the_parent), Toast.LENGTH_LONG).show();
                         finish();
                     }
                 });
@@ -482,7 +896,7 @@ public class PlayerActivity extends Activity {
                     if (index < 0) {
                         Models.LiveChannel lc = new Models.LiveChannel();
                         lc.id = wantedId;
-                        lc.name = wantedTitle.isEmpty() ? Loc.t("Sender", "Channel") : wantedTitle;
+                        lc.name = wantedTitle.isEmpty() ? Loc.s(R.string.m_channel_2) : wantedTitle;
                         channels.clear();
                         channels.add(lc);
                         index = 0;
@@ -567,8 +981,8 @@ public class PlayerActivity extends Activity {
         btnGoLive.setVisibility(View.GONE);
         osdHint.setText(liveHint());
         osdTitle.setText(ch.name);
-        final String baseSub = Loc.t("Sender ", "Channel ") + (index + 1) + " / " + channelCount();
-        osdSub.setText(baseSub + (RecordingService.isRecording() ? Loc.t("   ·   ● Aufnahme läuft", "   ·   ● Recording") : ""));
+        final String baseSub = Loc.s(R.string.m_channel) + (index + 1) + " / " + channelCount();
+        osdSub.setText(baseSub + (RecordingService.isRecording() ? Loc.s(R.string.m_recording_3) : ""));
         boolean hls = "m3u8".equalsIgnoreCase(LIVE_EXTS[liveAlt]);
         String url = api.streamUrl("live", ch.id, LIVE_EXTS[liveAlt]);
         playUrl(url, 0, hls);
@@ -615,7 +1029,7 @@ public class PlayerActivity extends Activity {
             player.setPlayWhenReady(true);
             player.prepare();
         } catch (Throwable t) {
-            showError(Loc.t("Der Stream konnte nicht geladen werden.\nPrüfe deine Verbindung und versuche es erneut.", "The stream could not be loaded.\nCheck your connection and try again."), true);
+            showError(Loc.s(R.string.m_the_stream_could_not_be_loaded_nchec), true);
             return;
         }
         ui.postDelayed(loadTimeoutTask, LOAD_TIMEOUT_MS);
@@ -634,6 +1048,15 @@ public class PlayerActivity extends Activity {
                 ui.removeCallbacks(progressTask);
                 ui.postDelayed(progressTask, 3000);
             }
+            if (player != null) {
+                VideoSize vs = player.getVideoSize();
+                if (vs != null && vs.width > 0 && vs.height > 0) {
+                    videoW = vs.width;
+                    videoH = vs.height;
+                }
+                if (isProgressKind() && playSpeed != 1f) player.setPlaybackParameters(new PlaybackParameters(playSpeed));
+            }
+            applyVideoLayout();
         }
         updatePlayIcon();
     }
@@ -643,7 +1066,7 @@ public class PlayerActivity extends Activity {
         if ("live".equals(kind)) {
             if (timeshift) {
                 // Pausing live TV is not possible for this channel: continue with the live stream.
-                Toast.makeText(this, Loc.t("Live-Pause ist für diesen Sender nicht verfügbar.", "Live pause is not available for this channel."), Toast.LENGTH_LONG).show();
+                Toast.makeText(this, Loc.s(R.string.m_live_pause_is_not_available_for_this), Toast.LENGTH_LONG).show();
                 liveAlt = 0;
                 liveRetries = 0;
                 serverFallbackTried = false;
@@ -684,8 +1107,8 @@ public class PlayerActivity extends Activity {
     /** Final error box after all retries and server fallback attempts failed. */
     private void showPlaybackErrorFinal(PlaybackException error, boolean formatError) {
         String msg = formatError
-                ? Loc.t("Dieses Videoformat kann die App nicht abspielen.\nVersuche es in einem anderen Player.", "The app cannot play this video format.\nTry it in another player.")
-                : Loc.t("Der Stream konnte nicht geladen werden.\nPrüfe deine Verbindung und versuche es erneut.", "The stream could not be loaded.\nCheck your connection and try again.");
+                ? Loc.s(R.string.m_the_app_cannot_play_this_video_forma)
+                : Loc.s(R.string.m_the_stream_could_not_be_loaded_nchec);
         showError(msg, true);
     }
 
@@ -749,7 +1172,7 @@ public class PlayerActivity extends Activity {
     private void onEnded() {
         if ("live".equals(kind)) {
             if (timeshift) {
-                Toast.makeText(this, Loc.t("Die Sendung ist zu Ende. Zurück zu Live.", "The programme has ended. Back to live."), Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Loc.s(R.string.m_the_programme_has_ended_back_to_live), Toast.LENGTH_SHORT).show();
                 liveAlt = 0;
                 liveRetries = 0;
                 playCurrent();
@@ -762,9 +1185,9 @@ public class PlayerActivity extends Activity {
         if (isProgressKind()) {
             prefs.removeProgress(kind, curId);
             // "Erneut versuchen" starts from the beginning: drop the old "Weiter ab ..." label.
-            osdSub.setText("movie".equals(kind) ? Loc.t("Film", "Movie") : Loc.t("Serie", "Series"));
+            osdSub.setText("movie".equals(kind) ? Loc.s(R.string.m_movie_3) : Loc.s(R.string.m_series_4));
         }
-        showError(Loc.t("Wiedergabe beendet.", "Playback ended."), false);
+        showError(Loc.s(R.string.m_playback_ended), false);
     }
 
     private void showError(String msg, boolean allowExternal) {
@@ -798,7 +1221,7 @@ public class PlayerActivity extends Activity {
     /** Opens the current stream in another installed player (for formats ExoPlayer cannot decode). */
     private void openExternal() {
         if (!isHttpUrl(lastUrl)) {
-            Toast.makeText(this, Loc.t("Für diese Aufnahme ist kein anderer Player nötig.", "This recording does not need another player."), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Loc.s(R.string.m_this_recording_does_not_need_another), Toast.LENGTH_SHORT).show();
             return;
         }
         try {
@@ -807,9 +1230,9 @@ public class PlayerActivity extends Activity {
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(i);
         } catch (ActivityNotFoundException e) {
-            Toast.makeText(this, Loc.t("Kein anderer Player gefunden.", "No other player found."), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, Loc.s(R.string.m_no_other_player_found), Toast.LENGTH_LONG).show();
         } catch (Throwable t) {
-            Toast.makeText(this, Loc.t("Anderer Player konnte nicht geöffnet werden.", "The other player could not be opened."), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, Loc.s(R.string.m_the_other_player_could_not_be_opened), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -908,7 +1331,7 @@ public class PlayerActivity extends Activity {
         numBuf.append(d);
         ui.removeCallbacks(numTask);
         showOsd(false);
-        osdSub.setText(Loc.german() ? "Sender " + numBuf + " wählen …" : "Select channel " + numBuf + " …");
+        osdSub.setText(Loc.s(R.string.select_channel_n, numBuf));
         ui.postDelayed(numTask, 1200);
     }
 
@@ -927,8 +1350,8 @@ public class PlayerActivity extends Activity {
             if (lastChannelIndex >= 0 && lastChannelIndex < total && lastChannelIndex != index) {
                 switchChannel(lastChannelIndex);
             } else {
-                Toast.makeText(this, Loc.t("Kein vorheriger Sender.", "No previous channel."), Toast.LENGTH_SHORT).show();
-                osdSub.setText(Loc.t("Sender ", "Channel ") + (index + 1) + " / " + total);
+                Toast.makeText(this, Loc.s(R.string.m_no_previous_channel), Toast.LENGTH_SHORT).show();
+                osdSub.setText(Loc.s(R.string.m_channel) + (index + 1) + " / " + total);
                 scheduleHideOsd(3000);
             }
             return;
@@ -936,8 +1359,8 @@ public class PlayerActivity extends Activity {
         if (n >= 1 && n <= total) {
             switchChannel(n - 1);
         } else {
-            Toast.makeText(this, Loc.german() ? "Sender " + n + " gibt es nicht." : "Channel " + n + " does not exist.", Toast.LENGTH_SHORT).show();
-            osdSub.setText(Loc.t("Sender ", "Channel ") + (index + 1) + " / " + total);
+            Toast.makeText(this, Loc.s(R.string.channel_not_exist, n), Toast.LENGTH_SHORT).show();
+            osdSub.setText(Loc.s(R.string.m_channel) + (index + 1) + " / " + total);
             scheduleHideOsd(3000);
         }
     }
@@ -951,7 +1374,7 @@ public class PlayerActivity extends Activity {
         final Models.LiveChannel ch = currentChannel();
         if (ch == null) return;
         if (ch.archiveDays <= 0) {
-            Toast.makeText(this, Loc.t("Live-Pause wird von diesem Sender nicht unterstützt.", "This channel does not support live pause."), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, Loc.s(R.string.m_this_channel_does_not_support_live_p), Toast.LENGTH_LONG).show();
             return;
         }
         Calendar c = Calendar.getInstance();
@@ -966,7 +1389,7 @@ public class PlayerActivity extends Activity {
         final String cid = ch.id;
         tsPending = true;
         final int gen = ++tsGen;
-        Toast.makeText(this, Loc.t("Live-Pause wird vorbereitet …", "Preparing live pause …"), Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, Loc.s(R.string.m_preparing_live_pause), Toast.LENGTH_SHORT).show();
         exec.execute(() -> {
             try {
                 JSONObject r = api.epgCached(base, token, day / 1000L, (day + DAY_MS) / 1000L, cid, "ts_" + cid + "_" + (day / 1000L));
@@ -990,7 +1413,7 @@ public class PlayerActivity extends Activity {
                     Models.LiveChannel nowCh = currentChannel();
                     if (destroyed || nowCh == null || !nowCh.id.equals(cid)) return;
                     if (fps <= 0 || fpe <= fps) {
-                        Toast.makeText(PlayerActivity.this, Loc.t("Live-Pause nicht verfügbar: Keine Programmdaten für diesen Sender.", "Live pause not available: no programme data for this channel."), Toast.LENGTH_LONG).show();
+                        Toast.makeText(PlayerActivity.this, Loc.s(R.string.m_live_pause_not_available_no_programm), Toast.LENGTH_LONG).show();
                         return;
                     }
                     String tsStart = new SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.US).format(new Date(fps));
@@ -1002,14 +1425,14 @@ public class PlayerActivity extends Activity {
                     btnGoLive.setVisibility(View.VISIBLE);
                     String url = api.catchUpUrl(cid, tsStart, tsDur);
                     playUrl(url, pos, false);
-                    fetchEpg(cid, Loc.t("Live-Pause", "Live pause") + " · " + Loc.t("Sender ", "Channel ") + (index + 1) + " / " + channelCount());
+                    fetchEpg(cid, Loc.s(R.string.m_live_pause) + " · " + Loc.s(R.string.m_channel) + (index + 1) + " / " + channelCount());
                     showOsd(true);
                 });
             } catch (final Exception e) {
                 ui.post(() -> {
                     if (gen != tsGen) return;
                     tsPending = false;
-                    if (!destroyed) Toast.makeText(PlayerActivity.this, Loc.t("Live-Pause ist für diesen Sender nicht verfügbar.", "Live pause is not available for this channel."), Toast.LENGTH_LONG).show();
+                    if (!destroyed) Toast.makeText(PlayerActivity.this, Loc.s(R.string.m_live_pause_is_not_available_for_this), Toast.LENGTH_LONG).show();
                 });
             }
         });
@@ -1081,7 +1504,7 @@ public class PlayerActivity extends Activity {
         if (!"live".equals(kind) || destroyed) return;
         if (RecordingService.isRecording()) {
             startService(new Intent(this, RecordingService.class).setAction(RecordingService.ACTION_STOP));
-            Toast.makeText(this, Loc.t("Aufnahme beendet.", "Recording stopped."), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Loc.s(R.string.m_recording_stopped), Toast.LENGTH_SHORT).show();
         } else {
             Models.LiveChannel ch = currentChannel();
             if (ch == null) return;
@@ -1089,9 +1512,9 @@ public class PlayerActivity extends Activity {
             try {
                 RecordingService.start(this, api.streamUrl("live", ch.id, "ts"), api.streamUrl("live", ch.id, "m3u8"),
                         ch.name, 0);
-                Toast.makeText(this, Loc.t("Aufnahme gestartet: ", "Recording started: ") + ch.name, Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Loc.s(R.string.m_recording_started) + ch.name, Toast.LENGTH_SHORT).show();
             } catch (Throwable t) {
-                Toast.makeText(this, Loc.t("Aufnahme konnte nicht gestartet werden.", "Recording could not be started."), Toast.LENGTH_LONG).show();
+                Toast.makeText(this, Loc.s(R.string.m_recording_could_not_be_started), Toast.LENGTH_LONG).show();
             }
         }
         ui.removeCallbacks(recIconTask);
@@ -1131,7 +1554,7 @@ public class PlayerActivity extends Activity {
             if (prefs.isDirect()) {
                 long nowSec = System.currentTimeMillis() / 1000L;
                 JSONObject r = DirectEpg.window(PlayerActivity.this, api,
-                        nowSec - 6L * 3600L, nowSec + 36L * 3600L, streamId);
+                        nowSec - 6L * 3600L, nowSec + 36L * 3600L, streamId, false);
                 JSONObject chs = r.optJSONObject("channels");
                 JSONArray arr = chs == null ? null : chs.optJSONArray(streamId);
                 String local = nowNextText(arr, nowSec);
@@ -1146,13 +1569,13 @@ public class PlayerActivity extends Activity {
             JSONObject e0 = arr.optJSONObject(0);
             String t1 = Models.decodeMaybeBase64(e0 == null ? "" : e0.optString("title", ""));
             StringBuilder sb = new StringBuilder();
-            if (!t1.isEmpty()) sb.append(Loc.t("Jetzt: ", "Now: ")).append(t1);
+            if (!t1.isEmpty()) sb.append(Loc.s(R.string.m_now)).append(t1);
             if (arr.length() > 1) {
                 JSONObject e1 = arr.optJSONObject(1);
                 String t2 = Models.decodeMaybeBase64(e1 == null ? "" : e1.optString("title", ""));
                 if (!t2.isEmpty()) {
                     if (sb.length() > 0) sb.append("   ·   ");
-                    sb.append(Loc.t("Danach: ", "Next: ")).append(t2);
+                    sb.append(Loc.s(R.string.m_next_2)).append(t2);
                 }
             }
             return sb.toString();
@@ -1187,10 +1610,10 @@ public class PlayerActivity extends Activity {
         }
         if (!curTitle.isEmpty() && !nextTitle.isEmpty() && nextStart < curStart) nextTitle = "";
         StringBuilder sb = new StringBuilder();
-        if (!curTitle.isEmpty()) sb.append(Loc.t("Jetzt: ", "Now: ")).append(curTitle);
+        if (!curTitle.isEmpty()) sb.append(Loc.s(R.string.m_now)).append(curTitle);
         if (!nextTitle.isEmpty()) {
             if (sb.length() > 0) sb.append("   ·   ");
-            sb.append(Loc.t("Danach: ", "Next: ")).append(nextTitle);
+            sb.append(Loc.s(R.string.m_next_2)).append(nextTitle);
         }
         return sb.toString();
     }
@@ -1307,7 +1730,7 @@ public class PlayerActivity extends Activity {
         super.onPause();
         if (player != null && prepared) {
             saveProgress();
-            if (player.isPlaying()) {
+            if (player.getPlayWhenReady()) {
                 wasPaused = true;
                 player.setPlayWhenReady(false);
             }

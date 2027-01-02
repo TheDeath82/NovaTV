@@ -47,8 +47,8 @@ if ($action === 'activate') {
     }
     rate_limit_reset('activate', $ip);
 
-    $version = substr(trim((string)($_POST['app_version'] ?? '')), 0, 20);
-    $model = substr(trim((string)($_POST['model'] ?? '')), 0, 80);
+    $version = str_limit(trim((string)($_POST['app_version'] ?? '')), 20);
+    $model = str_limit(trim((string)($_POST['model'] ?? '')), 80);
     $result = null;
     $isNew = false;
     $notifyEmail = '';
@@ -72,13 +72,14 @@ if ($action === 'activate') {
             $notifyEmail = trim((string)($db['settings']['notify_email'] ?? ''));
         });
     } catch (Throwable $e) {
-        json_error('server_error', T('Serverfehler: ', 'Server error: ') . $e->getMessage(), 500);
+        json_error('server_error', Tf('Serverfehler: %s', 'Server error: %s', $e->getMessage()), 500);
     }
 
     if ($isNew && $notifyEmail !== '' && filter_var($notifyEmail, FILTER_VALIDATE_EMAIL)) {
         $sent = false;
         try {
-            $hostOnly = (string)preg_replace('/:\d+$/', '', (string)($_SERVER['HTTP_HOST'] ?? 'localhost'));
+            $hostOnly = (string)preg_replace('/:\d+$/', '', request_host());
+            $hostOnly = (string)preg_replace('/[^A-Za-z0-9.-]/', '', $hostOnly);
             if ($hostOnly === '') $hostOnly = 'localhost';
             $subject = 'NovaTV: Neues Gerät wartet auf Freigabe';
             $text = "Ein neues Gerät möchte NovaTV nutzen.\n\n"

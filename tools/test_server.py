@@ -347,6 +347,32 @@ def main():
         st, h, text = call(c, "/stream.php?token=badtoken&kind=live&id=101&ext=ts", headers={"Accept-Language": "en"})
         check(st == 403 and text == "Access denied.", "stream text in English")
 
+        # All app languages, regional variants, quality values and fallbacks (bad MAC does not use the rate limit).
+        lang_mac = [
+            ("es-MX,es;q=0.9", "Dirección MAC no válida."),
+            ("fr-CA,fr;q=0.9", "Adresse MAC non valide."),
+            ("it-IT", "Indirizzo MAC non valido."),
+            ("pt-BR", "Endereço MAC inválido."),
+            ("nl-NL", "Ongeldig MAC-adres."),
+            ("pl-PL", "Nieprawidłowy adres MAC."),
+            ("ru-RU", "Неверный MAC-адрес."),
+            ("el-GR", "Μη έγκυρη διεύθυνση MAC."),
+            ("tr-TR", "Geçersiz MAC adresi."),
+            ("tr;q=0.2, fr;q=0.9", "Adresse MAC non valide."),
+            ("el;q=0, pl;q=0.5", "Nieprawidłowy adres MAC."),
+            ("ja-JP,ko;q=0.8", "Invalid MAC address."),
+            ("de-AT", "Ungültige MAC-Adresse."),
+        ]
+        for tag, want in lang_mac:
+            st, r = jcall(c, "/app.php", {"action": "activate", "mac": "not-a-mac", "password": "AAAA-AAAA"}, headers={"Accept-Language": tag})
+            check(r.get("error") == "bad_mac" and r.get("message") == want, f"Accept-Language {tag} gives the matching message")
+        st, r = jcall(c, "/xtream.php?token=nope&action=get_live_categories", headers={"Accept-Language": "ru"})
+        check(st == 401 and r.get("message") == "Сессия недействительна. Подтвердите устройство снова.", "xtream error in Russian")
+        st, h, text = call(c, "/stream.php?token=badtoken&kind=live&id=101&ext=ts", headers={"Accept-Language": "tr"})
+        check(st == 403 and text == "Erişim reddedildi.", "stream text in Turkish")
+        st, r = jcall(c, "/app.php", {"action": "activate", "mac": "not-a-mac", "password": "AAAA-AAAA"})
+        check(r.get("message") == "Ungültige MAC-Adresse.", "no Accept-Language header keeps German")
+
         for i in range(8):
             st, r = jcall(c, "/app.php", {"action": "activate", "mac": mac, "password": "BBBB-BBBB"})
             if r.get("error") != "password_mismatch":
@@ -366,6 +392,9 @@ def main():
         a = make_client()
         st, h, text = call(a, "/admin/index.php")
         check(st == 200 and "Anmelden" in text, "login form renders")
+        st, h, text = call(make_client(), "/admin/index.php?lang=en")
+        check(st == 200 and 'lang="en"' in text and "Sign in" in text and "Anmelden" not in text,
+              "login form renders in English after switching the admin language")
         st, h, text = call(a, "/admin/index.php", {"action": "login", "user": "admin", "pass": "wrong"})
         check(st == 302, "wrong login redirects")
         st, h, text = call(a, "/admin/index.php", {"action": "login", "user": "admin", "pass": "admin"})
@@ -397,6 +426,14 @@ def main():
         check("Geräte" in page and "Abmelden" in page and "Bitte zuerst das Admin-Passwort ändern" not in page,
               "panel is unlocked after the password change")
         check("Standard-Anbieter" in page and "Noch keine Standard-Anbieter" in page, "admin page shows empty default providers section")
+        st, h, page_en = call(a, "/admin/index.php?lang=en")
+        check(st == 200 and 'lang="en"' in page_en and "Devices" in page_en and "Sign out" in page_en and "Abmelden" not in page_en,
+              "admin panel switches to English")
+        check("Settings" in page_en and "Test Xtream connection" in page_en and "Download backup" in page_en
+              and "Default providers" in page_en and "Waiting for approval" in page_en, "admin panel English sections render")
+        st, h, page_de = call(a, "/admin/index.php?lang=de")
+        check(st == 200 and 'lang="de"' in page_de and "Geräte" in page_de and "Abmelden" in page_de and "Devices" not in page_de,
+              "admin panel switches back to German")
         check("password" in log_types() and "settings" in log_types(), "password change and settings are logged")
         check(os.path.exists(data_path("db.json")) and "pin" in get_db()["devices"][mac], "device fields normalized in db.json")
         check(get_db()["settings"]["default_providers"] == [], "settings have a normalized empty default_providers list")

@@ -37,10 +37,11 @@ function epg_write_json(string $file, array $data): void
 {
     $dir = dirname($file);
     if (!is_dir($dir)) @mkdir($dir, 0775, true);
-    $tmp = $file . '.tmp' . getmypid();
-    $json = json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    $json = json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    if ($json === false) return;
+    $tmp = $file . '.tmp.' . getmypid() . '.' . bin2hex(random_bytes(4));
     if (@file_put_contents($tmp, $json, LOCK_EX) !== false) {
-        @rename($tmp, $file);
+        if (!@rename($tmp, $file)) @unlink($tmp);
     } else {
         @unlink($tmp);
     }
@@ -158,7 +159,7 @@ function epg_refresh_xmltv(array $prov): bool
     $dir = epg_dir($prov);
     if (!is_dir($dir)) @mkdir($dir, 0775, true);
     $url = $prov['host'] . '/xmltv.php?' . http_build_query(['username' => $prov['user'], 'password' => $prov['pass']]);
-    $tmp = $dir . '/xmltv.tmp';
+    $tmp = $dir . '/xmltv.tmp.' . getmypid() . '.' . bin2hex(random_bytes(4));
     [$ok] = http_download($url, $tmp, 120);
     $done = false;
     if ($ok && is_file($tmp) && filesize($tmp) > 0) {

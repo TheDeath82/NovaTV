@@ -97,7 +97,7 @@
                 android:layout_height="1dp"
                 android:layout_marginTop="22dp"
                 android:layout_marginBottom="18dp"
-                android:background="#1E2C45" />
+                android:background="@color/stroke" />
 
             <TextView
                 style="@style/Label"

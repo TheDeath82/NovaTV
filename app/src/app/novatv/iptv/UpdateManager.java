@@ -30,7 +30,18 @@ public final class UpdateManager {
     private static final String ACTION_RESULT = "app.novatv.iptv.action.INSTALL_RESULT";
     private static final int REQ_INSTALL = 9001;
 
+    private static ProgressDialog progressDialog;
+
     private UpdateManager() { }
+
+    /** Closes the update progress dialog (e.g. when the activity ends). */
+    public static void dismissProgress() {
+        ProgressDialog p = progressDialog;
+        progressDialog = null;
+        if (p != null) {
+            try { if (p.isShowing()) p.dismiss(); } catch (Throwable ignored) { }
+        }
+    }
 
     /** Reads a version.json from a full URL (own server or direct mode with its own update address). */
     public static JSONObject fetchLatestUrl(String jsonUrl) throws Exception {
@@ -62,12 +73,14 @@ public final class UpdateManager {
         final Context app = act.getApplicationContext();
         if (!canInstall(act)) {
             openInstallSettings(act);
-            Toast.makeText(app, Loc.t("Bitte erlaube NovaTV die Installation von Apps aus dieser Quelle und tippe dann erneut auf Installieren.", "Please allow NovaTV to install apps from this source, then tap Install again."), Toast.LENGTH_LONG).show();
+            Toast.makeText(app, Loc.s(R.string.m_please_allow_novatv_to_install_apps), Toast.LENGTH_LONG).show();
             return;
         }
+        dismissProgress();
         final ProgressDialog pd = new ProgressDialog(act);
-        pd.setTitle(Loc.t("Update wird geladen", "Downloading update"));
-        pd.setMessage(Loc.t("Bitte warten …", "Please wait …"));
+        progressDialog = pd;
+        pd.setTitle(Loc.s(R.string.m_downloading_update));
+        pd.setMessage(Loc.s(R.string.m_please_wait));
         pd.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
         pd.setIndeterminate(true);
         pd.setCancelable(false);
@@ -75,6 +88,7 @@ public final class UpdateManager {
 
         new Thread(() -> {
             PackageInstaller.Session session = null;
+            BroadcastReceiver recv = null;
             try {
                 HttpURLConnection c = (HttpURLConnection) new URL(apkUrl).openConnection();
                 c.setConnectTimeout(15000);
@@ -128,10 +142,10 @@ public final class UpdateManager {
 
                 String got = hex(md.digest());
                 if (sha256 != null && !sha256.isEmpty() && !sha256.equalsIgnoreCase(got)) {
-                    throw new IOException(Loc.t("Prüfsumme der Datei stimmt nicht", "File checksum does not match"));
+                    throw new IOException(Loc.s(R.string.m_file_checksum_does_not_match));
                 }
 
-                BroadcastReceiver recv = new BroadcastReceiver() {
+                recv = new BroadcastReceiver() {
                     @Override
                     public void onReceive(Context context, Intent intent) {
                         try { context.getApplicationContext().unregisterReceiver(this); } catch (Throwable ignored) { }
@@ -143,16 +157,16 @@ public final class UpdateManager {
                             if (confirm != null) {
                                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                                 try { context.startActivity(confirm); } catch (Throwable t) {
-                                    Toast.makeText(app, Loc.t("Installation konnte nicht geöffnet werden.", "Could not open the installer."), Toast.LENGTH_LONG).show();
+                                    Toast.makeText(app, Loc.s(R.string.m_could_not_open_the_installer), Toast.LENGTH_LONG).show();
                                 }
                             }
                         }
                         act.runOnUiThread(() -> {
-                            try { pd.dismiss(); } catch (Throwable ignored) { }
+                            dismissProgress();
                             if (status == PackageInstaller.STATUS_SUCCESS) {
-                                Toast.makeText(app, Loc.t("Update wird installiert …", "Installing update …"), Toast.LENGTH_LONG).show();
+                                Toast.makeText(app, Loc.s(R.string.m_installing_update), Toast.LENGTH_LONG).show();
                             } else if (!pending) {
-                                Toast.makeText(app, Loc.t("Update fehlgeschlagen", "Update failed") + (msg != null && !msg.isEmpty() ? ": " + msg : ""), Toast.LENGTH_LONG).show();
+                                Toast.makeText(app, Loc.s(R.string.m_update_failed) + (msg != null && !msg.isEmpty() ? ": " + msg : ""), Toast.LENGTH_LONG).show();
                             }
                         });
                     }
@@ -170,12 +184,16 @@ public final class UpdateManager {
                 session.close();
                 session = null;
             } catch (final Exception e) {
+                if (recv != null) {
+                    try { app.unregisterReceiver(recv); } catch (Throwable ignored) { }
+                }
                 if (session != null) {
                     try { session.abandon(); } catch (Throwable ignored) { }
                 }
                 act.runOnUiThread(() -> {
-                    try { pd.dismiss(); } catch (Throwable ignored) { }
-                    Toast.makeText(app, Loc.t("Update fehlgeschlagen: ", "Update failed: ") + e.getMessage(), Toast.LENGTH_LONG).show();
+                    dismissProgress();
+                    String detail = e.getMessage();
+                    Toast.makeText(app, Loc.s(R.string.m_update_failed_2) + (detail == null ? "" : detail), Toast.LENGTH_LONG).show();
                 });
             }
         }, "novatv-update").start();

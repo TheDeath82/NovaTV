@@ -34,7 +34,17 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="#142033" />
+        android:background="@color/stroke" />
+
+    <TextView
+        android:id="@+id/tvRecStorage"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="16dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="16dp"
+        android:textColor="@color/muted"
+        android:textSize="12sp" />
 
     <FrameLayout
         android:layout_width="match_parent"

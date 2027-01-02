@@ -5,14 +5,14 @@
         <shape android:shape="rectangle">
             <solid android:color="@color/accent"/>
             <corners android:radius="11dp"/>
-            <stroke android:width="3dp" android:color="#FFFFFF"/>
+            <stroke android:width="3dp" android:color="@color/focus_stroke"/>
         </shape>
     </item>
     <item android:state_focused="true">
         <shape android:shape="rectangle">
-            <solid android:color="#1A2A42"/>
+            <solid android:color="@color/tab_bg"/>
             <corners android:radius="11dp"/>
-            <stroke android:width="3dp" android:color="#FFFFFF"/>
+            <stroke android:width="3dp" android:color="@color/focus_stroke"/>
         </shape>
     </item>
     <item android:state_selected="true">
@@ -23,7 +23,7 @@
     </item>
     <item android:state_pressed="true">
         <shape android:shape="rectangle">
-            <solid android:color="#1A2A42"/>
+            <solid android:color="@color/tab_bg"/>
             <corners android:radius="11dp"/>
         </shape>
     </item>

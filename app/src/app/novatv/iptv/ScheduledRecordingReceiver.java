@@ -23,8 +23,9 @@ public class ScheduledRecordingReceiver extends BroadcastReceiver {
         long now = System.currentTimeMillis();
         if (e <= now) return;
         if (RecordingService.isRecording()) {
+            RecordingService.notifyNotStarted(context);
             try {
-                Toast.makeText(context, Loc.t("Geplante Aufnahme nicht gestartet: Es läuft bereits eine Aufnahme.", "Scheduled recording not started: a recording is already running."), Toast.LENGTH_LONG).show();
+                Toast.makeText(context, Loc.s(R.string.m_scheduled_recording_not_started_a_re), Toast.LENGTH_LONG).show();
             } catch (Throwable ignored) { }
             return;
         }
@@ -33,10 +34,13 @@ public class ScheduledRecordingReceiver extends BroadcastReceiver {
             String url = api.streamUrl("live", cid, "ts");
             String fallback = api.streamUrl("live", cid, "m3u8");
             String label = cname + (title.isEmpty() ? "" : " – " + title);
-            RecordingService.start(context, url, fallback, label, e);
+            int postMs = new Prefs(context).getRecPost() * 1000;
+            long endMs = e <= 0 ? 0 : e + postMs;
+            RecordingService.start(context, url, fallback, label, endMs);
         } catch (Throwable t) {
+            RecordingService.notifyStartFailed(context);
             try {
-                Toast.makeText(context, Loc.t("Geplante Aufnahme konnte nicht gestartet werden.", "Scheduled recording could not be started."), Toast.LENGTH_LONG).show();
+                Toast.makeText(context, Loc.s(R.string.m_scheduled_recording_could_not_be_sta), Toast.LENGTH_LONG).show();
             } catch (Throwable ignored) { }
         }
     }

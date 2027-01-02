@@ -17,7 +17,8 @@ public class Prefs {
     private final SharedPreferences sp;
 
     public Prefs(Context ctx) {
-        sp = ctx.getApplicationContext().getSharedPreferences("novatv", Context.MODE_PRIVATE);
+        Context ac = ctx.getApplicationContext();
+        sp = (ac != null ? ac : ctx).getSharedPreferences("novatv", Context.MODE_PRIVATE);
     }
 
     public static final String MODE_SERVER = "server";
@@ -309,7 +310,7 @@ public class Prefs {
     public String getProviderDisplayName(int idx) {
         String n = getProviderName(idx);
         if (!n.isEmpty()) return n;
-        return Loc.t("Anbieter ", "Provider ") + (idx + 1);
+        return Loc.s(R.string.m_provider_2) + (idx + 1);
     }
 
     /** All saved servers of the active provider. */
@@ -496,11 +497,6 @@ public class Prefs {
         return l.isEmpty() ? "" : l.get(clampIndex(getDirectActiveIndex(), l.size())).user;
     }
 
-    public String getDirectPass() {
-        List<DirectServer> l = getDirectServers();
-        return l.isEmpty() ? "" : l.get(clampIndex(getDirectActiveIndex(), l.size())).pass;
-    }
-
     public boolean hasDirectCreds() {
         return !getDirectServers().isEmpty();
     }
@@ -570,7 +566,9 @@ public class Prefs {
             JSONArray a = new JSONArray(sp.getString(isDirect() ? "local_hidden" : "hidden", "[]"));
             for (int i = 0; i < a.length(); i++) {
                 String s = a.optString(i, "");
-                if (!s.isEmpty()) out.add(s);
+                if (!s.matches("^(live|vod|series):[A-Za-z0-9_-]{1,40}$")) continue;
+                out.add(s);
+                if (out.size() >= 200) break;
             }
         } catch (Exception ignored) { }
         return out;
@@ -1157,7 +1155,7 @@ public class Prefs {
      * Restores a backup made by exportBackup(). Only keys present in the file are replaced.
      * Returns the counts of favourites, watchlist entries, progress entries and reminders.
      */
-    public int[] importBackup(JSONObject o) {
+    public int[] importBackup(JSONObject o, boolean importHidden) {
         int[] counts = new int[4];
         if (o == null) return counts;
         SharedPreferences.Editor ed = sp.edit();
@@ -1182,7 +1180,7 @@ public class Prefs {
             counts[3] = rem.length();
         }
         JSONArray hid = o.optJSONArray("local_hidden");
-        if (hid != null) ed.putString("local_hidden", hid.toString());
+        if (hid != null && importHidden) ed.putString("local_hidden", hid.toString());
         ed.apply();
         return counts;
     }
@@ -1281,4 +1279,41 @@ public class Prefs {
     /** Day (yyyyMMdd) on which the expiry warning was last shown. */
     public String getExpiryWarnDay() { return sp.getString("expiry_warn_day", ""); }
     public void setExpiryWarnDay(String day) { sp.edit().putString("expiry_warn_day", day == null ? "" : day).apply(); }
+
+    // ---------------------------------------------------------------- language, theme, recordings
+
+    public String getAppLang() { return sp.getString("app_lang", ""); }
+
+    public void setAppLang(String code) { sp.edit().putString("app_lang", code == null ? "" : code).apply(); }
+
+    public String getUiTheme() { return sp.getString("ui_theme", "auto"); }
+
+    public void setUiTheme(String value) {
+        String v = value == null ? "auto" : value;
+        if (!"light".equals(v) && !"dark".equals(v)) v = "auto";
+        sp.edit().putString("ui_theme", v).apply();
+    }
+
+    private static int clampRecBuffer(int s) {
+        return (s == 30 || s == 60 || s == 120 || s == 300) ? s : 0;
+    }
+
+    public int getRecPre() { return clampRecBuffer(sp.getInt("rec_pre", 0)); }
+
+    public void setRecPre(int seconds) { sp.edit().putInt("rec_pre", clampRecBuffer(seconds)).apply(); }
+
+    public int getRecPost() { return clampRecBuffer(sp.getInt("rec_post", 0)); }
+
+    public void setRecPost(int seconds) { sp.edit().putInt("rec_post", clampRecBuffer(seconds)).apply(); }
+
+    public String getPlayerAspect() {
+        String v = sp.getString("player_aspect", "original");
+        return ("16:9".equals(v) || "4:3".equals(v) || "fill".equals(v)) ? v : "original";
+    }
+
+    public void setPlayerAspect(String value) {
+        String v = value == null ? "original" : value;
+        if (!"16:9".equals(v) && !"4:3".equals(v) && !"fill".equals(v)) v = "original";
+        sp.edit().putString("player_aspect", v).apply();
+    }
 }

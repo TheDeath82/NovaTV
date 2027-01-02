@@ -33,6 +33,13 @@ const DEFAULT_ADMIN_PASS = 'admin';
 const FORCE_HTTPS = false;
 
 /**
+ * Set to true only when a trusted reverse proxy runs in front of this server.
+ * Then the X-Forwarded-Proto header is used to detect HTTPS. Otherwise clients
+ * could fake that header.
+ */
+const TRUST_PROXY = false;
+
+/**
  * Verify TLS certificates (https) for IPTV provider requests. Keep true.
  * Set to false only if the provider uses a broken or self-signed certificate.
  */

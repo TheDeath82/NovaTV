@@ -7,11 +7,18 @@
     android:focusable="true"
     android:focusableInTouchMode="true">
 
-    <SurfaceView
-        android:id="@+id/video"
+    <FrameLayout
+        android:id="@+id/videoBox"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_gravity="center" />
+        android:layout_gravity="center">
+
+        <SurfaceView
+            android:id="@+id/video"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_gravity="center" />
+    </FrameLayout>
 
     <ProgressBar
         android:id="@+id/buffering"
@@ -156,6 +163,18 @@
                 android:visibility="gone" />
 
             <ImageButton
+                android:id="@+id/btnSettings"
+                android:layout_width="58dp"
+                android:layout_height="58dp"
+                android:layout_margin="8dp"
+                android:background="@drawable/bg_osd_btn"
+                android:contentDescription="@string/player_settings"
+                android:focusable="true"
+                android:padding="16dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_settings" />
+
+            <ImageButton
                 android:id="@+id/btnExit"
                 android:layout_width="58dp"
                 android:layout_height="58dp"
@@ -214,7 +233,7 @@
             android:stateListAnimator="@null"
             android:text="@string/player_retry"
             android:textAllCaps="false"
-            android:textColor="#04251C"
+            android:textColor="@color/on_accent"
             android:textSize="16sp" />
 
         <Button
